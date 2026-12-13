@@ -44,6 +44,7 @@ class DictationService : Service() {
             val retry = intent?.action == ACTION_RETRY
             recording = !retry
             foreground(getString(if (retry) R.string.uploading else R.string.listening))
+            getSystemService(NotificationManager::class.java).cancel(FAILURE_NOTIFICATION_ID)
             check(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 getString(R.string.microphone_required)
             }
@@ -52,21 +53,21 @@ class DictationService : Service() {
                     acquire(300_000L)
                 }
             val client = settings.client()
-            val clip = if (retry) settings.pendingClip else settings.recordingClip
             recorder = if (retry) null else AudioRecorder()
             publish(getString(if (retry) R.string.uploading else R.string.listening))
             worker.execute {
-                var captured = false
                 var sent = false
-                var message = try {
+                val message = try {
                     if (!retry) {
-                        val hasSpeech = recorder!!.record(clip)
+                        val hasSpeech = recorder!!.record(settings.recordingClip)
                         if (!hasSpeech) {
-                            clip.delete()
+                            settings.recordingClip.delete()
                             main.post { if (!destroyed) finishWith(getString(R.string.no_speech), false) }
                             return@execute
                         }
-                        captured = true
+                        check(settings.recordingClip.renameTo(settings.pendingClip)) {
+                            getString(R.string.cannot_keep_clip)
+                        }
                         main.post {
                             if (!destroyed) {
                                 recording = false
@@ -75,7 +76,7 @@ class DictationService : Service() {
                             }
                         }
                     }
-                    val transcript = client.upload(clip)
+                    val transcript = client.upload(settings.pendingClip)
                     sent = true
                     settings.saveTranscript(transcript)
                     getString(if (transcript.isEmpty()) R.string.empty_transcript else R.string.sent)
@@ -84,9 +85,6 @@ class DictationService : Service() {
                     getString(R.string.upload_or_record_failed)
                 } catch (_: Exception) {
                     getString(R.string.dictation_failed)
-                }
-                if (captured && !sent && !settings.recordingClip.renameTo(settings.pendingClip)) {
-                    message = getString(R.string.cannot_keep_clip)
                 }
                 settings.recordingClip.delete()
                 main.post { if (!destroyed) finishWith(message, !sent) }
@@ -110,7 +108,7 @@ class DictationService : Service() {
         if (failed) {
             val open = PendingIntent.getActivity(this, 4, Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,
+            getSystemService(NotificationManager::class.java).notify(FAILURE_NOTIFICATION_ID,
                 Notification.Builder(this, CHANNEL)
                     .setSmallIcon(R.drawable.ic_microphone)
                     .setContentTitle(getString(R.string.not_sent))
@@ -172,6 +170,7 @@ class DictationService : Service() {
         const val ACTION_STOP = "io.github.s10ege.voicebridge.STOP"
         private const val CHANNEL = "dictation"
         private const val NOTIFICATION_ID = 1
+        private const val FAILURE_NOTIFICATION_ID = 2
         @Volatile var busy = false
             private set
         @Volatile var recording = false

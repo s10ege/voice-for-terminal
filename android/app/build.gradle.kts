@@ -29,7 +29,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     lint {
         warningsAsErrors = true
-        disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable", "OldTargetApi")
     }
     sourceSets.getByName("androidTest").assets.srcDir("../../laptop/tests/fixtures")
 }

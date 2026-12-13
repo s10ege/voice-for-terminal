@@ -31,7 +31,7 @@
     <string name="open_settings">Open settings</string>
     <string name="close">Close</string>
     <string name="unsent_clip">Unsent recording. Open settings to retry or discard.</string>
-    <string name="retry_warning">If a response was lost after the laptop pasted, retrying can paste twice. The newest failed clip stays on this phone until you retry or discard it, or a newer failed recording replaces it.</string>
+    <string name="retry_warning">If a response was lost after the laptop pasted, retrying can paste twice. A failed clip stays on this phone until you retry or discard it, or the next completed recording replaces it.</string>
     <string name="retry_clip">Retry unsent recording</string>
     <string name="discard_clip">Discard recording</string>
     <string name="discard_confirmation">Permanently delete the unsent recording?</string>
