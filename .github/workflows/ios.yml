@@ -266,7 +266,7 @@ jobs:
           token = "${DEMO_TOKEN}"
           host = "127.0.0.1"
           port = ${DEMO_PORT}
-          model_path = "base"
+          model_path = "tiny"
           device = "cpu"
           compute_type = "int8"
           language = "en"
@@ -287,7 +287,7 @@ jobs:
           }
           trap cleanup EXIT
 
-          echo "Starting voicebridge-server with base int8 CPU model..."
+          echo "Starting voicebridge-server with tiny int8 CPU model..."
           voicebridge-server --config "$CONFIG_PATH" --no-paste > "$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
 
@@ -310,6 +310,13 @@ jobs:
             cat "$SERVER_LOG"
             exit 1
           fi
+
+          echo "Warming up Whisper model before starting UI test recording..."
+          WARMUP_RESP=$(curl -sf -X POST "http://localhost:${DEMO_PORT}/dictate" \
+            -H "Authorization: Bearer ${DEMO_TOKEN}" \
+            -H "Content-Type: audio/mp4" \
+            --data-binary @ios/VoiceBridgeUITests/Resources/sample-dictation.m4a)
+          echo "Warmup response: ${WARMUP_RESP}"
 
           echo "Booting simulator ${SIM_ID}..."
           xcrun simctl boot "$SIM_ID" || true
