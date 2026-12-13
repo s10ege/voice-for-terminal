@@ -272,7 +272,7 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 ### Instant Free Client: iOS Shortcut
 
-Want to dictate from your iPhone right away with no Apple Developer account, TestFlight, or app build? Use Apple's built-in **Shortcuts** app as a VoiceBridge client. It works on any iPhone (including models without an Action Button) via Back Tap, Lock Screen / Control Center, or tapping the laptop's `ntfy` notification. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
+Want to dictate from your iPhone right away with no Apple Developer account, TestFlight, or app build? Use Apple's built-in **Shortcuts** app as a VoiceBridge client. It works on any iPhone (including models without an Action Button) via Back Tap or Lock Screen / Control Center, and by tapping the laptop's `ntfy` notification once `voicebridge-notify` supports `ntfy_click_url`. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
 
 ### Native iOS App
 

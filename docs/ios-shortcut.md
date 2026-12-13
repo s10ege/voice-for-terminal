@@ -18,7 +18,7 @@ Use Apple's built-in **Shortcuts** app as a VoiceBridge iPhone client with no Ap
 
 Open the **Shortcuts** app on your iPhone, tap **+** to create a new shortcut, and name it **`VoiceBridge`** (keeping this exact name lets the `ntfy` notification trigger below work without changes).
 
-Add these six actions in order:
+Add these five actions in order:
 
 1. **Text** (server URL)
    - Add the **Text** action.
@@ -29,6 +29,7 @@ Add these six actions in order:
    - Add a second **Text** action.
    - Paste your `token` from `~/.config/voicebridge/config.toml`.
    - *Tip: you will pick these two `Text` actions as variables in step 4; pay attention to which `Text` bubble is the URL and which is the token.*
+   - *Warning: do not share your configured Shortcut, because it contains your tailnet hostname and token. Clear both `Text` actions before sharing it.*
 
 3. **Record Audio**
    - Add the **Record Audio** action.
@@ -49,23 +50,16 @@ Add these six actions in order:
      - **Request Body:** Change from `JSON` to **`File`**.
      - **File:** Tap **Choose Variable** -> **Select Variable** and select **`Recorded Audio`** (the output of step 3).
 
-5. **Get Dictionary Value**
-   - Add the **Get Dictionary Value** action.
-   - Leave **Get** set to `Value`.
-   - **Key:** `text`
-   - **in:** **`Contents of URL`** (Shortcuts links this to step 4 automatically; if not, select `Contents of URL` manually).
-
-6. **Show Notification**
-   - Add the **Show Notification** action.
-   - Replace the placeholder message text with **`Dictionary Value`** (the output of step 5).
-   - *(Optional)* Tap `>` to set the notification title to `VoiceBridge` or disable **Play Sound**.
+5. **Show Result**
+   - Add the **Show Result** action.
+   - Set its input to **`Contents of URL`** (Shortcuts links this to step 4 automatically; if not, select `Contents of URL` manually).
 
 ### First-Run Test and Permissions
 
 1. Run **VoiceBridge** once from the Shortcuts app.
 2. When iOS prompts for **Microphone** access and permission to connect to `https://<laptop>.<tailnet>.ts.net`, tap **Allow** / **Always Allow**.
 3. Speak a sentence, then tap the screen to finish recording.
-4. Your laptop transcribes the audio locally, pastes the text into the focused window without pressing Enter, and the iPhone displays the transcript in a notification.
+4. Your laptop transcribes the audio locally and pastes the text into the focused window without pressing Enter. The iPhone shows the server's reply, for example `{"text": "your sentence"}`.
 
 ## Ways to Start the Shortcut
 
@@ -83,13 +77,15 @@ Add these six actions in order:
 
 ### 3. Tap the Laptop's `ntfy` Notification
 
-If you use `voicebridge-notify` from a laptop keybind to cue your phone, set `ntfy_click_url` in `~/.config/voicebridge/config.toml` (requires a receiver build with `ntfy_click_url` support):
+This trigger works once `voicebridge-notify` supports `ntfy_click_url`, which a separate pending change adds; it has landed when `ntfy_click_url` appears in the README's list of config settings. Until then, `voicebridge-notify` ignores the key and tapping the notification only opens the `ntfy` app.
+
+If you use `voicebridge-notify` from a laptop keybind to cue your phone, set `ntfy_click_url` in `~/.config/voicebridge/config.toml`:
 
 ```toml
 ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"
 ```
 
-When you press your laptop keybind, `voicebridge-notify` attaches `ntfy_click_url` to the notification's `Click` header and Record action. Tapping the notification on your iPhone opens the **VoiceBridge** Shortcut directly.
+With that support, pressing your laptop keybind makes `voicebridge-notify` attach `ntfy_click_url` to the notification's `Click` header and **Record** action. Tapping the notification on your iPhone opens the **VoiceBridge** Shortcut directly.
 
 If you name the Shortcut something other than `VoiceBridge`, URL-encode the name in `ntfy_click_url` (for example, replace spaces with `%20`).
 
@@ -98,18 +94,20 @@ If you name the Shortcut something other than `VoiceBridge`, URL-encode the name
 | Capability | iOS Shortcut | Native iOS App ([`ios/`](../ios/)) |
 | --- | --- | --- |
 | Setup | Built-in Shortcuts app, free, ~2 minutes | Requires Apple Developer / TestFlight or sideloading |
-| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap) | Yes (Lock Screen & Control Center controls) |
+| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap once supported) | Yes (Lock Screen & Control Center controls) |
 | Recording while locked | Prompts to unlock | Zero-unlock via `AudioRecordingIntent` |
 | Auto-stop on silence | No (tap to finish recording) | Yes (~2 s trailing silence auto-stop) |
 | Live Activity & retry queue | No | Yes |
 
 ## Troubleshooting
 
-- **`401` / Unauthorized (empty notification):** Verify the `Authorization` header value starts with `Bearer ` (one space) followed by the exact `token` from `~/.config/voicebridge/config.toml`.
-- **`400` / Bad Request:** Confirm **Request Body** in **Get Contents of URL** is set to **File** and points to **Recorded Audio** (not `JSON` or `Form`).
-- **`404` / Not Found:** Remove any trailing `/` from the first **Text** action so the URL is `https://<laptop>.<tailnet>.ts.net/dictate`, not `...//dictate`.
+**Show Result** displays the server's JSON reply, so match what you see:
+
+- **`{"error": "unauthorized"}`:** Verify the `Authorization` header value starts with `Bearer ` (one space) followed by the exact `token` from `~/.config/voicebridge/config.toml`.
+- **`{"error": "not found"}`:** Remove any trailing `/` from the first **Text** action so the URL is `https://<laptop>.<tailnet>.ts.net/dictate`, not `...//dictate`, and check that **Method** is `POST`.
+- **`{"error": "undecodable audio"}`, `{"error": "empty body"}`, or another `Content-Length` error:** Confirm **Request Body** in **Get Contents of URL** is set to **File** and points to **Recorded Audio** (not `JSON` or `Form`).
+- **`{"error": "transcription failed"}`:** The laptop could not transcribe the recording; check the receiver log with `journalctl --user -u voicebridge.service`.
 - **Connection fails or times out:** Confirm Tailscale is connected on the iPhone and `tailscale serve status` on the laptop shows your HTTPS URL forwarding to `http://127.0.0.1:8765`.
-- **Notification is blank even though text pasted on the laptop:** Check that **Get Dictionary Value** uses lowercase key `text` and reads from **Contents of URL**.
 
 ## Note for Maintainers Publishing the iCloud Link
 
