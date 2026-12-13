@@ -279,6 +279,14 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 
 ---
 
+## Android Setup
+
+The native Kotlin client in [`android/`](android/) supports Android 8.0+ with silence auto-stop, a Quick Settings tile, a 1x1 widget, and a `voicebridge://dictate` tap link. Pair it with your laptop HTTPS URL and bearer token, then grant microphone access. See [`android/README.md`](android/README.md) for GitHub Releases / Obtainium installation, setup, retry behavior, and CI signing requirements. An unsigned CI release APK needs owner signing before installation.
+
+For laptop notifications, a version of `voicebridge-notify` supporting tap links can use `ntfy_click_url = "voicebridge://dictate"` in the laptop config. Use an ntfy view action to open recording.
+
+---
+
 ## Privacy & Security
 
 - **Audio never leaves your tailnet:** Recordings travel directly from your iPhone to your laptop over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary audio files to disk.

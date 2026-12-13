@@ -1,0 +1,1 @@
+Initial native Android client: silence-aware recording, local receiver upload, encrypted token storage, Quick Settings tile, widget, notification link, and explicit retry or discard.

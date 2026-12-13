@@ -1,0 +1,7 @@
+Speak on your Android phone and paste the transcript into the focused window on your Linux laptop. VoiceBridge sends audio directly to your own VoiceBridge receiver, where Whisper transcribes locally. No cloud speech service, advertising, analytics, Google Play Services or Firebase.
+
+Start from the app, a Quick Settings tile, a 1x1 home-screen widget, or a voicebridge://dictate notification link. Recording stops after two seconds of silence, cancels after eight seconds without speech, and has a two-minute cap. A foreground notification shows recording state and lets you stop and send.
+
+Configure your laptop HTTPS URL and bearer token, test the connection, and grant microphone permission. The token is encrypted with Android Keystore. Failed recordings stay in private storage for explicit retry or discard. Successful uploads delete the audio; the last transcript remains in settings. Retrying after a lost response can paste twice.
+
+Requires Android 8.0 or newer and a separately configured VoiceBridge laptop receiver. Use Tailscale or your own private HTTPS connection. The phone does not transcribe audio itself.
