@@ -249,8 +249,9 @@ final class DictationCoordinator: ObservableObject {
     private func beginUploadBackgroundTask() {
         endUploadBackgroundTask()
         uploadBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VoiceBridgeUpload") { [weak self] in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.uploadTask?.cancel()
+                self?.endUploadBackgroundTask()
             }
         }
     }

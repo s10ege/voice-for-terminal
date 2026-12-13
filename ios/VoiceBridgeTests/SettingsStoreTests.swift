@@ -65,18 +65,15 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(SettingsStore.normalizeBaseURL("https://"))
     }
 
-    func testNormalizeBaseURLRejectsPlainHTTPExceptLoopback() {
+    func testNormalizeBaseURLRejectsPlainHTTPExceptLocalhost() {
         XCTAssertNil(SettingsStore.normalizeBaseURL("http://omarchy.tailnet.ts.net"))
         XCTAssertNil(SettingsStore.normalizeBaseURL("http://100.101.102.103:8765"))
         XCTAssertNil(SettingsStore.normalizeBaseURL("http://192.168.1.20:8765"))
+        XCTAssertNil(SettingsStore.normalizeBaseURL("http://127.0.0.1:8765"))
 
         XCTAssertEqual(
             SettingsStore.normalizeBaseURL("http://localhost:8765/")?.absoluteString,
             "http://localhost:8765"
-        )
-        XCTAssertEqual(
-            SettingsStore.normalizeBaseURL("http://127.0.0.1:8765")?.absoluteString,
-            "http://127.0.0.1:8765"
         )
     }
 
