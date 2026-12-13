@@ -65,7 +65,7 @@ flowchart LR
 
 ### Repository Layout
 
-- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, systemd user unit, and unit tests.
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -86,9 +86,9 @@ Error status codes on `POST /dictate`:
 
 ## Measured Numbers
 
-Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voicebridge-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
-
 ### Latency & VRAM
+
+Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voicebridge-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
 
 | Metric | Measured Value | Notes |
 | --- | --- | --- |
@@ -102,6 +102,32 @@ Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce 
 | Pure English clip (auto-detect) | `3.61 s` (3607-3620 ms) | Median of 4 warm runs; 5.47 s mono 16 kHz AAC clip (37 KB) |
 
 *(Why INT8 instead of FP16 on GTX 1650: the Turing TU117M GPU has no FP16 Tensor Cores. In the same benchmark, `compute_type = "float16"` took `15.47 s` (warm median) and `1935 MiB` peak VRAM, whereas `int8` ran 4.2x faster with 41% less VRAM.)*
+
+### Turkish Speech Accuracy
+
+Measured through the receiver's own `WhisperTranscriber` + `sanitize_for_paste` path using [`laptop/voicebridge/bench_accuracy.py`](laptop/voicebridge/bench_accuracy.py) on a fixed, seeded 100-utterance subset of **Google FLEURS `tr_tr` (`test` split, CC-BY-4.0)** downloaded at run time (never committed), plus a small **synthetic** mixed Turkish + English set. Raw run summaries: [`laptop/benchmarks/fleurs_tr_tr_summary.json`](laptop/benchmarks/fleurs_tr_tr_summary.json), [`laptop/benchmarks/mixed_tr_en_summary.json`](laptop/benchmarks/mixed_tr_en_summary.json).
+
+| Metric | Measured Value | Details |
+| --- | --- | --- |
+| **Word Error Rate (WER)** | **`5.77%`** | FLEURS: `1,692` hits, `86` sub, `6` del, `11` ins (`1,784` ref words; `52/100` exact-match utterances) |
+| **Character Error Rate (CER)** | **`1.56%`** | FLEURS: `13,395` hits, `85` sub, `65` del, `61` ins (`13,545` ref chars) |
+| **Mixed TR+EN WER / CER (synthetic TTS speech)** | **`14.74%`** / **`5.12%`** | `18` fixed sentences (`14` Turkish with English tech terms, `4` English), `83.1 s` audio: `133` word hits, `21` sub, `2` del, `0` ins (`156` ref words; `5/18` exact-match utterances, all `4` English ones exact) |
+| Dataset & subset | `google/fleurs` `tr_tr` `test` (`n = 100`) | Pinned rev `70bb2e84b976b7e960aa89f1c648e09c59f894dd`, `--seed 42` (`95` unique sentences, `21.4 min` audio, CC-BY-4.0) |
+| Model & decoding | `large-v3-turbo`, `int8`, `language = ""` | Code defaults (`Config()`), without the example config's `initial_prompt` (`vad_filter = true`, `beam_size = 5`, `condition_on_previous_text = false`, `initial_prompt = ""`) |
+| Device & hardware | `device = "cpu"` (Intel Core i7-7820HQ, 4 logical CPUs, Linux x86_64) | Measured on CPU with the same model and `int8` quantization; GPU vs. CPU changes latency, not transcription accuracy (`1.58x` RTF on CPU for FLEURS) |
+
+- **Text normalization (`turkish_lower_no_punct_v1`):** Applied identically to reference transcripts and Whisper outputs before `jiwer` scoring: Unicode NFC -> Turkish-aware lowercasing (`İ` -> `i`, `I` -> `ı`, `.lower()`, strip stray combining dot `U+0307`) -> remove apostrophes (`'`, `’`, `‘`, `ʼ`) so Turkish proper-noun suffixes remain attached to their stem -> replace remaining Unicode punctuation/symbols with spaces -> collapse whitespace.
+- **Mixed TR+EN set is synthetic:** No open-license Turkish-English code-switching speech benchmark with reference transcripts was available, so the reference sentences are fixed in `MIXED_TR_EN_SENTENCES` in `bench_accuracy.py` and synthesized at run time with `edge-tts` (`tr-TR-AhmetNeural`, `tr-TR-EmelNeural`, `en-US-AriaNeural`, `en-US-GuyNeural`); no audio is committed. Synthetic speech is cleaner than real speech (no noise, accents or disfluencies), so this number is optimistic. Most remaining errors are English terms that the Turkish TTS voices pronounce with Turkish phonetics and Whisper then spells that way (e.g. `Claude Code` -> `klot kodu`, `shortcut` -> `şortçu`). It is scored through the same normalization and WER/CER path, model and settings as FLEURS. The vocabulary `initial_prompt` in `laptop/config.example.toml` was not benchmarked; it lists several of these terms and is expected to help them. `edge-tts` voices may change server-side, so a rerun can differ slightly.
+- **Reproduce locally:**
+  ```bash
+  uv pip install --python ~/.local/share/voicebridge/.venv/bin/python -e 'laptop[bench]'
+  ~/.local/share/voicebridge/.venv/bin/python -m voicebridge.bench_accuracy fleurs \
+    --limit 100 --seed 42 --device cpu --compute-type int8 \
+    --output laptop/benchmarks/fleurs_tr_tr_summary.json
+  ~/.local/share/voicebridge/.venv/bin/python -m voicebridge.bench_accuracy mixed \
+    --device cpu --compute-type int8 \
+    --output laptop/benchmarks/mixed_tr_en_summary.json
+  ```
 
 ### Turkish + English Transcription Sample
 

@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-13T02:39:59Z",
+  "dataset": {
+    "name": "voicebridge/mixed_tr_en_synthetic",
+    "source": "voicebridge.bench_accuracy.MIXED_TR_EN_SENTENCES synthesized with edge-tts",
+    "speech": "synthetic (neural TTS); cleaner than real speech, so error rates are optimistic",
+    "voices": [
+      "en-US-AriaNeural",
+      "en-US-GuyNeural",
+      "tr-TR-AhmetNeural",
+      "tr-TR-EmelNeural"
+    ]
+  },
+  "selection": {
+    "evaluated_utterances": 18,
+    "unique_sentences": 18,
+    "total_audio_seconds": 83.09
+  },
+  "transcriber": {
+    "model": "large-v3-turbo",
+    "device": "cpu",
+    "compute_type": "int8",
+    "language": "",
+    "initial_prompt": "",
+    "vad_filter": true,
+    "beam_size": 5,
+    "condition_on_previous_text": false
+  },
+  "normalization": {
+    "name": "turkish_lower_no_punct_v1",
+    "steps": [
+      "Unicode NFC normalization",
+      "Turkish-aware lowercasing (U+0130 'İ' -> 'i', U+0049 'I' -> 'ı', then .lower(), stripping stray U+0307)",
+      "Remove apostrophes (U+0027, U+2019, U+2018, U+02BC) so Turkish proper-noun suffixes remain attached to their stem",
+      "Replace remaining Unicode punctuation (P*) and symbols (S*) with spaces",
+      "Collapse repeated whitespace and strip leading/trailing spaces"
+    ]
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) i7-7820HQ CPU @ 2.90GHz",
+    "logical_cpus": 4,
+    "os": "Linux x86_64",
+    "python": "3.12.16"
+  },
+  "metrics": {
+    "wer": 0.147436,
+    "wer_percent": 14.74,
+    "cer": 0.051233,
+    "cer_percent": 5.12,
+    "word_substitutions": 21,
+    "word_deletions": 2,
+    "word_insertions": 0,
+    "word_hits": 133,
+    "reference_words": 156,
+    "char_substitutions": 32,
+    "char_deletions": 21,
+    "char_insertions": 1,
+    "char_hits": 1001,
+    "reference_chars": 1054,
+    "elapsed_seconds": 297.79,
+    "realtime_factor": 3.584
+  },
+  "utterances": [
+    {
+      "utterance_id": "mix01",
+      "filename": "mix01.mp3",
+      "audio_seconds": 4.536,
+      "elapsed_seconds": 17.421,
+      "wer": 0.444444,
+      "cer": 0.214286,
+      "reference_words": 9,
+      "hypothesis_words": 9
+    },
+    {
+      "utterance_id": "mix02",
+      "filename": "mix02.mp3",
+      "audio_seconds": 4.512,
+      "elapsed_seconds": 16.7,
+      "wer": 0.125,
+      "cer": 0.036364,
+      "reference_words": 8,
+      "hypothesis_words": 8
+    },
+    {
+      "utterance_id": "mix03",
+      "filename": "mix03.mp3",
+      "audio_seconds": 4.584,
+      "elapsed_seconds": 16.02,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 8,
+      "hypothesis_words": 8
+    },
+    {
+      "utterance_id": "mix04",
+      "filename": "mix04.mp3",
+      "audio_seconds": 4.152,
+      "elapsed_seconds": 15.69,
+      "wer": 0.142857,
+      "cer": 0.075472,
+      "reference_words": 7,
+      "hypothesis_words": 7
+    },
+    {
+      "utterance_id": "mix05",
+      "filename": "mix05.mp3",
+      "audio_seconds": 4.896,
+      "elapsed_seconds": 19.271,
+      "wer": 0.2,
+      "cer": 0.066667,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "mix06",
+      "filename": "mix06.mp3",
+      "audio_seconds": 4.608,
+      "elapsed_seconds": 16.594,
+      "wer": 0.25,
+      "cer": 0.080645,
+      "reference_words": 8,
+      "hypothesis_words": 8
+    },
+    {
+      "utterance_id": "mix07",
+      "filename": "mix07.mp3",
+      "audio_seconds": 4.368,
+      "elapsed_seconds": 16.436,
+      "wer": 0.166667,
+      "cer": 0.057692,
+      "reference_words": 6,
+      "hypothesis_words": 6
+    },
+    {
+      "utterance_id": "mix08",
+      "filename": "mix08.mp3",
+      "audio_seconds": 4.824,
+      "elapsed_seconds": 16.393,
+      "wer": 0.111111,
+      "cer": 0.064516,
+      "reference_words": 9,
+      "hypothesis_words": 9
+    },
+    {
+      "utterance_id": "mix09",
+      "filename": "mix09.mp3",
+      "audio_seconds": 5.328,
+      "elapsed_seconds": 16.452,
+      "wer": 0.25,
+      "cer": 0.030769,
+      "reference_words": 8,
+      "hypothesis_words": 8
+    },
+    {
+      "utterance_id": "mix10",
+      "filename": "mix10.mp3",
+      "audio_seconds": 4.608,
+      "elapsed_seconds": 15.754,
+      "wer": 0.25,
+      "cer": 0.054545,
+      "reference_words": 8,
+      "hypothesis_words": 7
+    },
+    {
+      "utterance_id": "mix11",
+      "filename": "mix11.mp3",
+      "audio_seconds": 5.136,
+      "elapsed_seconds": 16.308,
+      "wer": 0.142857,
+      "cer": 0.033333,
+      "reference_words": 7,
+      "hypothesis_words": 7
+    },
+    {
+      "utterance_id": "mix12",
+      "filename": "mix12.mp3",
+      "audio_seconds": 4.728,
+      "elapsed_seconds": 16.577,
+      "wer": 0.25,
+      "cer": 0.055556,
+      "reference_words": 8,
+      "hypothesis_words": 8
+    },
+    {
+      "utterance_id": "mix13",
+      "filename": "mix13.mp3",
+      "audio_seconds": 4.848,
+      "elapsed_seconds": 16.842,
+      "wer": 0.25,
+      "cer": 0.079365,
+      "reference_words": 8,
+      "hypothesis_words": 7
+    },
+    {
+      "utterance_id": "mix14",
+      "filename": "mix14.mp3",
+      "audio_seconds": 4.728,
+      "elapsed_seconds": 16.322,
+      "wer": 0.25,
+      "cer": 0.081967,
+      "reference_words": 8,
+      "hypothesis_words": 8
+    },
+    {
+      "utterance_id": "mix15",
+      "filename": "mix15.mp3",
+      "audio_seconds": 4.944,
+      "elapsed_seconds": 15.481,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 13,
+      "hypothesis_words": 13
+    },
+    {
+      "utterance_id": "mix16",
+      "filename": "mix16.mp3",
+      "audio_seconds": 3.624,
+      "elapsed_seconds": 17.089,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "mix17",
+      "filename": "mix17.mp3",
+      "audio_seconds": 4.224,
+      "elapsed_seconds": 16.042,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "mix18",
+      "filename": "mix18.mp3",
+      "audio_seconds": 4.44,
+      "elapsed_seconds": 16.402,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 11,
+      "hypothesis_words": 11
+    }
+  ]
+}
