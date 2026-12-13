@@ -16,6 +16,7 @@ final class SampleClipAudioRecorderTests: XCTestCase {
                 "VOICEBRIDGE_TEST_TOKEN": " demo-token ",
                 "VOICEBRIDGE_SAMPLE_CLIP_PATH": "/tmp/clip.m4a",
                 "VOICEBRIDGE_SAMPLE_CLIP_DELAY": "1.2",
+                "VOICEBRIDGE_TEST_TIMEOUT": "60",
             ]
         )
 
@@ -23,6 +24,7 @@ final class SampleClipAudioRecorderTests: XCTestCase {
         XCTAssertEqual(config?.token, "demo-token")
         XCTAssertEqual(config?.sampleClipURL?.path, "/tmp/clip.m4a")
         XCTAssertEqual(config?.autoStopDelay, 1.2)
+        XCTAssertEqual(config?.requestTimeout, 60)
 
         let fallbackDelay = DebugLaunchConfiguration(
             arguments: ["--use-sample-clip"],

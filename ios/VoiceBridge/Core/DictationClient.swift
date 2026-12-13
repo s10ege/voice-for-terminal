@@ -57,6 +57,7 @@ enum DictationClientError: Error, Equatable, LocalizedError {
 
 struct DictationClient: Sendable {
     static let maxBodyBytes = 25 * 1024 * 1024
+    static let defaultDictateTimeout: TimeInterval = 20
 
     private struct HealthResponse: Decodable {
         let ok: Bool
@@ -67,9 +68,14 @@ struct DictationClient: Sendable {
     }
 
     private let transport: HTTPTransport
+    private let dictateTimeout: TimeInterval
 
-    init(transport: HTTPTransport = URLSessionTransport()) {
+    init(
+        transport: HTTPTransport = URLSessionTransport(),
+        dictateTimeout: TimeInterval = defaultDictateTimeout
+    ) {
         self.transport = transport
+        self.dictateTimeout = dictateTimeout
     }
 
     static func makeHealthRequest(baseURL: URL) -> URLRequest {
@@ -79,7 +85,12 @@ struct DictationClient: Sendable {
         return request
     }
 
-    static func makeDictateRequest(baseURL: URL, token: String, audioData: Data) throws -> URLRequest {
+    static func makeDictateRequest(
+        baseURL: URL,
+        token: String,
+        audioData: Data,
+        timeoutInterval: TimeInterval = defaultDictateTimeout
+    ) throws -> URLRequest {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
             throw DictationClientError.missingToken
@@ -96,7 +107,7 @@ struct DictationClient: Sendable {
         request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
         request.httpBody = audioData
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeoutInterval
         return request
     }
 
@@ -145,7 +156,12 @@ struct DictationClient: Sendable {
     }
 
     func uploadAudioData(_ data: Data, baseURL: URL, token: String) async throws -> String {
-        let request = try Self.makeDictateRequest(baseURL: baseURL, token: token, audioData: data)
+        let request = try Self.makeDictateRequest(
+            baseURL: baseURL,
+            token: token,
+            audioData: data,
+            timeoutInterval: dictateTimeout
+        )
         let (responseData, response): (Data, URLResponse)
         do {
             (responseData, response) = try await transport.data(for: request)

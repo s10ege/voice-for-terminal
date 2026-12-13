@@ -29,15 +29,20 @@ final class DictationCoordinator: ObservableObject {
         #if DEBUG
         if let debugConfig = DebugLaunchConfiguration.current {
             debugConfig.applySettings(to: .shared)
+            let client = DictationClient(
+                dictateTimeout: debugConfig.requestTimeout ?? DictationClient.defaultDictateTimeout
+            )
             if let clipURL = debugConfig.sampleClipURL {
                 return DictationCoordinator(
                     settingsStore: .shared,
+                    client: client,
                     recorder: SampleClipAudioRecorder(
                         clipURL: clipURL,
                         autoStopDelay: debugConfig.autoStopDelay
                     )
                 )
             }
+            return DictationCoordinator(settingsStore: .shared, client: client)
         }
         #endif
         return DictationCoordinator()

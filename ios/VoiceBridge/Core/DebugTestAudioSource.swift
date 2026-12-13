@@ -9,12 +9,14 @@ struct DebugLaunchConfiguration: Equatable {
     static let tokenEnvKey = "VOICEBRIDGE_TEST_TOKEN"
     static let sampleClipPathEnvKey = "VOICEBRIDGE_SAMPLE_CLIP_PATH"
     static let sampleClipDelayEnvKey = "VOICEBRIDGE_SAMPLE_CLIP_DELAY"
+    static let requestTimeoutEnvKey = "VOICEBRIDGE_TEST_TIMEOUT"
     static let defaultAutoStopDelay: TimeInterval = 1.8
 
     let baseURL: String?
     let token: String?
     let sampleClipURL: URL?
     let autoStopDelay: TimeInterval
+    let requestTimeout: TimeInterval?
 
     static var current: DebugLaunchConfiguration? {
         DebugLaunchConfiguration(
@@ -40,11 +42,15 @@ struct DebugLaunchConfiguration: Equatable {
         let parsedDelay = environment[Self.sampleClipDelayEnvKey]
             .flatMap(Double.init)
             .flatMap { ($0 >= 0.1 && $0 <= 30.0) ? $0 : nil }
+        let parsedTimeout = environment[Self.requestTimeoutEnvKey]
+            .flatMap(Double.init)
+            .flatMap { ($0 >= 5.0 && $0 <= 120.0) ? $0 : nil }
 
         self.baseURL = baseURL
         self.token = token
         self.sampleClipURL = sampleClipURL
         self.autoStopDelay = parsedDelay ?? Self.defaultAutoStopDelay
+        self.requestTimeout = parsedTimeout
     }
 
     func applySettings(to store: SettingsStore) {

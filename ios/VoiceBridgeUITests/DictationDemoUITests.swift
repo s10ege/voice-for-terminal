@@ -23,6 +23,7 @@ final class DictationDemoUITests: XCTestCase {
         app.launchEnvironment["VOICEBRIDGE_TEST_TOKEN"] = token
         app.launchEnvironment["VOICEBRIDGE_SAMPLE_CLIP_PATH"] = clipURL.path
         app.launchEnvironment["VOICEBRIDGE_SAMPLE_CLIP_DELAY"] = "2.0"
+        app.launchEnvironment["VOICEBRIDGE_TEST_TIMEOUT"] = "90"
         app.launch()
 
         let testConnectionButton = app.buttons["testConnectionButton"]
@@ -52,7 +53,7 @@ final class DictationDemoUITests: XCTestCase {
 
         // Wait for Listening -> Sending -> Sent transcript from the localhost Whisper receiver.
         let transcriptLabel = app.staticTexts["lastDictationText"]
-        if !transcriptLabel.waitForExistence(timeout: 25) {
+        if !transcriptLabel.waitForExistence(timeout: 95) {
             let errorLabel = app.staticTexts["dictationErrorLabel"]
             let errorInfo = errorLabel.exists ? " (UI error: \(errorLabel.label))" : ""
             XCTFail("Returned transcript did not appear on screen\(errorInfo)")

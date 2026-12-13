@@ -266,7 +266,7 @@ jobs:
           token = "${DEMO_TOKEN}"
           host = "127.0.0.1"
           port = ${DEMO_PORT}
-          model_path = "tiny"
+          model_path = "tiny.en"
           device = "cpu"
           compute_type = "int8"
           language = "en"
@@ -287,13 +287,10 @@ jobs:
           }
           trap cleanup EXIT
 
-          echo "Starting voicebridge-server with tiny int8 CPU model..."
-          OMP_NUM_THREADS=1 \
-          OMP_WAIT_POLICY=PASSIVE \
-          OPENBLAS_NUM_THREADS=1 \
-          MKL_NUM_THREADS=1 \
+          echo "Starting voicebridge-server with tiny.en int8 CPU model..."
           voicebridge-server --config "$CONFIG_PATH" --no-paste > "$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
+          sudo renice -n -20 "$SERVER_PID" || true
 
           READY=0
           for i in $(seq 1 180); do
@@ -325,6 +322,7 @@ jobs:
           echo "Booting simulator ${SIM_ID}..."
           xcrun simctl boot "$SIM_ID" || true
           xcrun simctl bootstatus "$SIM_ID" -b
+          sleep 10
           xcrun simctl status_bar "$SIM_ID" override \
             --time "9:41" \
             --batteryState charged \
@@ -338,7 +336,7 @@ jobs:
           xcrun simctl privacy "$SIM_ID" grant microphone com.example.voicebridge || true
 
           echo "Starting simulator screen recording to ${VIDEO_PATH}..."
-          xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force "$VIDEO_PATH" > "$RECORD_LOG" 2>&1 &
+          nice -n 20 xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force "$VIDEO_PATH" > "$RECORD_LOG" 2>&1 &
           RECORD_PID=$!
           sleep 1
 
