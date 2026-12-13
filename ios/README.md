@@ -6,7 +6,7 @@ Lock-screen iPhone dictation client for [VoiceBridge](../README.md). Press the A
 
 - **iPhone running iOS 18.0 or later** (Action Button supported on iPhone 15 Pro and newer; Lock Screen and Control Center controls work on all iOS 18+ iPhones).
 - **Tailscale** installed on your iPhone and connected to the same tailnet as your laptop, with `tailscale serve` exposing the laptop receiver over HTTPS (`https://<laptop>.<tailnet>.ts.net`).
-- **Paid Apple Developer Program account ($99/year)** for automated TestFlight builds from GitHub Actions without a local Mac.
+- **Apple Account:** a free account works for SideStore sideloading; a paid Apple Developer Program membership is required only for TestFlight distribution.
 - *(Optional, only if building locally on macOS)* Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ## How It Works
@@ -30,6 +30,18 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 - **One press on the iPhone is required.** iOS strictly blocks remote push notifications from starting the microphone, opening a dictation box, or running an `AudioRecordingIntent` on a locked iPhone. A laptop shortcut can optionally chime your phone, but the recording must be started from the phone: the Action Button or Lock Screen control, or, with `ntfy_click_url` set, tapping the notification to run the VoiceBridge Shortcut (see the [laptop shortcut setup](../README.md#5-optional-laptop-shortcut-ntfy-chime)).
 - **Live Activity buttons are inactive while locked.** Apple disables interactive buttons inside Lock Screen Live Activities until unlocked. Stopping recording therefore happens automatically after ~2 seconds of silence, or by pressing the same Action Button / Lock Screen control a second time.
 - **First-time microphone permission requires opening the app once.** iOS cannot display the microphone permission prompt while locked.
+
+## Sideload from Linux with SideStore (Free Apple Account)
+
+Every iOS workflow run, including PRs, uploads a **VoiceBridge-unsigned** artifact containing `VoiceBridge-unsigned.ipa` and `source.json`. Download it from the run's **Artifacts** section and unzip the artifact first. The IPA is a Release build for a real iPhone, with `PlugIns/VoiceBridgeWidget.appex` included; SideStore signs it with your own account during installation. It cannot be installed directly as an unsigned app.
+
+1. Follow SideStore's current [prerequisites](https://docs.sidestore.io/docs/installation/prerequisites) and [installation guide](https://docs.sidestore.io/docs/installation/install), choosing the Linux build of **iloader**. Connect the unlocked iPhone by USB, trust the computer, sign in with your Apple Account in iloader, select the device, and choose **Install SideStore (Stable)**. No local Xcode or Mac is needed.
+2. On the iPhone, trust the developer in **Settings -> General -> VPN & Device Management**, enable **Developer Mode** in **Privacy & Security**, and complete the reboot prompts. Install and enable **LocalDevVPN** as directed by SideStore, sign in to SideStore with the same account, then refresh SideStore once to finish setup. If pairing later expires, follow SideStore's [pairing-file repair guide](https://docs.sidestore.io/docs/advanced/pairing-file) using iloader over USB.
+3. Transfer `VoiceBridge-unsigned.ipa` to the iPhone's Files app using your preferred private transfer method. In SideStore, open **My Apps -> +** and select it. **Keep app extensions** if prompted: removing `VoiceBridgeWidget` removes the Lock Screen and Control Center controls. Extensions also consume free-account App IDs.
+4. With a free Apple Account, refresh **both SideStore and VoiceBridge within 7 days**, before they expire. SideStore's local VPN must be active for installation and refresh. **Pause Tailscale while installing or refreshing**, since its VPN can conflict with SideStore's local VPN; afterwards turn the SideStore VPN off and reconnect Tailscale before dictating. See SideStore's [FAQ](https://docs.sidestore.io/docs/faq) for current free-account limits.
+5. Continue with [First-Time App & Lock Screen Configuration](#first-time-app--lock-screen-configuration) below and test on the real iPhone. CI compilation does not prove sideload signing or locked-device recording.
+
+On `v*` tag pushes, CI publishes the IPA and an [AltStore Classic-compatible source](https://faq.altstore.io/developers/make-a-source) as GitHub Release assets. The source's download URL is pinned to that tag, and its version, build number, minimum iOS version, microphone permission and IPA size come from the built app. Add the release's `source.json` asset URL to SideStore/AltStore sources, or use `https://github.com/<owner>/<repo>/releases/latest/download/source.json` to follow the latest release (replace the placeholders). Branch/PR artifacts are for manual IPA installation; their source URLs are previews and do not point to published assets. No release is published by a PR run.
 
 ## Apple Developer & App Store Connect Setup (No Local Mac Needed)
 
@@ -69,7 +81,39 @@ In your GitHub repository (or fork), go to **Settings** -> **Secrets and variabl
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
 | `IOS_BUNDLE_ID` | Your unique bundle ID (e.g., `com.yourname.voicebridge`) |
 
-> **Note on cloud-signing certificates:** The TestFlight workflow uses Xcode automatic cloud signing (`-allowProvisioningUpdates` with the API key) so you do not need to export `.p12` certificates. Because each ephemeral GitHub Actions runner starts with an empty keychain, Apple may create a new Distribution certificate per upload. If you upload frequently and hit Apple's certificate cap, revoke older unused API-generated certificates in the Apple Developer Portal.
+### 4. Reuse an Apple Distribution Certificate (Recommended)
+
+Without the two optional secrets below, CI keeps its existing automatic signing behaviour (`-allowProvisioningUpdates` with the API key). Fresh runners can create new distribution certificates and eventually hit Apple's certificate limit. Importing one persisted certificate and its private key avoids that churn. The paid Developer membership and the five secrets above are still required; this does not enable TestFlight for free accounts.
+
+You can create the certificate on Linux without a Mac:
+
+1. In a private directory **outside this repository**, create a private key and certificate signing request (CSR). OpenSSL prompts are local; never commit the key or upload it to an issue or PR.
+
+   ```bash
+   umask 077
+   openssl req -new -newkey rsa:2048 -nodes \
+     -keyout distribution.key -out distribution.csr \
+     -subj "/CN=VoiceBridge CI"
+   ```
+
+2. In [Apple Developer -> Certificates](https://developer.apple.com/account/resources/certificates/list), choose **+ -> Apple Distribution**, upload `distribution.csr`, and download the resulting `.cer` as `distribution.cer`. This requires an account role allowed to create distribution certificates. If the team has reached its limit, coordinate with its owner before revoking a certificate used elsewhere.
+3. Convert Apple's DER certificate and export it with the matching private key as a password-protected PKCS#12 file. On Linux with OpenSSL 3, `-legacy` provides compatibility with macOS Keychain import. Enter a strong, nonempty export password when prompted and save it securely.
+
+   ```bash
+   openssl x509 -inform DER -in distribution.cer -out distribution.pem
+   openssl pkcs12 -export -legacy -inkey distribution.key \
+     -in distribution.pem -out distribution.p12
+   base64 -w 0 distribution.p12 > distribution.p12.base64
+   ```
+
+4. Add these repository Actions secrets in GitHub's web UI:
+
+   | Secret | Value |
+   | --- | --- |
+   | `APPLE_DISTRIBUTION_CERT_BASE64` | Contents of `distribution.p12.base64` |
+   | `APPLE_DISTRIBUTION_CERT_PASSWORD` | The PKCS#12 export password |
+
+CI imports the `.p12` into an unlocked temporary keychain before archiving so automatic signing can reuse it for distribution, and removes the keychain and temporary credential files even on failure. Automatic provisioning remains enabled to obtain profiles for the app and widget. Both optional secrets must be nonempty to enable import; an invalid configured certificate fails the job rather than silently creating a replacement. Keep the private key and `.p12` in secure backup, remove temporary copies when finished, and replace the secrets before the certificate expires or is revoked.
 
 ## Installing via TestFlight
 
@@ -113,11 +157,12 @@ open VoiceBridge.xcodeproj
 
 The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/ios.yml)) runs on the `macos-26` runner with Xcode 26 (App Store Connect only accepts uploads built with Xcode 26 or later), generates the Xcode project with XcodeGen, compiles both the `VoiceBridge` app and `VoiceBridgeWidget` extension, and runs `VoiceBridgeTests` on an iOS 18+ Simulator:
 
+- **Proven by `unsigned-ipa` on every run:** a signing-free Release build for `generic/platform=iOS`, packaging into `Payload/VoiceBridge.app`, and a required embedded `PlugIns/VoiceBridgeWidget.appex`. The `VoiceBridge-unsigned` artifact includes the IPA and generated source. `v*` tag pushes publish those files to the tagged GitHub Release.
 - **Proven by CI unit tests:**
   - `SilenceDetectorTests`: energy threshold, ~2s post-speech silence auto-stop, speech resetting the silence clock, the default 8 s no-speech timeout and 120 s maximum length, reset behavior.
   - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, raw body, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), no automatic resend after a timeout or `503`, file deletion on success, file retention on failure.
   - `SettingsStoreTests`: base URL normalization (https only, plain http only for `localhost`) and `UserDefaults` persistence, `isConfigured` gating, the pending recording reference surviving an app-update data-container move, and a real Keychain save/load round trip that reads back `kSecAttrAccessibleAfterFirstUnlock`.
-- **Proven by the `simulator-demo` job** (manual **Run workflow** and pushes to `main` only): it starts `voicebridge-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `simulator-demo-video` artifact, and checks that the Release build compiles without the Debug-only sample-clip code.
+- **Proven by the `simulator-demo` job** (manual **Run workflow** and pushes to `main` only): it starts `voicebridge-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `simulator-demo-video` artifact; the separate `unsigned-ipa` job checks the Release build without the Debug-only sample-clip code on PRs too.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 
