@@ -66,6 +66,8 @@ flowchart LR
 
 - [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`android/`](android/) - Native Kotlin Android app (Quick Settings tile, widget, `voicebridge://dictate` link, silence detection). See [`android/README.md`](android/README.md).
+- [`fastlane/`](fastlane/) - Android store-listing metadata for F-Droid / IzzyOnDroid.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
 ### Shared HTTP Contract
@@ -73,7 +75,7 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, mono, 16 kHz; max 25 MB) | `200 {"text": "<transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw mono 16 kHz audio body: `audio/mp4` AAC `.m4a` (iOS) or `audio/wav` PCM16 (Android); max 25 MB | `200 {"text": "<transcript>"}` |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
@@ -147,7 +149,7 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-
 ### Prerequisites
 
 - Python 3.11+ (3.12 recommended) and [`uv`](https://docs.astral.sh/uv/) (or `pip` + `venv`)
-- Tailscale installed and signed in on both laptop and iPhone, with **HTTPS Certificates** enabled in the Tailscale Admin Console (DNS tab)
+- Tailscale installed and signed in on both laptop and phone, with **HTTPS Certificates** enabled in the Tailscale Admin Console (DNS tab)
 - Wayland paste tools: `omarchy-clipboard-paste-text` (built into Omarchy) **or** `wl-copy` (`wl-clipboard`) + `wtype`
 - Optional for GPU acceleration: NVIDIA driver (`libcuda.so.1`); CUDA runtime libraries (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) are installed inside the virtualenv with no system CUDA toolkit required.
 
@@ -182,7 +184,7 @@ openssl rand -hex 32
 
 Key settings in `~/.config/voicebridge/config.toml`:
 
-- `token` - Shared bearer token matching the iPhone app settings.
+- `token` - Shared bearer token matching the phone app settings.
 - `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
 - `model_path` - `"large-v3-turbo"` (auto-downloaded on first run) or a local CTranslate2 model directory path.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
@@ -197,7 +199,7 @@ Front the localhost receiver with `tailscale serve` so iOS App Transport Securit
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Enter that base URL and your bearer token in the iPhone app settings, and tap Test Connection (`GET /health`).
+Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Enter that base URL and your bearer token in the phone app settings, and tap Test Connection (`GET /health`).
 
 ### 4. Run as a systemd User Service
 
@@ -289,7 +291,7 @@ For laptop notifications, a version of `voicebridge-notify` supporting tap links
 
 ## Privacy & Security
 
-- **Audio never leaves your tailnet:** Recordings travel directly from your iPhone to your laptop over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary audio files to disk.
+- **Audio never leaves your tailnet:** Recordings travel directly from your phone to your laptop over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary audio files to disk.
 - **Local transcription only:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue - no audio, no transcripts, and no bearer tokens.
