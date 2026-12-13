@@ -6,7 +6,7 @@ Speak in English, Turkish, or mixed Turkish + English; VoiceBridge transcribes l
 
 ### What You Need
 
-- **Linux laptop on Wayland:** Hyprland / Omarchy (`omarchy-clipboard-paste-text`) or standard Wayland (`wl-copy` + `wtype`), Python 3.11+, and an optional NVIDIA GPU (`device = "auto"` uses CUDA when available and falls back to CPU).
+- **Linux laptop on Wayland:** Hyprland / Omarchy (`omarchy-clipboard-paste-text`) or standard Wayland (`wl-copy` + `wtype`), Python 3.11+, and an optional NVIDIA GPU (`device = "auto"` uses CUDA when an NVIDIA GPU is detected, which needs the `laptop[cuda]` install, and CPU otherwise; a CPU-only install on a machine with an NVIDIA GPU needs `device = "cpu"`).
 - **Tailscale:** Signed in on both laptop and iPhone with HTTPS Certificates enabled (`tailscale serve`).
 - **iPhone:** Any iPhone for the Shortcuts client, or iOS 18+ for the native app.
 
@@ -199,7 +199,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `token` - Shared bearer token matching the iPhone app settings.
 - `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
 - `model_path` - `"large-v3-turbo"` (auto-downloaded on first run) or a local CTranslate2 model directory path.
-- `device` / `compute_type` - `device` defaults to `"auto"` (CUDA when available, otherwise CPU; also accepts `"cuda"` or `"cpu"`); `compute_type` defaults to `"int8"`.
+- `device` / `compute_type` - `device` defaults to `"auto"` (CUDA when an NVIDIA GPU is detected, which needs the `laptop[cuda]` install, otherwise CPU; also accepts `"cuda"` or `"cpu"`, and a CPU-only `laptop` install on a machine with an NVIDIA GPU needs `"cpu"`); `compute_type` defaults to `"int8"`.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
