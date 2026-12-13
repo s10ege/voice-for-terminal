@@ -1,18 +1,24 @@
 """Reproducible Turkish speech accuracy benchmark for VoiceBridge.
 
 Evaluates the laptop receiver's own transcription path (`WhisperTranscriber` +
-`sanitize_for_paste`) against a fixed, deterministic subset of Google FLEURS
-`tr_tr` (`test` split, CC-BY-4.0), computing corpus-level Word Error Rate (WER)
-and Character Error Rate (CER) after Turkish-aware text normalization.
+`sanitize_for_paste`) and computes corpus-level Word Error Rate (WER) and
+Character Error Rate (CER) after Turkish-aware text normalization on either:
+
+- `fleurs`: a fixed, seeded subset of Google FLEURS `tr_tr` (`test` split, CC-BY-4.0)
+- `mixed`: the fixed mixed Turkish+English sentences in `MIXED_TR_EN_SENTENCES`,
+  synthesized with edge-tts neural voices (synthetic speech, optimistic numbers)
 
 Usage:
-    python -m voicebridge.bench_accuracy --limit 100 --device cpu \\
+    python -m voicebridge.bench_accuracy fleurs --limit 100 --seed 42 --device cpu \\
         --output laptop/benchmarks/fleurs_tr_tr_summary.json
+    python -m voicebridge.bench_accuracy mixed --device cpu \\
+        --output laptop/benchmarks/mixed_tr_en_summary.json
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
@@ -31,7 +37,13 @@ from urllib.request import Request, urlopen
 
 from voicebridge.config import VALID_DEVICES, Config
 from voicebridge.paste import sanitize_for_paste
-from voicebridge.transcribe import WhisperTranscriber
+from voicebridge.transcribe import (
+    BEAM_SIZE,
+    CONDITION_ON_PREVIOUS_TEXT,
+    VAD_FILTER,
+    WhisperTranscriber,
+    decode_audio_bytes,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -42,13 +54,33 @@ FLEURS_SPLIT = "test"
 FLEURS_REVISION = "70bb2e84b976b7e960aa89f1c648e09c59f894dd"
 FLEURS_LICENSE = "CC-BY-4.0"
 FLEURS_BASE_URL = "https://huggingface.co/datasets/google/fleurs/resolve"
-FLEURS_SAMPLE_RATE = 16000
+SAMPLE_RATE = 16000
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "voicebridge" / "benchmarks" / "fleurs" / FLEURS_CONFIG
 DEFAULT_SUBSET_SIZE = 100
 DEFAULT_SEED = 42
-DEFAULT_SELECTION = "seeded"
-VALID_SELECTIONS = ("seeded", "head")
+
+MIXED_TR_EN_NAME = "voicebridge/mixed_tr_en_synthetic"
+MIXED_TR_EN_SENTENCES: tuple[tuple[str, str, str], ...] = (
+    ("mix01", "tr-TR-AhmetNeural", "Bu branch'te Claude Code için yeni bir shortcut ekleyelim."),
+    ("mix02", "tr-TR-EmelNeural", "Pull request açmadan önce unit testleri tekrar çalıştır."),
+    ("mix03", "tr-TR-AhmetNeural", "Docker container ayağa kalkınca loglara bir göz atalım."),
+    ("mix04", "tr-TR-EmelNeural", "Deploy bitince staging ortamında smoke test yapacağım."),
+    ("mix05", "tr-TR-AhmetNeural", "Bu fonksiyonu refactor edip ayrı bir module olarak export et."),
+    ("mix06", "tr-TR-EmelNeural", "Tailscale bağlantısı koptuğu için webhook isteği timeout verdi."),
+    ("mix07", "tr-TR-AhmetNeural", "Yarınki meeting'te sprint planning konusunu konuşalım."),
+    ("mix08", "tr-TR-EmelNeural", "Frontend tarafında React state güncellenmiyor, bir bug var gibi."),
+    ("mix09", "tr-TR-AhmetNeural", "Commit mesajını düzelttikten sonra main branch'e merge edebilirsin."),
+    ("mix10", "tr-TR-EmelNeural", "API key'i environment variable olarak tanımla, koda yazma."),
+    ("mix11", "tr-TR-AhmetNeural", "Database migration çalışmadan backend servisini restart etme."),
+    ("mix12", "tr-TR-EmelNeural", "Laptop'ta GPU yoksa Whisper modeli CPU üzerinde çalışır."),
+    ("mix13", "tr-TR-AhmetNeural", "Code review yorumlarını okuyup feedback'e göre düzenleme yapalım."),
+    ("mix14", "tr-TR-EmelNeural", "Bu hafta içinde iOS uygulamasını TestFlight'a yüklememiz lazım."),
+    ("mix15", "en-US-AriaNeural", "Run the unit tests and open a pull request when CI turns green."),
+    ("mix16", "en-US-GuyNeural", "Please rebase this branch on main before you merge it."),
+    ("mix17", "en-US-AriaNeural", "The server returned a timeout error after the deploy finished."),
+    ("mix18", "en-US-GuyNeural", "Add a keyboard shortcut that pastes the transcript into the editor."),
+)
 
 NORMALIZATION_VERSION = "turkish_lower_no_punct_v1"
 NORMALIZATION_STEPS = [
@@ -73,17 +105,16 @@ class AudioTranscriber(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class UtteranceRecord:
-    """Single row parsed from FLEURS `test.tsv`."""
+    """Single benchmark utterance: audio filename, reference transcript and 16 kHz length."""
 
     utterance_id: str
     filename: str
     raw_transcription: str
     num_samples: int
-    gender: str = ""
 
     @property
     def duration_seconds(self) -> float:
-        return self.num_samples / float(FLEURS_SAMPLE_RATE)
+        return self.num_samples / float(SAMPLE_RATE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,8 +148,6 @@ class UtteranceResult:
     cer: float
     reference_words: int
     hypothesis_words: int
-    reference_normalized: str | None = None
-    hypothesis_normalized: str | None = None
 
 
 def normalize_turkish_text(text: str) -> str:
@@ -225,7 +254,6 @@ def parse_fleurs_tsv(tsv_path: Path) -> list[UtteranceRecord]:
                     filename=parts[1].strip(),
                     raw_transcription=parts[2].strip(),
                     num_samples=num_samples,
-                    gender=parts[6].strip() if len(parts) > 6 else "",
                 )
             )
     return records
@@ -235,21 +263,15 @@ def select_subset(
     records: Sequence[UtteranceRecord],
     *,
     limit: int = DEFAULT_SUBSET_SIZE,
-    selection: str = DEFAULT_SELECTION,
     seed: int = DEFAULT_SEED,
 ) -> list[UtteranceRecord]:
-    """Deterministically select a fixed subset of FLEURS utterances."""
+    """Deterministically select a fixed, seeded subset of FLEURS utterances."""
     if limit <= 0:
         raise ValueError(f"limit must be >= 1, got {limit}")
-    if selection not in VALID_SELECTIONS:
-        raise ValueError(f"selection must be one of {VALID_SELECTIONS}, got {selection!r}")
     if not records:
         return []
 
     count = min(limit, len(records))
-    if selection == "head":
-        return list(records[:count])
-
     # Sort into a canonical order before seeded sampling so subset membership
     # depends only on `(records, seed, limit)`, not input line ordering.
     canonical = sorted(records, key=lambda rec: (rec.filename, rec.utterance_id))
@@ -324,6 +346,49 @@ def load_audio_from_tar(
     return extracted
 
 
+def _import_edge_tts():
+    try:
+        import edge_tts
+    except ImportError as exc:
+        raise RuntimeError(
+            "The optional `edge-tts` package is required to synthesize the mixed set. "
+            "Install it with: pip install -e 'laptop[bench]'"
+        ) from exc
+    return edge_tts
+
+
+async def _synthesize_speech(text: str, voice: str) -> bytes:
+    edge_tts = _import_edge_tts()
+    chunks: list[bytes] = []
+    async for chunk in edge_tts.Communicate(text, voice).stream():
+        if chunk["type"] == "audio":
+            chunks.append(chunk["data"])
+    return b"".join(chunks)
+
+
+def synthesize_mixed_tr_en(
+    synthesize: Callable[[str, str], bytes] = lambda text, voice: asyncio.run(
+        _synthesize_speech(text, voice)
+    ),
+) -> tuple[list[UtteranceRecord], dict[str, bytes]]:
+    """Synthesize `MIXED_TR_EN_SENTENCES` into in-memory MP3 clips with their 16 kHz lengths."""
+    records: list[UtteranceRecord] = []
+    audio_by_filename: dict[str, bytes] = {}
+    for utterance_id, voice, text in MIXED_TR_EN_SENTENCES:
+        filename = f"{utterance_id}.mp3"
+        audio = synthesize(text, voice)
+        audio_by_filename[filename] = audio
+        records.append(
+            UtteranceRecord(
+                utterance_id=utterance_id,
+                filename=filename,
+                raw_transcription=text,
+                num_samples=len(decode_audio_bytes(audio, SAMPLE_RATE)),
+            )
+        )
+    return records, audio_by_filename
+
+
 def _read_cpu_model() -> str:
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.exists():
@@ -343,7 +408,7 @@ def collect_hardware_info() -> dict[str, object]:
     """Collect non-identifying hardware and Python runtime metadata."""
     return {
         "cpu": _read_cpu_model(),
-        "cpu_cores": os.cpu_count() or 0,
+        "logical_cpus": os.cpu_count() or 0,
         "os": f"{platform.system()} {platform.machine()}",
         "python": platform.python_version(),
     }
@@ -360,8 +425,6 @@ def evaluate_utterances(
     records: Sequence[UtteranceRecord],
     audio_by_filename: dict[str, bytes],
     transcriber: AudioTranscriber,
-    *,
-    include_transcripts: bool = False,
 ) -> tuple[AccuracyMetrics, list[UtteranceResult], float]:
     """Run the receiver's transcription + paste-sanitization path and score WER/CER."""
     references: list[str] = []
@@ -395,8 +458,6 @@ def evaluate_utterances(
                 cer=round(utt_metrics.cer, 6),
                 reference_words=utt_metrics.reference_words,
                 hypothesis_words=len(norm_hyp.split()) if norm_hyp else 0,
-                reference_normalized=norm_ref if include_transcripts else None,
-                hypothesis_normalized=norm_hyp if include_transcripts else None,
             )
         )
         logger.info(
@@ -416,6 +477,8 @@ def evaluate_utterances(
 
 def build_summary_payload(
     *,
+    dataset: dict[str, object],
+    selection: dict[str, object],
     records: Sequence[UtteranceRecord],
     metrics: AccuracyMetrics,
     utterance_results: Sequence[UtteranceResult],
@@ -425,39 +488,18 @@ def build_summary_payload(
     compute_type: str,
     language: str,
     initial_prompt: str,
-    revision: str,
-    selection: str,
-    seed: int,
-    limit: int,
-    include_transcripts: bool = False,
 ) -> dict[str, object]:
     """Assemble a public-safe, reproducible JSON summary for the benchmark run."""
     total_audio_seconds = sum(rec.duration_seconds for rec in records)
     unique_sentences = len({rec.utterance_id for rec in records})
     rtf = (total_elapsed_seconds / total_audio_seconds) if total_audio_seconds > 0 else 0.0
 
-    per_utterance = []
-    for item in utterance_results:
-        entry = asdict(item)
-        if not include_transcripts:
-            entry.pop("reference_normalized", None)
-            entry.pop("hypothesis_normalized", None)
-        per_utterance.append(entry)
-
     return {
         "schema_version": 1,
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "dataset": {
-            "name": FLEURS_REPO_ID,
-            "config": FLEURS_CONFIG,
-            "split": FLEURS_SPLIT,
-            "revision": revision,
-            "license": FLEURS_LICENSE,
-        },
+        "dataset": dataset,
         "selection": {
-            "method": selection,
-            "seed": seed if selection == "seeded" else None,
-            "requested_limit": limit,
+            **selection,
             "evaluated_utterances": len(records),
             "unique_sentences": unique_sentences,
             "total_audio_seconds": round(total_audio_seconds, 2),
@@ -468,9 +510,9 @@ def build_summary_payload(
             "compute_type": compute_type,
             "language": language,
             "initial_prompt": initial_prompt,
-            "vad_filter": True,
-            "beam_size": 5,
-            "condition_on_previous_text": False,
+            "vad_filter": VAD_FILTER,
+            "beam_size": BEAM_SIZE,
+            "condition_on_previous_text": CONDITION_ON_PREVIOUS_TEXT,
         },
         "normalization": {
             "name": NORMALIZATION_VERSION,
@@ -495,81 +537,83 @@ def build_summary_payload(
             "elapsed_seconds": round(total_elapsed_seconds, 2),
             "realtime_factor": round(rtf, 3),
         },
-        "utterances": per_utterance,
+        "utterances": [asdict(item) for item in utterance_results],
     }
 
 
 def _build_parser() -> argparse.ArgumentParser:
     defaults = Config()
-    parser = argparse.ArgumentParser(
-        prog="python -m voicebridge.bench_accuracy",
-        description="Benchmark VoiceBridge Turkish transcription WER/CER on FLEURS tr_tr.",
-    )
-    parser.add_argument(
-        "--dataset-cache",
-        type=Path,
-        default=DEFAULT_CACHE_DIR,
-        help="Directory to cache downloaded FLEURS files (default: ~/.cache/voicebridge/benchmarks/fleurs/tr_tr)",
-    )
-    parser.add_argument(
-        "--revision",
-        default=FLEURS_REVISION,
-        help=f"Pinned HuggingFace commit SHA for {FLEURS_REPO_ID} (default: {FLEURS_REVISION})",
-    )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=DEFAULT_SUBSET_SIZE,
-        help=f"Number of utterances to evaluate (default: {DEFAULT_SUBSET_SIZE})",
-    )
-    parser.add_argument(
-        "--selection",
-        choices=VALID_SELECTIONS,
-        default=DEFAULT_SELECTION,
-        help="Subset selection mode: 'seeded' random sample or 'head' first N rows (default: seeded)",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=DEFAULT_SEED,
-        help=f"PRNG seed for --selection seeded (default: {DEFAULT_SEED})",
-    )
-    parser.add_argument(
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
         "--model",
         default=defaults.model_path,
         help=f"Whisper model alias or local CTranslate2 path (default: {defaults.model_path})",
     )
-    parser.add_argument(
+    common.add_argument(
         "--device",
         choices=sorted(VALID_DEVICES),
         default=defaults.device,
         help=f"Compute device (default: {defaults.device})",
     )
-    parser.add_argument(
+    common.add_argument(
         "--compute-type",
         default=defaults.compute_type,
         help=f"CTranslate2 quantization type (default: {defaults.compute_type})",
     )
-    parser.add_argument(
+    common.add_argument(
         "--language",
         default=defaults.language,
         help="ISO 639-1 language code, or empty string for auto-detection (default: auto)",
     )
-    parser.add_argument(
+    common.add_argument(
         "--initial-prompt",
         default=defaults.initial_prompt,
         help="Optional initial_prompt passed to WhisperTranscriber (default: empty)",
     )
-    parser.add_argument(
+    common.add_argument(
         "--output",
         type=Path,
         default=None,
         help="Optional path to write the JSON benchmark summary",
     )
-    parser.add_argument(
-        "--include-transcripts",
-        action="store_true",
-        help="Include normalized reference/hypothesis strings in per-utterance JSON (off by default)",
+
+    parser = argparse.ArgumentParser(
+        prog="python -m voicebridge.bench_accuracy",
+        description="Benchmark VoiceBridge Turkish transcription WER/CER.",
+    )
+    datasets = parser.add_subparsers(dest="dataset", required=True)
+    fleurs = datasets.add_parser(
+        "fleurs",
+        parents=[common],
+        help=f"Seeded subset of {FLEURS_REPO_ID} {FLEURS_CONFIG}/{FLEURS_SPLIT} ({FLEURS_LICENSE})",
+    )
+    fleurs.add_argument(
+        "--dataset-cache",
+        type=Path,
+        default=DEFAULT_CACHE_DIR,
+        help="Directory to cache downloaded FLEURS files (default: ~/.cache/voicebridge/benchmarks/fleurs/tr_tr)",
+    )
+    fleurs.add_argument(
+        "--revision",
+        default=FLEURS_REVISION,
+        help=f"Pinned HuggingFace commit SHA for {FLEURS_REPO_ID} (default: {FLEURS_REVISION})",
+    )
+    fleurs.add_argument(
+        "--limit",
+        type=int,
+        default=DEFAULT_SUBSET_SIZE,
+        help=f"Number of utterances to evaluate (default: {DEFAULT_SUBSET_SIZE})",
+    )
+    fleurs.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"PRNG seed for the subset sample (default: {DEFAULT_SEED})",
+    )
+    datasets.add_parser(
+        "mixed",
+        parents=[common],
+        help="Fixed mixed Turkish+English sentences synthesized with edge-tts (synthetic speech)",
     )
     return parser
 
@@ -584,15 +628,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Fail fast before downloading large files if optional `jiwer` is missing.
     _import_jiwer()
 
-    tsv_path, tar_path = ensure_fleurs_tr_tr(args.dataset_cache.expanduser(), revision=args.revision)
-    all_records = parse_fleurs_tsv(tsv_path)
-    selected = select_subset(
-        all_records,
-        limit=args.limit,
-        selection=args.selection,
-        seed=args.seed,
-    )
-    audio_map = load_audio_from_tar(tar_path, [rec.filename for rec in selected])
+    if args.dataset == "fleurs":
+        tsv_path, tar_path = ensure_fleurs_tr_tr(
+            args.dataset_cache.expanduser(), revision=args.revision
+        )
+        selected = select_subset(parse_fleurs_tsv(tsv_path), limit=args.limit, seed=args.seed)
+        audio_map = load_audio_from_tar(tar_path, [rec.filename for rec in selected])
+        dataset: dict[str, object] = {
+            "name": FLEURS_REPO_ID,
+            "config": FLEURS_CONFIG,
+            "split": FLEURS_SPLIT,
+            "revision": args.revision,
+            "license": FLEURS_LICENSE,
+        }
+        selection: dict[str, object] = {"seed": args.seed, "requested_limit": args.limit}
+    else:
+        selected, audio_map = synthesize_mixed_tr_en()
+        dataset = {
+            "name": MIXED_TR_EN_NAME,
+            "source": "voicebridge.bench_accuracy.MIXED_TR_EN_SENTENCES synthesized with edge-tts",
+            "speech": "synthetic (neural TTS); cleaner than real speech, so error rates are optimistic",
+            "voices": sorted({voice for _, voice, _ in MIXED_TR_EN_SENTENCES}),
+        }
+        selection = {}
 
     transcriber = WhisperTranscriber(
         model_path=args.model,
@@ -613,9 +671,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         selected,
         audio_map,
         transcriber,
-        include_transcripts=args.include_transcripts,
     )
     summary = build_summary_payload(
+        dataset=dataset,
+        selection=selection,
         records=selected,
         metrics=metrics,
         utterance_results=utterance_results,
@@ -625,11 +684,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         compute_type=args.compute_type,
         language=args.language,
         initial_prompt=args.initial_prompt,
-        revision=args.revision,
-        selection=args.selection,
-        seed=args.seed,
-        limit=args.limit,
-        include_transcripts=args.include_transcripts,
     )
 
     if args.output is not None:
@@ -643,7 +697,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     m = summary["metrics"]
     assert isinstance(m, dict)
     print(
-        f"FLEURS {FLEURS_CONFIG}/{FLEURS_SPLIT} (n={len(selected)}, "
+        f"{dataset['name']} (n={len(selected)}, "
         f"model={_sanitize_model_label(args.model)}, device={resolved_device}, "
         f"compute_type={args.compute_type}, language={args.language or 'auto'}): "
         f"WER={m['wer_percent']:.2f}% CER={m['cer_percent']:.2f}% "

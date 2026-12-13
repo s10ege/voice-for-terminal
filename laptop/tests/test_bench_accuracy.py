@@ -6,10 +6,13 @@ import builtins
 import io
 from pathlib import Path
 import tarfile
+import wave
 
+import faster_whisper
 import pytest
 
 from voicebridge.bench_accuracy import (
+    MIXED_TR_EN_SENTENCES,
     UtteranceRecord,
     _sanitize_model_label,
     build_summary_payload,
@@ -19,7 +22,19 @@ from voicebridge.bench_accuracy import (
     normalize_turkish_text,
     parse_fleurs_tsv,
     select_subset,
+    synthesize_mixed_tr_en,
 )
+from voicebridge.transcribe import WhisperTranscriber
+
+
+def _silent_wav(num_samples: int, sample_rate: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(b"\x00\x00" * num_samples)
+    return buf.getvalue()
 
 
 def test_normalize_turkish_casing_handles_dotted_and_dotless_i() -> None:
@@ -117,8 +132,7 @@ def test_parse_fleurs_tsv_and_errors(tmp_path: Path) -> None:
     assert records[0].filename == "clip1.wav"
     assert records[0].raw_transcription == "Merhaba dünya."
     assert records[0].duration_seconds == pytest.approx(2.0)
-    assert records[0].gender == "FEMALE"
-    assert records[1].gender == ""
+    assert records[1].raw_transcription == "İyi günler."
 
     bad_cols = tmp_path / "bad_cols.tsv"
     bad_cols.write_text("101\tonly_two_cols\n", encoding="utf-8")
@@ -131,32 +145,43 @@ def test_parse_fleurs_tsv_and_errors(tmp_path: Path) -> None:
         parse_fleurs_tsv(bad_samples)
 
 
-def test_select_subset_seeded_and_head() -> None:
+def test_select_subset_is_seeded_and_order_invariant() -> None:
     records = [
         UtteranceRecord(str(i), f"clip_{i:02d}.wav", f"Cümle {i}.", 16000)
         for i in range(10)
     ]
 
-    head = select_subset(records, limit=3, selection="head")
-    assert [r.filename for r in head] == ["clip_00.wav", "clip_01.wav", "clip_02.wav"]
-
     # Seeded selection must be invariant to input row order.
-    s1 = select_subset(records, limit=4, selection="seeded", seed=42)
-    s2 = select_subset(list(reversed(records)), limit=4, selection="seeded", seed=42)
+    s1 = select_subset(records, limit=4, seed=42)
+    s2 = select_subset(list(reversed(records)), limit=4, seed=42)
     assert s1 == s2
     assert len(s1) == 4
 
-    s3 = select_subset(records, limit=4, selection="seeded", seed=99)
+    s3 = select_subset(records, limit=4, seed=99)
     assert s3 != s1
 
     # Clamps cleanly if limit exceeds dataset size.
-    assert len(select_subset(records, limit=50, selection="head")) == 10
+    assert {r.filename for r in select_subset(records, limit=50)} == {r.filename for r in records}
 
     with pytest.raises(ValueError, match="limit must be >= 1"):
         select_subset(records, limit=0)
 
-    with pytest.raises(ValueError, match="selection must be one of"):
-        select_subset(records, limit=2, selection="random")
+
+def test_synthesize_mixed_tr_en_builds_records_from_committed_sentences() -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_synthesize(text: str, voice: str) -> bytes:
+        calls.append((text, voice))
+        return _silent_wav(8000 + len(calls))
+
+    records, audio = synthesize_mixed_tr_en(fake_synthesize)
+
+    assert calls == [(text, voice) for _, voice, text in MIXED_TR_EN_SENTENCES]
+    assert [r.raw_transcription for r in records] == [text for _, _, text in MIXED_TR_EN_SENTENCES]
+    assert [r.num_samples for r in records] == [8000 + i for i in range(1, len(calls) + 1)]
+    assert records[0].duration_seconds == pytest.approx(8001 / 16000)
+    assert len({r.filename for r in records}) == len(records)
+    assert set(audio) == {r.filename for r in records}
 
 
 def test_load_audio_from_tar_and_missing_error(tmp_path: Path) -> None:
@@ -193,9 +218,7 @@ def test_evaluate_utterances_and_summary_payload_privacy() -> None:
             return "Işık hızlı yayılır."
 
     fake = FakeTranscriber()
-    metrics, utt_results, elapsed = evaluate_utterances(
-        records, audio, fake, include_transcripts=False
-    )
+    metrics, utt_results, elapsed = evaluate_utterances(records, audio, fake)
 
     assert fake.seen == [b"audio-a", b"audio-b"]
     assert metrics.utterance_count == 2
@@ -207,6 +230,8 @@ def test_evaluate_utterances_and_summary_payload_privacy() -> None:
     assert utt_results[0].wer == 0.0
 
     summary = build_summary_payload(
+        dataset={"name": "google/fleurs", "revision": "abc123"},
+        selection={"seed": 42, "requested_limit": 2},
         records=records,
         metrics=metrics,
         utterance_results=utt_results,
@@ -216,15 +241,60 @@ def test_evaluate_utterances_and_summary_payload_privacy() -> None:
         compute_type="int8",
         language="",
         initial_prompt="",
-        revision="abc123",
-        selection="seeded",
-        seed=42,
-        limit=2,
-        include_transcripts=False,
     )
+    assert summary["dataset"] == {"name": "google/fleurs", "revision": "abc123"}
+    assert summary["selection"]["seed"] == 42
+    assert summary["selection"]["requested_limit"] == 2
+    assert summary["selection"]["evaluated_utterances"] == 2
+    assert summary["selection"]["total_audio_seconds"] == pytest.approx(3.0)
     assert summary["transcriber"]["model"] == "large-v3-turbo"
     assert "secretuser" not in str(summary)
-    assert "reference_normalized" not in summary["utterances"][0]
-    assert "hypothesis_normalized" not in summary["utterances"][0]
+    assert set(summary["utterances"][0]) == {
+        "utterance_id",
+        "filename",
+        "audio_seconds",
+        "elapsed_seconds",
+        "wer",
+        "cer",
+        "reference_words",
+        "hypothesis_words",
+    }
     assert _sanitize_model_label("large-v3-turbo") == "large-v3-turbo"
     assert _sanitize_model_label("/tmp/private/custom-model") == "custom-model"
+
+
+def test_summary_reports_decoding_settings_the_receiver_passes_to_whisper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    class FakeWhisperModel:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def transcribe(self, audio: object, **kwargs: object):
+            seen.update(kwargs)
+            return iter(()), None
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
+    transcriber = WhisperTranscriber("large-v3-turbo", device="cpu")
+    record = UtteranceRecord("1", "a.wav", "merhaba", 16000)
+    metrics, utt_results, elapsed = evaluate_utterances(
+        [record], {"a.wav": _silent_wav(16000)}, transcriber
+    )
+
+    summary = build_summary_payload(
+        dataset={},
+        selection={},
+        records=[record],
+        metrics=metrics,
+        utterance_results=utt_results,
+        total_elapsed_seconds=elapsed,
+        model_path="large-v3-turbo",
+        device="cpu",
+        compute_type="int8",
+        language="",
+        initial_prompt="",
+    )
+    for key in ("vad_filter", "beam_size", "condition_on_previous_text"):
+        assert summary["transcriber"][key] == seen[key]

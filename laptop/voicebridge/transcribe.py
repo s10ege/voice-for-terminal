@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 _CUDA_LIBS_LOADED = False
 _CUDA_LIBS_LOCK = threading.Lock()
 
+VAD_FILTER = True
+BEAM_SIZE = 5
+CONDITION_ON_PREVIOUS_TEXT = False
+
 
 class AudioDecodeError(ValueError):
     """Raised when uploaded audio bytes are empty or cannot be decoded."""
@@ -161,9 +165,9 @@ class WhisperTranscriber:
                     audio,
                     language=self._language,
                     initial_prompt=self._initial_prompt,
-                    vad_filter=True,
-                    beam_size=5,
-                    condition_on_previous_text=False,
+                    vad_filter=VAD_FILTER,
+                    beam_size=BEAM_SIZE,
+                    condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
                 )
                 parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
             except Exception as exc:
