@@ -46,9 +46,13 @@ final class DictationDemoUITests: XCTestCase {
         XCTAssertTrue(dictateButton.isEnabled, "Start Dictation button should be enabled when configured")
         dictateButton.tap()
 
+        // Wait through the 2s listening window and initial upload before polling
+        // so XCTest accessibility snapshots do not compete for CI runner CPU.
+        Thread.sleep(forTimeInterval: 3.0)
+
         // Wait for Listening -> Sending -> Sent transcript from the localhost Whisper receiver.
         let transcriptLabel = app.staticTexts["lastDictationText"]
-        if !transcriptLabel.waitForExistence(timeout: 30) {
+        if !transcriptLabel.waitForExistence(timeout: 25) {
             let errorLabel = app.staticTexts["dictationErrorLabel"]
             let errorInfo = errorLabel.exists ? " (UI error: \(errorLabel.label))" : ""
             XCTFail("Returned transcript did not appear on screen\(errorInfo)")

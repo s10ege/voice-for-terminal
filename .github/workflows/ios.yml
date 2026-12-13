@@ -288,6 +288,10 @@ jobs:
           trap cleanup EXIT
 
           echo "Starting voicebridge-server with tiny int8 CPU model..."
+          OMP_NUM_THREADS=1 \
+          OMP_WAIT_POLICY=PASSIVE \
+          OPENBLAS_NUM_THREADS=1 \
+          MKL_NUM_THREADS=1 \
           voicebridge-server --config "$CONFIG_PATH" --no-paste > "$SERVER_LOG" 2>&1 &
           SERVER_PID=$!
 
