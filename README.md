@@ -1,2 +1,251 @@
-# voicebridge
-Dictate from a locked iPhone into the focused window on a Linux (Hyprland) laptop: Action Button recording, local Whisper over Tailscale
+# VoiceBridge
+
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over Tailscale.
+
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~2 seconds, and watch clean UTF-8 text paste directly into your terminal (e.g. Claude Code) without pressing Enter.
+
+<!-- Demo placeholder: replace with recorded GIF once TestFlight build is installed on device -->
+> **Demo**
+>
+> _Demo GIF coming soon - Action Button press on locked iPhone -> Live Activity recording -> local Whisper transcription -> bracketed paste into Claude Code._
+
+---
+
+## Why This Architecture Exists (The iOS Lock-Screen Limit)
+
+The natural first idea for phone-to-laptop dictation is "press a laptop hotkey -> phone wakes up and starts listening immediately." On iOS (18 through 26+), Apple blocks that at the OS level:
+
+- Background APNs pushes cannot activate a recording `AVAudioSession` (`cannotStartRecording` / `cannotInterruptOthers`).
+- Push notifications never auto-expand into a text input box or trigger Shortcuts automatically.
+- Interactive buttons on Lock Screen Live Activities are disabled until Face ID / passcode unlock.
+
+VoiceBridge works *within* iOS's documented lock-screen capabilities instead of fighting them:
+
+1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
+2. **One-press flow with silence auto-stop:** Recording stops automatically after ~2 seconds of silence (or on a second press), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
+3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. It wakes the screen as a cue without attempting to start the microphone.
+4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph LaptopShortcut["Optional Laptop Trigger"]
+        HK["Hyprland Keybind"] --> NTFY["voicebridge-notify (ntfy)"]
+    end
+
+    subgraph iPhone["Locked iPhone (No Unlock / No App Open)"]
+        AB["Action Button / Lock Screen Control"] --> INT["AudioRecordingIntent + LiveActivity"]
+        INT --> REC["AVAudioRecorder (16 kHz mono AAC .m4a + silence stop)"]
+    end
+
+    NTFY -. "Chime cue only (never starts mic)" .-> AB
+
+    subgraph Tailnet["Tailscale WireGuard Mesh"]
+        TS["tailscale serve (HTTPS / Let's Encrypt)"]
+    end
+
+    subgraph Laptop["Linux Laptop (Wayland / Hyprland)"]
+        SRV["voicebridge-server (127.0.0.1:8765)"]
+        WH["faster-whisper large-v3-turbo (CUDA INT8)"]
+        PASTE["omarchy-clipboard-paste-text --universal / wl-copy + wtype"]
+        WIN["Focused Window (Claude Code / Terminal / Editor)"]
+    end
+
+    REC -- "POST /dictate (Bearer token, audio/mp4)" --> TS
+    TS --> SRV
+    SRV --> WH
+    WH --> SRV
+    SRV --> PASTE
+    PASTE --> WIN
+    SRV -- "200 OK {text}" --> TS
+```
+
+### Repository Layout
+
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, systemd user unit, and unit tests.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
+
+### Shared HTTP Contract
+
+| Endpoint | Auth | Request | Response |
+| --- | --- | --- | --- |
+| `GET /health` | None | Empty | `200 {"ok": true}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, mono, 16 kHz; max 25 MB) | `200 {"text": "<transcript>"}` |
+
+Error status codes on `POST /dictate`:
+- `401` - Missing, malformed, or wrong bearer token.
+- `400` - Empty body, missing/invalid `Content-Length`, or undecodable audio payload.
+- `413` - Request body exceeds the 25 MB limit.
+- `503` - Whisper model initialization or transcription failure.
+
+---
+
+## Measured Numbers
+
+Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voicebridge-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
+
+### Latency & VRAM
+
+| Metric | Measured Value | Notes |
+| --- | --- | --- |
+| Idle GPU VRAM baseline | `42 MiB` | GTX 1650 idle (Intel iGPU drives Hyprland) |
+| VRAM after model load | `897 MiB` (`+855 MiB`) | `large-v3-turbo` INT8 weights in VRAM |
+| Peak VRAM during inference | `1133 MiB` (`+1091 MiB`) | `nvidia-smi` sampled every 50 ms during requests; leaves ~2.9 GiB free on a 4 GiB GPU |
+| Server cold start (cached model) | `4.13 s` | Process start until `/health` returns `200` |
+| First `POST /dictate` (warmup) | `4.07 s` (4068 ms) | 7.82 s mono 16 kHz AAC clip (55 KB), auto-detect |
+| Warm median `POST /dictate` (auto-detect) | `3.68 s` (3682-3689 ms) | Runs 2-4; language ID runs its own encoder pass before decoding (`~1.73 s`, the gap to the `language = "tr"` row) |
+| Warm median `POST /dictate` (`language = "tr"`) | `1.95 s` (1949-1965 ms) | Runs 2-4; skips the language-ID pass while keeping English dev terms |
+| Pure English clip (auto-detect) | `3.61 s` (3607-3620 ms) | Median of 4 warm runs; 5.47 s mono 16 kHz AAC clip (37 KB) |
+
+*(Why INT8 instead of FP16 on GTX 1650: the Turing TU117M GPU has no FP16 Tensor Cores. In the same benchmark, `compute_type = "float16"` took `15.47 s` (warm median) and `1935 MiB` peak VRAM, whereas `int8` ran 4.2x faster with 41% less VRAM.)*
+
+### Turkish + English Transcription Sample
+
+Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-AhmetNeural` and `en-US-AriaNeural`) with `initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, shortcut"`:
+
+- **Mixed TR+EN input:** `"Bu branch'te Claude Code için yeni bir shortcut ekleyelim, sonra Tailscale üzerinden commit edip pull request açalım."`
+  - **Auto-detected:** `tr` (`prob = 1.00`)
+  - **Output:** `"Bu brançta Claude Code için yeni bir shortcut ekleyelim, sonra Tailscale üzerinden commit edip pull request açalım."`
+  - **Notes:** Preserves `Claude Code`, `shortcut`, `Tailscale`, `commit`, `pull request`, and the sentence's Turkish characters (`ç, ı, ü`). Because the test clip was generated with a Turkish-only TTS voice that pronounces `"branch'te"` phonetically, that English word drifted to `"brançta"`; natural bilingual human speech typically yields cleaner English loanwords.
+- **Pure EN input:** `"Run the unit tests and open a pull request on GitHub when CI turns green."`
+  - **Auto-detected:** `en` (`prob = 1.00`)
+  - **Output:** `"Run the unit tests and open a pull request on GitHub when CI turns green."`
+
+---
+
+## Laptop Setup (Linux / Wayland / Hyprland)
+
+### Prerequisites
+
+- Python 3.11+ (3.12 recommended) and [`uv`](https://docs.astral.sh/uv/) (or `pip` + `venv`)
+- Tailscale installed and signed in on both laptop and iPhone, with **HTTPS Certificates** enabled in the Tailscale Admin Console (DNS tab)
+- Wayland paste tools: `omarchy-clipboard-paste-text` (built into Omarchy) **or** `wl-copy` (`wl-clipboard`) + `wtype`
+- Optional for GPU acceleration: NVIDIA driver (`libcuda.so.1`); CUDA runtime libraries (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) are installed inside the virtualenv with no system CUDA toolkit required.
+
+### 1. Install into a User Virtualenv
+
+```bash
+git clone https://github.com/s10ege/voicebridge.git ~/.local/share/voicebridge
+uv venv --python 3.12 ~/.local/share/voicebridge/.venv
+
+# With NVIDIA CUDA support (recommended):
+uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
+  -e "$HOME/.local/share/voicebridge/laptop[cuda]"
+
+# Or CPU-only:
+uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
+  -e ~/.local/share/voicebridge/laptop
+```
+
+### 2. Configure Outside the Repository
+
+Secrets, tokens, and Tailscale hostnames never belong in git. Copy the example config to `~/.config/voicebridge/config.toml` and lock down its permissions:
+
+```bash
+mkdir -p ~/.config/voicebridge
+cp ~/.local/share/voicebridge/laptop/config.example.toml ~/.config/voicebridge/config.toml
+chmod 600 ~/.config/voicebridge/config.toml
+
+# Generate a random bearer token and set it as `token` in config.toml
+# (the server refuses to start while `token` is empty):
+openssl rand -hex 32
+```
+
+Key settings in `~/.config/voicebridge/config.toml`:
+
+- `token` - Shared bearer token matching the iPhone app settings.
+- `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
+- `model_path` - `"large-v3-turbo"` (auto-downloaded on first run) or a local CTranslate2 model directory path.
+- `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
+- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
+- `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
+
+### 3. Expose Over Tailscale HTTPS
+
+Front the localhost receiver with `tailscale serve` so iOS App Transport Security gets a valid Let's Encrypt certificate with zero ATS exceptions:
+
+```bash
+tailscale serve --bg http://127.0.0.1:8765
+```
+
+Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Enter that base URL and your bearer token in the iPhone app settings, and tap Test Connection (`GET /health`).
+
+### 4. Run as a systemd User Service
+
+Install the provided unit file from [`laptop/systemd/voicebridge.service`](laptop/systemd/voicebridge.service):
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp ~/.local/share/voicebridge/laptop/systemd/voicebridge.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now voicebridge.service
+```
+
+Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland).
+
+### 5. Optional Laptop Shortcut (`ntfy` Chime)
+
+If you want a laptop keybind that chimes your iPhone when you are ready to talk (remember: this only sends a notification cue; pressing the iPhone Action Button or Lock Screen control starts recording):
+
+1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voicebridge/config.toml`.
+2. Add a Hyprland keybind:
+
+**Omarchy (`~/.config/hypr/bindings.lua`):**
+
+```lua
+o.bind("SUPER + SHIFT + V", "VoiceBridge nudge", "~/.local/share/voicebridge/.venv/bin/voicebridge-notify")
+```
+
+**Standard Hyprland (`~/.config/hypr/hyprland.conf`):**
+
+```ini
+bind = SUPER SHIFT, V, exec, ~/.local/share/voicebridge/.venv/bin/voicebridge-notify
+```
+
+---
+
+## iPhone Setup
+
+The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight. See [`ios/README.md`](ios/README.md) for:
+
+- Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
+- Pairing the iPhone with `https://<laptop>.<tailnet>.ts.net` and your bearer token
+- Assigning VoiceBridge to the **Action Button** or a **Lock Screen Control**
+- Recommended iOS Lock Screen privacy toggles so recording works without unlocking
+
+---
+
+## Privacy & Security
+
+- **Audio never leaves your tailnet:** Recordings travel directly from your iPhone to your laptop over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary audio files to disk.
+- **Local transcription only:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
+- **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue - no audio, no transcripts, and no bearer tokens.
+- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voicebridge/config.toml` (`chmod 600`).
+
+---
+
+## Engineering Notes & Design Choices
+
+- **Why `faster-whisper` (CUDA INT8) over `whisper.cpp` (Vulkan Q5_0):** `whisper.cpp` Vulkan Q5_0 uses less VRAM (~600 MiB vs ~1133 MiB peak here), but compiling it from source requires `vulkan-headers` and a C++ toolchain. `faster-whisper` installs cleanly in a user-level Python virtualenv with bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels (preloaded automatically in `voicebridge/transcribe.py` so systemd works without `LD_LIBRARY_PATH` hacks), includes Silero VAD, and leaves ~2.9 GiB VRAM free on a 4 GiB GTX 1650.
+- **Why Python stdlib `ThreadingHTTPServer`:** The contract has two endpoints (`GET /health`, `POST /dictate`) and raw binary bodies. Using stdlib `http.server` + `tomllib` + `urllib.request` keeps the receiver small, zero-framework, fast to start, and easy to unit-test.
+- **Why direct PyAV decoding instead of `faster_whisper.audio.decode_audio`:** Recent PyAV (`av>=17`) removed `metadata_errors` from `av.open()`, breaking `faster-whisper`'s internal helper. Decoding directly via `av.open(io.BytesIO(data))` + `av.AudioResampler` avoids that breakage, handles `.m4a` files with end-of-file `moov` atoms in memory without temp files, and cleanly distinguishes corrupt payloads (`400`) from inference errors (`503`).
+- **Why clipboard paste instead of raw `wtype` keystrokes:** Typing raw characters with `wtype` breaks Turkish UTF-8 characters (`ç, ğ, ı, İ, ö, ş, ü`) on non-Turkish XKB layouts and turns newlines into accidental Enter presses in Claude Code's TUI. `omarchy-clipboard-paste-text --universal` (and the `wl-copy` + `wtype` `Shift+Insert` fallback) pastes UTF-8 safely without ever pressing Enter.
+
+---
+
+## Development & Tests
+
+```bash
+uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
+  -e 'laptop[dev]'
+~/.local/share/voicebridge/.venv/bin/pytest -v laptop/tests
+```
+
+## License
+
+[MIT](LICENSE)

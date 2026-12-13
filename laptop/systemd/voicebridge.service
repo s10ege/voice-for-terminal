@@ -1,0 +1,15 @@
+[Unit]
+Description=VoiceBridge local Whisper dictation receiver
+After=network-online.target graphical-session.target
+Wants=network-online.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/voicebridge/.venv/bin/voicebridge-server
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=graphical-session.target

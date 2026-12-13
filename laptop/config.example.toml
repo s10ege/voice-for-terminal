@@ -1,0 +1,39 @@
+# VoiceBridge laptop configuration example.
+# Copy to ~/.config/voicebridge/config.toml and lock down permissions:
+#   mkdir -p ~/.config/voicebridge
+#   cp config.example.toml ~/.config/voicebridge/config.toml
+#   chmod 600 ~/.config/voicebridge/config.toml
+
+# Shared bearer token required on POST /dictate. The server refuses to start while it is empty.
+# Generate with: openssl rand -hex 32
+token = ""
+
+# Bind on localhost by default so `tailscale serve` fronts the receiver with HTTPS.
+host = "127.0.0.1"
+port = 8765
+
+# Whisper model alias (downloaded on first run) or path to a local CTranslate2 model directory.
+model_path = "large-v3-turbo"
+
+# Compute device: "auto" (CUDA if available, else CPU), "cuda", or "cpu".
+device = "auto"
+
+# Quantization type. "int8" keeps large-v3-turbo around 1.1 GiB VRAM (1133 MiB measured peak on a 4 GiB GTX 1650).
+compute_type = "int8"
+
+# Leave empty for automatic language detection (recommended for mixed Turkish + English).
+# Set an ISO 639-1 code such as "tr" or "en" to pin a single language.
+language = ""
+
+# Optional vocabulary hint for Whisper (helps mixed Turkish/English technical terms).
+initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, lock screen"
+
+# Set to false to return transcripts over HTTP without pasting into the focused window.
+paste_enabled = true
+
+# Optional ntfy topic URL used by `voicebridge-notify` for the laptop shortcut chime.
+# Example: "https://ntfy.sh/replace-with-unguessable-topic"
+ntfy_topic_url = ""
+
+# Optional bearer token if your ntfy topic requires authentication.
+ntfy_token = ""
