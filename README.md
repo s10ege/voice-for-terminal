@@ -188,6 +188,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
+- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"shortcuts://run-shortcut?name=VoiceBridge"`. Empty by default (notification cue only).
 
 ### 3. Expose Over Tailscale HTTPS
 
@@ -214,10 +215,11 @@ Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE
 
 ### 5. Optional Laptop Shortcut (`ntfy` Chime)
 
-If you want a laptop keybind that chimes your iPhone when you are ready to talk (remember: this only sends a notification cue; pressing the iPhone Action Button or Lock Screen control starts recording):
+A laptop keybind can chime your iPhone when you are ready to talk. Configure a tap link to open an iOS Shortcut and start recording, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voicebridge/config.toml`.
-2. Add a Hyprland keybind:
+2. To record by tapping the notification or its **Record** button, create an iOS Shortcut named **VoiceBridge**: **Record Audio**, then **Get Contents of URL** to POST the recording to your receiver's `/dictate` endpoint with the bearer header, then **Show Result**. Set `ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"` in the config. If unset, the notification remains a cue to start recording manually.
+3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 

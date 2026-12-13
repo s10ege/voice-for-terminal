@@ -31,6 +31,7 @@ class Config:
     paste_enabled: bool = True
     ntfy_topic_url: str = ""
     ntfy_token: str = ""
+    ntfy_click_url: str = ""
 
     def validate_for_server(self) -> None:
         if not self.token.strip():
@@ -98,6 +99,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         paste_enabled=bool(_require_type(raw, "paste_enabled", bool, True)),
         ntfy_topic_url=str(_require_type(raw, "ntfy_topic_url", str, "")),
         ntfy_token=str(_require_type(raw, "ntfy_token", str, "")),
+        ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, "")),
     )
 
     if cfg.model_path.startswith("~"):

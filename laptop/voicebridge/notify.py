@@ -2,7 +2,7 @@
 
 iOS does not allow a remote push to open the microphone or start recording on a
 locked iPhone. This helper simply chimes the phone with a notification so the
-user can press the Action Button or Lock Screen control.
+user can tap a configured link to start an iOS Shortcut.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from urllib import request as urllib_request
 from voicebridge.config import ConfigError, load_config
 
 
-MESSAGE = "Speak now - press Action Button on your iPhone"
+MESSAGE = "Speak now - tap to dictate"
 TITLE = "VoiceBridge"
 
 
@@ -28,6 +28,7 @@ def send_speak_now(
     topic_url: str,
     *,
     token: str = "",
+    click_url: str = "",
     timeout: float = 5.0,
     opener: Callable[..., object] = urllib_request.urlopen,
 ) -> None:
@@ -41,6 +42,10 @@ def send_speak_now(
     }
     if token.strip():
         headers["Authorization"] = f"Bearer {token.strip()}"
+
+    if click_url.strip():
+        headers["Click"] = click_url.strip()
+        headers["Actions"] = f"view, Record, {click_url.strip()}"
 
     req = urllib_request.Request(
         url,
@@ -71,7 +76,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(config_path=args.config)
         config.validate_for_notify()
-        send_speak_now(config.ntfy_topic_url, token=config.ntfy_token)
+        send_speak_now(
+            config.ntfy_topic_url, token=config.ntfy_token, click_url=config.ntfy_click_url
+        )
     except (ConfigError, NotifyError) as exc:
         print(f"voicebridge-notify: {exc}", file=sys.stderr)
         return 1

@@ -9,7 +9,8 @@ import pytest
 from voicebridge.notify import NotifyError, send_speak_now
 
 
-def test_send_speak_now_posts_headers_and_optional_token() -> None:
+@pytest.mark.parametrize("click_url", ["", "shortcuts://run-shortcut?name=VoiceBridge"])
+def test_send_speak_now_posts_headers_and_optional_token(click_url: str) -> None:
     captured: list[urllib_request.Request] = []
 
     class FakeResponse:
@@ -24,6 +25,7 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     send_speak_now(
         "https://ntfy.sh/test-topic",
         token="ntfy-secret",
+        click_url=click_url,
         opener=fake_opener,
     )
 
@@ -31,11 +33,13 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     req = captured[0]
     assert req.full_url == "https://ntfy.sh/test-topic"
     assert req.get_method() == "POST"
-    assert req.data.startswith(b"Speak now")
+    assert req.data == b"Speak now - tap to dictate"
     assert req.get_header("Authorization") == "Bearer ntfy-secret"
     assert req.get_header("Title") == "VoiceBridge"
     assert req.get_header("Priority") == "high"
     assert req.get_header("Tags") == "microphone"
+    assert req.get_header("Click") == (click_url or None)
+    assert req.get_header("Actions") == (f"view, Record, {click_url}" if click_url else None)
 
 
 def test_send_speak_now_raises_on_http_error_status() -> None:

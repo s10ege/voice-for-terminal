@@ -20,6 +20,7 @@ def test_defaults_when_no_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert cfg.paste_enabled is True
     assert cfg.token == ""
     assert cfg.ntfy_topic_url == ""
+    assert cfg.ntfy_click_url == ""
 
 
 def test_loads_toml(tmp_path: Path) -> None:
@@ -38,6 +39,7 @@ def test_loads_toml(tmp_path: Path) -> None:
                 'paste_enabled = false',
                 'ntfy_topic_url = "https://ntfy.sh/example-topic"',
                 'ntfy_token = "file-ntfy-token"',
+                'ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"',
             ]
         ),
         encoding="utf-8",
@@ -53,6 +55,7 @@ def test_loads_toml(tmp_path: Path) -> None:
     assert cfg.paste_enabled is False
     assert cfg.ntfy_topic_url == "https://ntfy.sh/example-topic"
     assert cfg.ntfy_token == "file-ntfy-token"
+    assert cfg.ntfy_click_url == "shortcuts://run-shortcut?name=VoiceBridge"
 
 
 def test_explicit_missing_config_raises(tmp_path: Path) -> None:
