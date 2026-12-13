@@ -12,9 +12,22 @@ enum AudioRecorderError: Error, LocalizedError {
     }
 }
 
+/// Abstraction over audio capture so Debug UI tests can feed a bundled sample clip
+/// through `DictationCoordinator` without touching Release builds.
+@MainActor
+protocol AudioRecording: AnyObject {
+    var requiresMicrophonePermission: Bool { get }
+    func startRecording(
+        onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
+    ) throws -> URL
+    func stopRecording() -> URL?
+    func cancelRecording()
+}
+
 /// Records mono 16 kHz AAC (.m4a) audio and feeds live power levels into `SilenceDetector`.
 @MainActor
-final class AudioRecorder {
+final class AudioRecorder: AudioRecording {
+    var requiresMicrophonePermission: Bool { true }
     static let recordingSettings: [String: Any] = [
         AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
         AVSampleRateKey: 16_000,

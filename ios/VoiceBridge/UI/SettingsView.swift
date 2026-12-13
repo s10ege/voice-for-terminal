@@ -12,8 +12,14 @@ struct SettingsView: View {
     @State private var tokenText: String = ""
     @State private var connectionStatus: ConnectionStatus = .idle
     @State private var saveError: String?
+    @State private var dictationError: String?
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
+
+    private var isConfigured: Bool {
+        SettingsStore.normalizeBaseURL(baseURLText) != nil
+            && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private enum ConnectionStatus: Equatable {
         case idle
@@ -68,6 +74,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(connectionStatus == .testing)
+                    .accessibilityIdentifier("testConnectionButton")
 
                     if let saveError {
                         Text(saveError)
@@ -80,6 +87,85 @@ struct SettingsView: View {
                     Text("Laptop Receiver")
                 } footer: {
                     Text("Use your Tailscale HTTPS URL from `tailscale serve`. The token is stored in the iOS Keychain so dictation works while locked.")
+                }
+
+                Section("Dictation") {
+                    Button {
+                        Task { await toggleDictation() }
+                    } label: {
+                        HStack {
+                            if coordinator.isRecording {
+                                Label("Stop Dictation", systemImage: "stop.circle.fill")
+                                    .foregroundStyle(.red)
+                                Spacer()
+                                ProgressView()
+                                    .tint(.red)
+                            } else if coordinator.isUploading {
+                                Label("Sending to Laptop...", systemImage: "arrow.up.circle.fill")
+                                    .foregroundStyle(.blue)
+                                Spacer()
+                                ProgressView()
+                                    .tint(.blue)
+                            } else {
+                                Label("Start Dictation", systemImage: "mic.circle.fill")
+                            }
+                        }
+                    }
+                    .disabled(coordinator.isUploading || (!coordinator.isRecording && !isConfigured))
+                    .accessibilityIdentifier("dictateButton")
+
+                    if coordinator.isRecording {
+                        Label("Listening - auto-stops after silence", systemImage: "waveform")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("dictationStatusLabel")
+                    } else if coordinator.isUploading {
+                        Label("Transcribing on laptop...", systemImage: "sparkles")
+                            .font(.footnote)
+                            .foregroundStyle(.blue)
+                            .accessibilityIdentifier("dictationStatusLabel")
+                    }
+
+                    if let dictationError {
+                        Label(dictationError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("dictationErrorLabel")
+                    }
+                }
+
+                if let status = coordinator.lastStatusMessage, !status.isEmpty {
+                    Section("Last Dictation") {
+                        Text(status)
+                            .font(.body)
+                            .accessibilityIdentifier("lastDictationText")
+                    }
+                }
+
+                if coordinator.pendingRecordingURL != nil {
+                    Section("Unsent Recording") {
+                        Text("The last recording was saved after an upload failure.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+
+                        Button {
+                            Task { await coordinator.retryPendingRecording() }
+                        } label: {
+                            HStack {
+                                Text("Retry Upload")
+                                Spacer()
+                                if coordinator.isUploading {
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(coordinator.isUploading || !isConfigured)
+
+                        Button("Discard Recording", role: .destructive) {
+                            coordinator.discardPendingRecording()
+                        }
+                        .disabled(coordinator.isUploading)
+                    }
                 }
 
                 Section("Device Permissions") {
@@ -106,39 +192,6 @@ struct SettingsView: View {
                             .foregroundStyle(liveActivitiesEnabled ? .green : .orange)
                     }
                 }
-
-                if coordinator.pendingRecordingURL != nil {
-                    Section("Unsent Recording") {
-                        Text("The last recording was saved after an upload failure.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-
-                        Button {
-                            Task { await coordinator.retryPendingRecording() }
-                        } label: {
-                            HStack {
-                                Text("Retry Upload")
-                                Spacer()
-                                if coordinator.isUploading {
-                                    ProgressView()
-                                }
-                            }
-                        }
-                        .disabled(coordinator.isUploading || !settingsStore.isConfigured)
-
-                        Button("Discard Recording", role: .destructive) {
-                            coordinator.discardPendingRecording()
-                        }
-                        .disabled(coordinator.isUploading)
-                    }
-                }
-
-                if let status = coordinator.lastStatusMessage, !status.isEmpty {
-                    Section("Last Dictation") {
-                        Text(status)
-                            .font(.footnote)
-                    }
-                }
             }
             .navigationTitle("VoiceBridge")
             .onAppear {
@@ -163,16 +216,27 @@ struct SettingsView: View {
             Label("Connected (/health ok)", systemImage: "checkmark.circle.fill")
                 .font(.footnote)
                 .foregroundStyle(.green)
+                .accessibilityIdentifier("connectionStatusLabel")
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote)
                 .foregroundStyle(.red)
+                .accessibilityIdentifier("connectionStatusLabel")
         }
     }
 
     private func refreshPermissionState() {
         micPermission = AVAudioApplication.shared.recordPermission
         liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
+    private func toggleDictation() async {
+        dictationError = nil
+        do {
+            try await coordinator.toggleDictation()
+        } catch {
+            dictationError = error.localizedDescription
+        }
     }
 
     private func testConnection() async {

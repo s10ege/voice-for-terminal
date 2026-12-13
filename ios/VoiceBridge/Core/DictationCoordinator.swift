@@ -23,7 +23,25 @@ enum VoiceBridgeError: Error, LocalizedError {
 /// and Tailscale upload with failed-recording retention.
 @MainActor
 final class DictationCoordinator: ObservableObject {
-    static let shared = DictationCoordinator()
+    static let shared: DictationCoordinator = makeShared()
+
+    private static func makeShared() -> DictationCoordinator {
+        #if DEBUG
+        if let debugConfig = DebugLaunchConfiguration.current {
+            debugConfig.applySettings(to: .shared)
+            if let clipURL = debugConfig.sampleClipURL {
+                return DictationCoordinator(
+                    settingsStore: .shared,
+                    recorder: SampleClipAudioRecorder(
+                        clipURL: clipURL,
+                        autoStopDelay: debugConfig.autoStopDelay
+                    )
+                )
+            }
+        }
+        #endif
+        return DictationCoordinator()
+    }
 
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isUploading: Bool = false
@@ -32,7 +50,7 @@ final class DictationCoordinator: ObservableObject {
 
     private let settingsStore: SettingsStore
     private let client: DictationClient
-    private let recorder: AudioRecorder
+    private let recorder: AudioRecording
     private let liveActivityManager: LiveActivityManager
     private var currentStartedAt: Date?
     private var isStarting = false
@@ -43,7 +61,7 @@ final class DictationCoordinator: ObservableObject {
     init(
         settingsStore: SettingsStore = .shared,
         client: DictationClient = DictationClient(),
-        recorder: AudioRecorder? = nil,
+        recorder: AudioRecording? = nil,
         liveActivityManager: LiveActivityManager? = nil
     ) {
         self.settingsStore = settingsStore
@@ -99,8 +117,10 @@ final class DictationCoordinator: ObservableObject {
             throw VoiceBridgeError.liveActivitiesDisabled
         }
 
-        guard AVAudioApplication.shared.recordPermission == .granted else {
-            throw VoiceBridgeError.microphonePermissionRequired
+        if recorder.requiresMicrophonePermission {
+            guard AVAudioApplication.shared.recordPermission == .granted else {
+                throw VoiceBridgeError.microphonePermissionRequired
+            }
         }
 
         guard settingsStore.isConfigured else {
