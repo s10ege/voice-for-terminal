@@ -173,3 +173,221 @@ jobs:
         if: always()
         run: |
           rm -rf "${RUNNER_TEMP}/asc" "${RUNNER_TEMP}/ExportOptions.plist" ios/Config/Local.xcconfig
+
+  simulator-demo:
+    name: iOS Simulator Dictation Demo Video
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install laptop receiver (CPU)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "./laptop"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Verify Release build compiles cleanly without debug audio source
+        run: |
+          xcodebuild build \
+            -project ios/VoiceBridge.xcodeproj \
+            -scheme VoiceBridge \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Select iOS Simulator
+        id: sim
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          candidates = []
+          for runtime, devices in data.items():
+              if "SimRuntime.iOS-" not in runtime:
+                  continue
+              version = tuple(int(n) for n in re.findall(r"\d+", runtime))
+              if version < (18, 0):
+                  continue
+              for device in devices:
+                  name = device.get("name", "")
+                  if device.get("isAvailable") and "iPhone" in name:
+                      # Prefer standard Pro iPhones (Dynamic Island + clean 9:19.5 aspect ratio)
+                      is_pro = "Pro" in name and "Max" not in name
+                      candidates.append((version, is_pro, name, device["udid"]))
+          if not candidates:
+              sys.exit("No available iOS 18+ iPhone simulator found")
+          candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+          print(candidates[0][3])
+          ')
+          echo "udid=${SIM_ID}" >> "$GITHUB_OUTPUT"
+          echo "Selected simulator UDID: ${SIM_ID}"
+
+      - name: Build app and UI tests for simulator
+        run: |
+          xcodebuild build-for-testing \
+            -project ios/VoiceBridge.xcodeproj \
+            -scheme VoiceBridgeUITests \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath ios/build/DerivedData \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=-
+
+      - name: Run localhost Whisper receiver, UI test, and record simulator video
+        env:
+          SIM_ID: ${{ steps.sim.outputs.udid }}
+          DEMO_TOKEN: voicebridge-simulator-demo-token
+          DEMO_PORT: "8765"
+        run: |
+          set -euo pipefail
+
+          CONFIG_PATH="${RUNNER_TEMP}/demo-config.toml"
+          SERVER_LOG="${RUNNER_TEMP}/voicebridge-server.log"
+          RECORD_LOG="${RUNNER_TEMP}/record-video.log"
+          VIDEO_DIR="ios/build/demo"
+          VIDEO_PATH="${VIDEO_DIR}/voicebridge-simulator-demo.mp4"
+          mkdir -p "$VIDEO_DIR"
+
+          cat > "$CONFIG_PATH" <<EOF
+          token = "${DEMO_TOKEN}"
+          host = "127.0.0.1"
+          port = ${DEMO_PORT}
+          model_path = "tiny.en"
+          device = "cpu"
+          compute_type = "int8"
+          language = "en"
+          paste_enabled = false
+          EOF
+
+          SERVER_PID=""
+          RECORD_PID=""
+          cleanup() {
+            if [ -n "$RECORD_PID" ] && kill -0 "$RECORD_PID" 2>/dev/null; then
+              kill -INT "$RECORD_PID" || true
+              wait "$RECORD_PID" || true
+            fi
+            if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill -TERM "$SERVER_PID" || true
+              wait "$SERVER_PID" || true
+            fi
+          }
+          trap cleanup EXIT
+
+          echo "Starting voicebridge-server with tiny.en int8 CPU model..."
+          voicebridge-server --config "$CONFIG_PATH" --no-paste > "$SERVER_LOG" 2>&1 &
+          SERVER_PID=$!
+          sudo renice -n -20 "$SERVER_PID" || true
+
+          READY=0
+          for i in $(seq 1 180); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "voicebridge-server exited prematurely:"
+              cat "$SERVER_LOG"
+              exit 1
+            fi
+            if curl -sf "http://localhost:${DEMO_PORT}/health" >/dev/null 2>&1; then
+              READY=1
+              echo "voicebridge-server ready after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "Timed out waiting for voicebridge-server /health:"
+            cat "$SERVER_LOG"
+            exit 1
+          fi
+
+          echo "Warming up Whisper model before starting UI test recording..."
+          WARMUP_RESP=$(curl -sf -X POST "http://localhost:${DEMO_PORT}/dictate" \
+            -H "Authorization: Bearer ${DEMO_TOKEN}" \
+            -H "Content-Type: audio/mp4" \
+            --data-binary @ios/VoiceBridgeUITests/Resources/sample-dictation.m4a)
+          echo "Warmup response: ${WARMUP_RESP}"
+
+          echo "Booting simulator ${SIM_ID}..."
+          xcrun simctl boot "$SIM_ID" || true
+          xcrun simctl bootstatus "$SIM_ID" -b
+          sleep 10
+          xcrun simctl status_bar "$SIM_ID" override \
+            --time "9:41" \
+            --batteryState charged \
+            --batteryLevel 100 \
+            --wifiBars 3 \
+            --cellularMode active \
+            --cellularBars 4 || true
+
+          xcrun simctl install "$SIM_ID" \
+            ios/build/DerivedData/Build/Products/Debug-iphonesimulator/VoiceBridge.app
+
+          echo "Starting simulator screen recording to ${VIDEO_PATH}..."
+          nice -n 20 xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force "$VIDEO_PATH" > "$RECORD_LOG" 2>&1 &
+          RECORD_PID=$!
+          sleep 1
+
+          set +e
+          TEST_RUNNER_VOICEBRIDGE_BASE_URL="http://localhost:${DEMO_PORT}" \
+          TEST_RUNNER_VOICEBRIDGE_TOKEN="${DEMO_TOKEN}" \
+          xcodebuild test-without-building \
+            -project ios/VoiceBridge.xcodeproj \
+            -scheme VoiceBridgeUITests \
+            -destination "platform=iOS Simulator,id=${SIM_ID}" \
+            -derivedDataPath ios/build/DerivedData \
+            -resultBundlePath ios/build/UITestResults.xcresult \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=-
+          TEST_STATUS=$?
+          set -e
+
+          echo "Stopping simulator screen recording cleanly (SIGINT)..."
+          if kill -0 "$RECORD_PID" 2>/dev/null; then
+            kill -INT "$RECORD_PID" || true
+            wait "$RECORD_PID" || true
+          fi
+          RECORD_PID=""
+
+          echo "Stopping voicebridge-server..."
+          if kill -0 "$SERVER_PID" 2>/dev/null; then
+            kill -TERM "$SERVER_PID" || true
+            wait "$SERVER_PID" || true
+          fi
+          SERVER_PID=""
+
+          echo "--- voicebridge-server log ---"
+          cat "$SERVER_LOG" || true
+          echo "--- recordVideo log ---"
+          cat "$RECORD_LOG" || true
+
+          if [ "$TEST_STATUS" -ne 0 ]; then
+            echo "UI test failed with exit code ${TEST_STATUS}"
+            exit "$TEST_STATUS"
+          fi
+
+          if [ ! -s "$VIDEO_PATH" ]; then
+            echo "Expected non-empty video file at ${VIDEO_PATH}"
+            exit 1
+          fi
+          ls -lh "$VIDEO_PATH"
+
+      - name: Upload simulator demo video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-demo-video
+          path: ios/build/demo/voicebridge-simulator-demo.mp4
+          if-no-files-found: warn

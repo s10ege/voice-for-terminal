@@ -72,6 +72,23 @@ targets:
     dependencies:
       - target: VoiceBridge
 
+  VoiceBridgeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: VoiceBridgeUITests
+        excludes:
+          - "Resources/**"
+      - path: VoiceBridgeUITests/Resources/sample-dictation.m4a
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: VoiceBridge
+    dependencies:
+      - target: VoiceBridge
+
 schemes:
   VoiceBridge:
     build:
@@ -82,3 +99,12 @@ schemes:
     test:
       targets:
         - VoiceBridgeTests
+  VoiceBridgeUITests:
+    build:
+      targets:
+        VoiceBridge: all
+        VoiceBridgeWidget: [build]
+        VoiceBridgeUITests: [test]
+    test:
+      targets:
+        - VoiceBridgeUITests

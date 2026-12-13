@@ -11,7 +11,7 @@ Lock-screen iPhone dictation client for [VoiceBridge](../README.md). Press the A
 
 ## How It Works
 
-The project is defined purely as text in [project.yml](project.yml) (no hand-edited `.xcodeproj` checked into git) and builds two targets plus unit tests:
+The project is defined purely as text in [project.yml](project.yml) (no hand-edited `.xcodeproj` checked into git) and builds two targets plus unit and UI tests:
 
 - **`VoiceBridge` (App target):**
   - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`.
@@ -117,6 +117,7 @@ The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/io
   - `SilenceDetectorTests`: energy threshold, ~2s post-speech silence auto-stop, speech resetting the silence clock, the default 8 s no-speech timeout and 120 s maximum length, reset behavior.
   - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, raw body, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), no automatic resend after a timeout or `503`, file deletion on success, file retention on failure.
   - `SettingsStoreTests`: base URL normalization (https only, plain http only for `localhost`) and `UserDefaults` persistence, `isConfigured` gating, the pending recording reference surviving an app-update data-container move, and a real Keychain save/load round trip that reads back `kSecAttrAccessibleAfterFirstUnlock`.
+- **Proven by the `simulator-demo` job** (manual **Run workflow** and pushes to `main` only): it starts `voicebridge-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `simulator-demo-video` artifact, and checks that the Release build compiles without the Debug-only sample-clip code.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 

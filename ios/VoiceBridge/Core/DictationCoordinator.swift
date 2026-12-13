@@ -23,7 +23,23 @@ enum VoiceBridgeError: Error, LocalizedError {
 /// and Tailscale upload with failed-recording retention.
 @MainActor
 final class DictationCoordinator: ObservableObject {
-    static let shared = DictationCoordinator()
+    static let shared: DictationCoordinator = makeShared()
+
+    private static func makeShared() -> DictationCoordinator {
+        #if DEBUG
+        if let debugConfig = DebugLaunchConfiguration.current {
+            debugConfig.applySettings(to: .shared)
+            return DictationCoordinator(
+                settingsStore: .shared,
+                client: DictationClient(
+                    dictateTimeout: debugConfig.requestTimeout ?? DictationClient.defaultDictateTimeout
+                ),
+                recorder: SampleClipAudioRecorder(clipURL: debugConfig.sampleClipURL)
+            )
+        }
+        #endif
+        return DictationCoordinator()
+    }
 
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isUploading: Bool = false
@@ -32,7 +48,7 @@ final class DictationCoordinator: ObservableObject {
 
     private let settingsStore: SettingsStore
     private let client: DictationClient
-    private let recorder: AudioRecorder
+    private let recorder: AudioRecording
     private let liveActivityManager: LiveActivityManager
     private var currentStartedAt: Date?
     private var isStarting = false
@@ -43,7 +59,7 @@ final class DictationCoordinator: ObservableObject {
     init(
         settingsStore: SettingsStore = .shared,
         client: DictationClient = DictationClient(),
-        recorder: AudioRecorder? = nil,
+        recorder: AudioRecording? = nil,
         liveActivityManager: LiveActivityManager? = nil
     ) {
         self.settingsStore = settingsStore
@@ -99,8 +115,10 @@ final class DictationCoordinator: ObservableObject {
             throw VoiceBridgeError.liveActivitiesDisabled
         }
 
-        guard AVAudioApplication.shared.recordPermission == .granted else {
-            throw VoiceBridgeError.microphonePermissionRequired
+        if recorder.requiresMicrophonePermission {
+            guard AVAudioApplication.shared.recordPermission == .granted else {
+                throw VoiceBridgeError.microphonePermissionRequired
+            }
         }
 
         guard settingsStore.isConfigured else {
@@ -205,7 +223,6 @@ final class DictationCoordinator: ObservableObject {
 
         let token = settingsStore.loadToken()
         isUploading = true
-        defer { isUploading = false }
 
         let request = Task {
             try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: token)
@@ -224,6 +241,8 @@ final class DictationCoordinator: ObservableObject {
             }
             settingsStore.pendingRecordingURL = pendingRecordingURL
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
+            // Clear before ending the Live Activity so the UI never shows "Sending" next to the result.
+            isUploading = false
             if updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
@@ -231,6 +250,7 @@ final class DictationCoordinator: ObservableObject {
             keepFailedRecording(fileURL)
             let message = error.localizedDescription
             lastStatusMessage = message
+            isUploading = false
             if updateLiveActivity {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
             }

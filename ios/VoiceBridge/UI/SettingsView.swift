@@ -14,6 +14,14 @@ struct SettingsView: View {
     @State private var saveError: String?
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
+    #if DEBUG
+    @State private var dictationError: String?
+
+    private var isConfigured: Bool {
+        SettingsStore.normalizeBaseURL(baseURLText) != nil
+            && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    #endif
 
     private enum ConnectionStatus: Equatable {
         case idle
@@ -68,6 +76,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(connectionStatus == .testing)
+                    .accessibilityIdentifier("testConnectionButton")
 
                     if let saveError {
                         Text(saveError)
@@ -81,6 +90,53 @@ struct SettingsView: View {
                 } footer: {
                     Text("Use your Tailscale HTTPS URL from `tailscale serve`. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
+
+                #if DEBUG
+                Section("Dictation") {
+                    Button {
+                        Task { await toggleDictation() }
+                    } label: {
+                        HStack {
+                            if coordinator.isRecording {
+                                Label("Stop Dictation", systemImage: "stop.circle.fill")
+                                    .foregroundStyle(.red)
+                                Spacer()
+                                ProgressView()
+                                    .tint(.red)
+                            } else if coordinator.isUploading {
+                                Label("Sending to Laptop...", systemImage: "arrow.up.circle.fill")
+                                    .foregroundStyle(.blue)
+                                Spacer()
+                                ProgressView()
+                                    .tint(.blue)
+                            } else {
+                                Label("Start Dictation", systemImage: "mic.circle.fill")
+                            }
+                        }
+                    }
+                    .disabled(coordinator.isUploading || (!coordinator.isRecording && !isConfigured))
+                    .accessibilityIdentifier("dictateButton")
+
+                    if coordinator.isRecording {
+                        Label("Listening - auto-stops after silence", systemImage: "waveform")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("dictationStatusLabel")
+                    } else if coordinator.isUploading {
+                        Label("Transcribing on laptop...", systemImage: "sparkles")
+                            .font(.footnote)
+                            .foregroundStyle(.blue)
+                            .accessibilityIdentifier("dictationStatusLabel")
+                    }
+
+                    if let dictationError {
+                        Label(dictationError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("dictationErrorLabel")
+                    }
+                }
+                #endif
 
                 Section("Device Permissions") {
                     HStack {
@@ -137,6 +193,7 @@ struct SettingsView: View {
                     Section("Last Dictation") {
                         Text(status)
                             .font(.footnote)
+                            .accessibilityIdentifier("lastDictationText")
                     }
                 }
             }
@@ -163,10 +220,12 @@ struct SettingsView: View {
             Label("Connected (/health ok)", systemImage: "checkmark.circle.fill")
                 .font(.footnote)
                 .foregroundStyle(.green)
+                .accessibilityIdentifier("connectionStatusLabel")
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote)
                 .foregroundStyle(.red)
+                .accessibilityIdentifier("connectionStatusLabel")
         }
     }
 
@@ -174,6 +233,17 @@ struct SettingsView: View {
         micPermission = AVAudioApplication.shared.recordPermission
         liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     }
+
+    #if DEBUG
+    private func toggleDictation() async {
+        dictationError = nil
+        do {
+            try await coordinator.toggleDictation()
+        } catch {
+            dictationError = error.localizedDescription
+        }
+    }
+    #endif
 
     private func testConnection() async {
         guard let url = SettingsStore.normalizeBaseURL(baseURLText) else {

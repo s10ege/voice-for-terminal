@@ -43,11 +43,12 @@ final class LiveActivityManager {
             state: .sent(startedAt: startedAt, preview: preview),
             staleDate: nil
         )
+        // Drop the reference first: a new dictation may start while this end is pending.
+        currentActivity = nil
         await activity.end(
             content,
             dismissalPolicy: .after(Date().addingTimeInterval(4))
         )
-        currentActivity = nil
     }
 
     func finishFailed(startedAt: Date, message: String) async {
@@ -56,11 +57,12 @@ final class LiveActivityManager {
             state: .failed(startedAt: startedAt, message: message),
             staleDate: nil
         )
+        // Drop the reference first: a new dictation may start while this end is pending.
+        currentActivity = nil
         await activity.end(
             content,
             dismissalPolicy: .after(Date().addingTimeInterval(8))
         )
-        currentActivity = nil
     }
 
     func endImmediately() async {
