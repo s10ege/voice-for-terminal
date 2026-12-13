@@ -24,10 +24,33 @@ protocol AudioRecording: AnyObject {
     func cancelRecording()
 }
 
+/// Audio capture interface that also reports live power levels and elapsed duration.
+@MainActor
+protocol MeteredAudioRecording: AnyObject {
+    var currentDuration: TimeInterval { get }
+    func startRecording(
+        onMeter: @escaping @MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void,
+        onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
+    ) throws -> URL
+    func stopRecording(deactivateSession: Bool) -> URL?
+    func cancelRecording(deactivateSession: Bool)
+}
+
+extension MeteredAudioRecording {
+    func stopRecording() -> URL? {
+        stopRecording(deactivateSession: true)
+    }
+
+    func cancelRecording() {
+        cancelRecording(deactivateSession: true)
+    }
+}
+
 /// Records mono 16 kHz AAC (.m4a) audio and feeds live power levels into `SilenceDetector`.
 @MainActor
-final class AudioRecorder: AudioRecording {
+final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     var requiresMicrophonePermission: Bool { true }
+    var currentDuration: TimeInterval { recorder?.currentTime ?? 0 }
     static let recordingSettings: [String: Any] = [
         AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
         AVSampleRateKey: 16_000,
@@ -39,21 +62,37 @@ final class AudioRecorder: AudioRecording {
     nonisolated static let recordingsDirectory = URL.applicationSupportDirectory
         .appendingPathComponent("VoiceBridge/Recordings", isDirectory: true)
 
+    private let recordingsDirectory: URL
+    private let filePrefix: String
     private var recorder: AVAudioRecorder?
     private var meterTimer: Timer?
     private var silenceDetector: SilenceDetector
+    private var onMeter: (@MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void)?
     private var onAutoStop: (@MainActor (SilenceDetector.StopReason) -> Void)?
     private var activeFileURL: URL?
 
-    init(silenceDetector: SilenceDetector = SilenceDetector()) {
+    init(
+        silenceDetector: SilenceDetector = SilenceDetector(),
+        recordingsDirectory: URL = AudioRecorder.recordingsDirectory,
+        filePrefix: String = "dictation"
+    ) {
         self.silenceDetector = silenceDetector
+        self.recordingsDirectory = recordingsDirectory
+        self.filePrefix = filePrefix
     }
 
     func startRecording(
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
+        try startRecording(onMeter: { _, _ in }, onAutoStop: onAutoStop)
+    }
+
+    func startRecording(
+        onMeter: @escaping @MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void,
+        onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
+    ) throws -> URL {
         let directory = try prepareRecordingsDirectory()
-        let fileURL = directory.appendingPathComponent("dictation-\(UUID().uuidString).m4a")
+        let fileURL = directory.appendingPathComponent("\(filePrefix)-\(UUID().uuidString).m4a")
 
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .default)
@@ -75,6 +114,7 @@ final class AudioRecorder: AudioRecording {
             silenceDetector.reset()
             self.recorder = newRecorder
             self.activeFileURL = fileURL
+            self.onMeter = onMeter
             self.onAutoStop = onAutoStop
 
             let timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -94,8 +134,13 @@ final class AudioRecorder: AudioRecording {
     }
 
     func stopRecording() -> URL? {
+        stopRecording(deactivateSession: true)
+    }
+
+    func stopRecording(deactivateSession shouldDeactivate: Bool) -> URL? {
         meterTimer?.invalidate()
         meterTimer = nil
+        onMeter = nil
         onAutoStop = nil
 
         let url = activeFileURL
@@ -103,12 +148,18 @@ final class AudioRecorder: AudioRecording {
         recorder = nil
         activeFileURL = nil
 
-        deactivateSession()
+        if shouldDeactivate {
+            deactivateSession()
+        }
         return url
     }
 
     func cancelRecording() {
-        let url = stopRecording()
+        cancelRecording(deactivateSession: true)
+    }
+
+    func cancelRecording(deactivateSession shouldDeactivate: Bool) {
+        let url = stopRecording(deactivateSession: shouldDeactivate)
         if let url {
             try? FileManager.default.removeItem(at: url)
         }
@@ -121,10 +172,12 @@ final class AudioRecorder: AudioRecording {
         recorder.updateMeters()
         let power = recorder.averagePower(forChannel: 0)
         let timestamp = recorder.currentTime
+        onMeter?(power, timestamp)
 
         if case .stop(let reason) = silenceDetector.processSample(powerDB: power, at: timestamp) {
             meterTimer?.invalidate()
             meterTimer = nil
+            onMeter = nil
             let callback = onAutoStop
             onAutoStop = nil
             callback?(reason)
@@ -136,7 +189,7 @@ final class AudioRecorder: AudioRecording {
     }
 
     private func prepareRecordingsDirectory() throws -> URL {
-        let directory = Self.recordingsDirectory
+        let directory = recordingsDirectory
         if !FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.createDirectory(
                 at: directory,

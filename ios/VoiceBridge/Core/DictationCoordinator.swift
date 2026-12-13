@@ -46,6 +46,10 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var pendingRecordingURL: URL?
     @Published private(set) var lastStatusMessage: String?
 
+    var requiresMicrophonePermission: Bool {
+        recorder.requiresMicrophonePermission
+    }
+
     private let settingsStore: SettingsStore
     private let client: DictationClient
     private let recorder: AudioRecording

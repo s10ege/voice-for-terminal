@@ -296,6 +296,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 - **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no audio, no transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voicebridge/config.toml` (`chmod 600`).
+- **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 
 ---
 
