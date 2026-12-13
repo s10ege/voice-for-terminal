@@ -22,6 +22,7 @@ from voicebridge.config import Config
 from voicebridge.demo import (
     DemoError,
     build_server_command,
+    discard_pending_input,
     enter_pressed,
     main,
     managed_receiver,
@@ -217,6 +218,19 @@ def test_enter_pressed_consumes_one_waiting_line() -> None:
         writer.flush()
         assert enter_pressed(reader) is True
         assert enter_pressed(reader) is False
+
+
+def test_discard_pending_input_drops_enter_typed_before_prompt() -> None:
+    master_fd, slave_fd = os.openpty()
+    with os.fdopen(slave_fd, "r") as terminal:
+        try:
+            os.write(master_fd, b"\n")
+            assert enter_pressed(terminal) is True
+            os.write(master_fd, b"\n")
+            discard_pending_input(terminal)
+            assert enter_pressed(terminal) is False
+        finally:
+            os.close(master_fd)
 
 
 def test_run_demo_loop_enter_stops_turn_early_and_sends_recording(tmp_path: Path) -> None:

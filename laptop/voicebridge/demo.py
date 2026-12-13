@@ -10,6 +10,7 @@ from pathlib import Path
 import select
 import subprocess
 import sys
+import termios
 import time
 from typing import Callable, TextIO
 
@@ -176,6 +177,19 @@ def enter_pressed(stream: TextIO | None = None) -> bool:
     return True
 
 
+def discard_pending_input(stream: TextIO | None = None) -> None:
+    """Drop keystrokes already typed on a terminal `stream` (default stdin) so they cannot answer the next prompt."""
+    active = stream if stream is not None else sys.stdin
+    if active.isatty():
+        termios.tcflush(active, termios.TCIFLUSH)
+
+
+def prompt_for_turn(prompt: str) -> str:
+    """Show `prompt` and read a fresh line, ignoring Enter presses made before the prompt appeared."""
+    discard_pending_input()
+    return input(prompt)
+
+
 def dictate_once(
     base_url: str,
     token: str,
@@ -246,7 +260,7 @@ def run_demo_loop(
     source_factory: Callable[[], AudioSource],
     *,
     detector: SilenceDetector | None = None,
-    input_fn: Callable[[str], str] = input,
+    input_fn: Callable[[str], str] = prompt_for_turn,
     stop_fn: Callable[[], bool] = enter_pressed,
     post_fn: Callable[..., str] = post_dictate,
     encode_fn: Callable[..., bytes] = encode_pcm16_to_m4a,

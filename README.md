@@ -236,7 +236,7 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 4. **What to expect:**
    - If the receiver is not already healthy on `GET /health`, `voicebridge-demo` starts `voicebridge.server` for you and waits for Whisper to finish loading (if a receiver is already running, it reuses it).
    - When prompted, press **Enter** to start listening (switch focus to another window if you want the text pasted there), speak, and pause for ~2 seconds. Recording stops automatically, transcribes locally, pastes into the focused window without pressing Enter (unless `--no-paste` is set), prints the transcript and latency, and prompts for the next utterance.
-   - Press **Enter** while recording to stop that turn early and send what was recorded (like the phone's second press).
+   - While the demo terminal is focused (for example with `--no-paste`), press **Enter** while recording to stop that turn early and send what was recorded (like the phone's second press). When another window is focused for pasting, Enter goes to that window instead, so rely on the silence threshold below.
    - If you do not speak for 8 seconds, the turn cancels without uploading and returns to the prompt.
    - If recording never stops on its own (noisy mic or GPU fan), raise the silence threshold, for example `voicebridge-demo --silence-threshold-db -35`.
 5. **How to stop:** Type `q` and press **Enter**, or press **Ctrl+C** (or **Ctrl+D**). If `voicebridge-demo` started the receiver, it shuts the receiver down cleanly on exit; an already-running receiver is left running.
