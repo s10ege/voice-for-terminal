@@ -75,7 +75,7 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, mono, 16 kHz; max 25 MB) | `200 {"text": "<transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB) | `200 {"text": "<transcript>"}` |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
@@ -273,6 +273,12 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 ---
 
 ## iPhone Setup
+
+### Instant Free Client: iOS Shortcut
+
+Want to dictate from your iPhone right away with no Apple Developer account, TestFlight, or app build? Use Apple's built-in **Shortcuts** app as a VoiceBridge client. It works on any iPhone (including models without an Action Button) via Back Tap or Lock Screen / Control Center, and by tapping the laptop's `ntfy` notification once `voicebridge-notify` supports `ntfy_click_url`. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
+
+### Native iOS App
 
 The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight. See [`ios/README.md`](ios/README.md) for:
 
