@@ -157,6 +157,8 @@ final class DictationCoordinator: ObservableObject {
             clearPendingRecordingReference()
             return
         }
+        beginUploadBackgroundTask()
+        defer { endUploadBackgroundTask() }
         await uploadFile(fileURL, startedAt: Date(), updateLiveActivity: false)
     }
 
