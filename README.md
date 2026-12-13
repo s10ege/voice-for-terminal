@@ -65,7 +65,7 @@ flowchart LR
 
 ### Repository Layout
 
-- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, systemd user unit, and unit tests.
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
