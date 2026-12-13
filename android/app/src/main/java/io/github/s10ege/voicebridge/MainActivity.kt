@@ -67,8 +67,8 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 settings.updateStatus(getString(R.string.settings_save_failed))
             }
-        }
-        test = page.button(R.string.test_connection) { testConnection() }
+        }.apply { id = R.id.save_settings }
+        test = page.button(R.string.test_connection) { testConnection() }.apply { id = R.id.test_connection }
         permissions = page.label(R.string.permissions)
         page.button(R.string.grant_permissions) { requestPermissions() }
         dictate = page.button(R.string.start_dictation) {

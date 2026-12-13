@@ -2,6 +2,8 @@
 <resources>
     <item name="server_url" type="id" />
     <item name="bearer_token" type="id" />
+    <item name="save_settings" type="id" />
+    <item name="test_connection" type="id" />
     <item name="status" type="id" />
     <item name="dictation_state" type="id" />
 </resources>

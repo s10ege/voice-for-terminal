@@ -11,6 +11,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiScrollable
 import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
+import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
@@ -35,11 +36,11 @@ class DictationTest {
         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "server_url")), 10_000))
         device.findObject(By.res(context.packageName, "server_url")).text = base
         device.findObject(By.res(context.packageName, "bearer_token")).text = token
-        click("Save settings")
+        click("save_settings")
         await { settings.serverUrl == base }
         assertEquals(token, SettingsStore(context).token())
         assertFalse(settings.preferences.getString("token", "")!!.contains(token))
-        click("Test connection")
+        click("test_connection")
         await { settings.status == context.getString(R.string.connection_ready) }
 
         // A real microphone session on a headless, no-audio emulator must cancel silently.
@@ -73,9 +74,13 @@ class DictationTest {
         assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(permission))
     }
 
-    private fun click(text: String) {
-        UiScrollable(UiSelector().scrollable(true)).scrollIntoView(UiSelector().text(text))
-        device.findObject(By.text(text)).click()
+    /** By resource id: Material buttons expose upper-cased text to accessibility, not the string resource. */
+    private fun click(id: String) {
+        val res = "${context.packageName}:id/$id"
+        UiScrollable(UiSelector().scrollable(true)).scrollIntoView(UiSelector().resourceId(res))
+        val button = device.findObject(By.res(res))
+            ?: throw AssertionError("No $res on screen:\n" + ByteArrayOutputStream().also { device.dumpWindowHierarchy(it) })
+        button.click()
     }
 
     private fun await(timeout: Long = 10_000, condition: () -> Boolean) {
