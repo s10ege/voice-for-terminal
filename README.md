@@ -94,26 +94,26 @@ Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce 
 | --- | --- | --- |
 | Idle GPU VRAM baseline | `42 MiB` | GTX 1650 idle (Intel iGPU drives Hyprland) |
 | VRAM after model load | `897 MiB` (`+855 MiB`) | `large-v3-turbo` INT8 weights in VRAM |
-| Peak VRAM during inference | `973 MiB` (`+931 MiB`) | Leaves >3 GiB free on a 4 GiB GPU |
-| Server cold start (cached model) | `4.52 s` | Ready to serve `/health` |
-| First `POST /dictate` (warmup) | `4.06 s` (4064 ms) | 7.82 s mono 16 kHz AAC clip (55 KB), auto-detect |
-| Warm median `POST /dictate` (auto-detect) | `3.70 s` (3695-3700 ms) | Runs 2-4; encoder runs once for language ID (`1.76 s`) + once for decode (`1.93 s`) |
-| Warm `POST /dictate` (`language = "tr"`) | `1.99 s` (1985 ms) | Skips separate language-ID pass while keeping English dev terms |
-| Pure English clip (auto-detect) | `3.68 s` (3682 ms) | 5.47 s mono 16 kHz AAC clip (37 KB) |
+| Peak VRAM during inference | `1133 MiB` (`+1091 MiB`) | `nvidia-smi` sampled every 50 ms during requests; leaves ~2.9 GiB free on a 4 GiB GPU |
+| Server cold start (cached model) | `4.13 s` | Process start until `/health` returns `200` |
+| First `POST /dictate` (warmup) | `4.07 s` (4068 ms) | 7.82 s mono 16 kHz AAC clip (55 KB), auto-detect |
+| Warm median `POST /dictate` (auto-detect) | `3.68 s` (3682-3689 ms) | Runs 2-4; language ID runs its own encoder pass before decoding (`~1.73 s`, the gap to the `language = "tr"` row) |
+| Warm median `POST /dictate` (`language = "tr"`) | `1.95 s` (1949-1965 ms) | Runs 2-4; skips the language-ID pass while keeping English dev terms |
+| Pure English clip (auto-detect) | `3.61 s` (3607-3620 ms) | Median of 4 warm runs; 5.47 s mono 16 kHz AAC clip (37 KB) |
 
-*(Why INT8 instead of FP16 on GTX 1650: the Turing TU117M GPU has no FP16 Tensor Cores. In the same benchmark, `compute_type = "float16"` took `15.43 s` and `1807 MiB` VRAM, whereas `int8` ran 4.2x faster at half the VRAM.)*
+*(Why INT8 instead of FP16 on GTX 1650: the Turing TU117M GPU has no FP16 Tensor Cores. In the same benchmark, `compute_type = "float16"` took `15.47 s` (warm median) and `1935 MiB` peak VRAM, whereas `int8` ran 4.2x faster with 41% less VRAM.)*
 
 ### Turkish + English Transcription Sample
 
-Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-AhmetNeural` and `en-US-AriaNeural`) with `initial_prompt` seeded with common developer terms:
+Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-AhmetNeural` and `en-US-AriaNeural`) with `initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, shortcut"`:
 
 - **Mixed TR+EN input:** `"Bu branch'te Claude Code için yeni bir shortcut ekleyelim, sonra Tailscale üzerinden commit edip pull request açalım."`
   - **Auto-detected:** `tr` (`prob = 1.00`)
-  - **Output:** `"Bu brançta Claude Code için yeni bir short'u tekleyelim, sonra Tailscale üzerinden commit edip pull request açalım."`
-  - **Notes:** Preserves `Claude Code`, `Tailscale`, `commit`, `pull request`, and all Turkish diacritics (`ç, ğ, ı, ö, ş, ü`). Because the test clip was generated with a Turkish-only TTS voice that pronounces `"branch'te"` and `"shortcut"` phonetically, those two English words drifted; natural bilingual human speech typically yields cleaner English loanwords.
+  - **Output:** `"Bu brançta Claude Code için yeni bir shortcut ekleyelim, sonra Tailscale üzerinden commit edip pull request açalım."`
+  - **Notes:** Preserves `Claude Code`, `shortcut`, `Tailscale`, `commit`, `pull request`, and the sentence's Turkish characters (`ç, ı, ü`). Because the test clip was generated with a Turkish-only TTS voice that pronounces `"branch'te"` phonetically, that English word drifted to `"brançta"`; natural bilingual human speech typically yields cleaner English loanwords.
 - **Pure EN input:** `"Run the unit tests and open a pull request on GitHub when CI turns green."`
-  - **Auto-detected:** `en`
-  - **Output:** `"Run the unit tests and open a pull request on GitHub when CI turns green"`
+  - **Auto-detected:** `en` (`prob = 1.00`)
+  - **Output:** `"Run the unit tests and open a pull request on GitHub when CI turns green."`
 
 ---
 
@@ -231,7 +231,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 
 ## Engineering Notes & Design Choices
 
-- **Why `faster-whisper` (CUDA INT8) over `whisper.cpp` (Vulkan Q5_0):** `whisper.cpp` Vulkan Q5_0 uses slightly less VRAM (~600 MiB vs ~973 MiB peak here), but compiling it from source requires `vulkan-headers` and a C++ toolchain. `faster-whisper` installs cleanly in a user-level Python virtualenv with bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels (preloaded automatically in `voicebridge/transcribe.py` so systemd works without `LD_LIBRARY_PATH` hacks), includes Silero VAD, and leaves >3 GiB VRAM free on a 4 GiB GTX 1650.
+- **Why `faster-whisper` (CUDA INT8) over `whisper.cpp` (Vulkan Q5_0):** `whisper.cpp` Vulkan Q5_0 uses less VRAM (~600 MiB vs ~1133 MiB peak here), but compiling it from source requires `vulkan-headers` and a C++ toolchain. `faster-whisper` installs cleanly in a user-level Python virtualenv with bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels (preloaded automatically in `voicebridge/transcribe.py` so systemd works without `LD_LIBRARY_PATH` hacks), includes Silero VAD, and leaves ~2.9 GiB VRAM free on a 4 GiB GTX 1650.
 - **Why Python stdlib `ThreadingHTTPServer`:** The contract has two endpoints (`GET /health`, `POST /dictate`) and raw binary bodies. Using stdlib `http.server` + `tomllib` + `urllib.request` keeps the receiver small, zero-framework, fast to start, and easy to unit-test.
 - **Why direct PyAV decoding instead of `faster_whisper.audio.decode_audio`:** Recent PyAV (`av>=17`) removed `metadata_errors` from `av.open()`, breaking `faster-whisper`'s internal helper. Decoding directly via `av.open(io.BytesIO(data))` + `av.AudioResampler` avoids that breakage, handles `.m4a` files with end-of-file `moov` atoms in memory without temp files, and cleanly distinguishes corrupt payloads (`400`) from inference errors (`503`).
 - **Why clipboard paste instead of raw `wtype` keystrokes:** Typing raw characters with `wtype` breaks Turkish UTF-8 characters (`ç, ğ, ı, İ, ö, ş, ü`) on non-Turkish XKB layouts and turns newlines into accidental Enter presses in Claude Code's TUI. `omarchy-clipboard-paste-text --universal` (and the `wl-copy` + `wtype` `Shift+Insert` fallback) pastes UTF-8 safely without ever pressing Enter.

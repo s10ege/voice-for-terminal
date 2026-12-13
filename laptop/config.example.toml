@@ -18,7 +18,7 @@ model_path = "large-v3-turbo"
 # Compute device: "auto" (CUDA if available, else CPU), "cuda", or "cpu".
 device = "auto"
 
-# Quantization type. "int8" keeps large-v3-turbo around ~1.5 GB VRAM on a 4 GB GPU.
+# Quantization type. "int8" keeps large-v3-turbo around 1.1 GiB VRAM (1133 MiB measured peak on a 4 GiB GTX 1650).
 compute_type = "int8"
 
 # Leave empty for automatic language detection (recommended for mixed Turkish + English).
