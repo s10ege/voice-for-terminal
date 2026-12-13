@@ -49,7 +49,7 @@ class SettingsStore(context: Context) {
     fun statusText(context: Context): String {
         val previous = status
         return when {
-            DictationService.busy -> previous
+            DictationService.busy -> context.getString(if (DictationService.recording) R.string.listening else R.string.uploading)
             previous == context.getString(R.string.listening) || previous == context.getString(R.string.uploading) ->
                 context.getString(if (pendingClip.exists()) R.string.unsent_clip else R.string.interrupted)
             else -> previous.ifEmpty { context.getString(R.string.ready) }

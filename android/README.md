@@ -21,7 +21,7 @@ The release workflow uploads an **unsigned** APK when signing secrets are absent
   ntfy_click_url = "voicebridge://dictate"
   ```
 
-  A tap on the notification or its **Record** view action opens the recording activity. Use ntfy **view** actions. Broadcast actions pass through WorkManager and lose the user interaction needed to start a microphone service.
+  A tap on the notification or its **Record** view action opens the recording activity. Use ntfy **view** actions. Broadcast actions pass through WorkManager and lose the user interaction needed to start a microphone service. Browser and web-page links do not start dictation; only apps such as ntfy can open this link.
 
 The ongoing notification shows listening or sending state, with **Stop and send** while recording. It shows no transcript. When a dictation fails, a failure notification appears; tap it to open settings and retry. The next dictation clears it. Closing the recording screen leaves the foreground service running. Settings require unlocking and exclude screenshots/recents previews. No assistant/VoiceInteractionService integration is included.
 

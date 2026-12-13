@@ -148,7 +148,7 @@ class MainActivity : Activity() {
                 getString(R.string.connection_failed)
             }
             runOnUiThread {
-                settings.updateStatus(message)
+                if (settings.status == getString(R.string.testing_connection)) settings.updateStatus(message)
                 if (!isDestroyed) {
                     testing = false
                     refresh()
