@@ -32,7 +32,7 @@ final class DictationDemoUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.7)
 
         testConnectionButton.tap()
-        let connectionStatus = app.descendants(matching: .any)["connectionStatusLabel"]
+        let connectionStatus = app.staticTexts["connectionStatusLabel"]
         XCTAssertTrue(connectionStatus.waitForExistence(timeout: 10), "Health check confirmation did not appear")
         XCTAssertTrue(
             connectionStatus.label.contains("Connected"),
@@ -49,7 +49,7 @@ final class DictationDemoUITests: XCTestCase {
         // Wait for Listening -> Sending -> Sent transcript from the localhost Whisper receiver.
         let transcriptLabel = app.staticTexts["lastDictationText"]
         if !transcriptLabel.waitForExistence(timeout: 30) {
-            let errorLabel = app.descendants(matching: .any)["dictationErrorLabel"]
+            let errorLabel = app.staticTexts["dictationErrorLabel"]
             let errorInfo = errorLabel.exists ? " (UI error: \(errorLabel.label))" : ""
             XCTFail("Returned transcript did not appear on screen\(errorInfo)")
             return
