@@ -46,6 +46,16 @@ class SettingsStore(context: Context) {
 
     fun client() = DictationClient(serverUrl, token(), BuildConfig.DEBUG)
 
+    fun statusText(context: Context): String {
+        val previous = status
+        return when {
+            DictationService.busy -> previous
+            previous == context.getString(R.string.listening) || previous == context.getString(R.string.uploading) ->
+                context.getString(if (pendingClip.exists()) R.string.unsent_clip else R.string.interrupted)
+            else -> previous.ifEmpty { context.getString(R.string.ready) }
+        }
+    }
+
     fun updateStatus(value: String) {
         preferences.edit().putString("status", value)
             .putLong("status_revision", android.os.SystemClock.elapsedRealtimeNanos()).apply()

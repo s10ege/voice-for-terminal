@@ -115,13 +115,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         val busy = DictationService.busy
         val pending = settings.pendingClip.exists()
-        val previous = settings.status
-        status.text = when {
-            busy -> previous
-            previous == getString(R.string.listening) || previous == getString(R.string.uploading) ->
-                getString(if (pending) R.string.unsent_clip else R.string.interrupted)
-            else -> previous.ifEmpty { getString(R.string.ready) }
-        }
+        status.text = settings.statusText(this)
         permissions.text = getString(R.string.permission_status,
             getString(if (hasMicrophonePermission()) R.string.granted else R.string.required),
             getString(if (Build.VERSION.SDK_INT < 33 ||
@@ -154,9 +148,9 @@ class MainActivity : Activity() {
                 getString(R.string.connection_failed)
             }
             runOnUiThread {
+                settings.updateStatus(message)
                 if (!isDestroyed) {
                     testing = false
-                    settings.updateStatus(message)
                     refresh()
                 }
             }

@@ -68,12 +68,7 @@ class DictateActivity : Activity() {
     }
 
     private fun refresh() {
-        state.text = when {
-            DictationService.recording -> getString(R.string.listening)
-            DictationService.busy -> getString(R.string.uploading)
-            settings.pendingClip.exists() -> getString(R.string.unsent_clip)
-            else -> getString(R.string.ready)
-        }
+        state.text = settings.statusText(this)
         stop.isEnabled = DictationService.recording
     }
 
