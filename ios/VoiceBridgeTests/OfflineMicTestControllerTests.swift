@@ -118,6 +118,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    @MainActor
     func testNormalizedLevelMapsDecibelsIntoUnitRange() {
         XCTAssertEqual(OfflineMicTestController.normalizedLevel(powerDB: -160), 0.0, accuracy: 0.0001)
         XCTAssertEqual(OfflineMicTestController.normalizedLevel(powerDB: -60), 0.0, accuracy: 0.0001)
@@ -131,6 +132,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
         XCTAssertEqual(OfflineMicTestController.normalizedLevel(powerDB: -20, minDB: 0), 0.0, accuracy: 0.0001)
     }
 
+    @MainActor
     func testFormattedDurationFormatsMinutesSecondsAndTenths() {
         XCTAssertEqual(OfflineMicTestController.formattedDuration(0), "0:00.0")
         XCTAssertEqual(OfflineMicTestController.formattedDuration(0.05), "0:00.0")
