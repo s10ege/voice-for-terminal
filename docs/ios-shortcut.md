@@ -77,15 +77,13 @@ Add these five actions in order:
 
 ### 3. Tap the Laptop's `ntfy` Notification
 
-This trigger works once `voicebridge-notify` supports `ntfy_click_url`, which a separate pending change adds; it has landed when `ntfy_click_url` appears in the README's list of config settings. Until then, `voicebridge-notify` ignores the key and tapping the notification only opens the `ntfy` app.
-
 If you use `voicebridge-notify` from a laptop keybind to cue your phone, set `ntfy_click_url` in `~/.config/voicebridge/config.toml`:
 
 ```toml
 ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"
 ```
 
-With that support, pressing your laptop keybind makes `voicebridge-notify` attach `ntfy_click_url` to the notification's `Click` header and **Record** action. Tapping the notification on your iPhone opens the **VoiceBridge** Shortcut directly.
+When `ntfy_click_url` is set, pressing your laptop keybind makes `voicebridge-notify` attach it to the notification's `Click` header and **Record** action button. Tapping the notification on your iPhone opens the **VoiceBridge** Shortcut directly.
 
 If you name the Shortcut something other than `VoiceBridge`, URL-encode the name in `ntfy_click_url` (for example, replace spaces with `%20`).
 
@@ -93,8 +91,8 @@ If you name the Shortcut something other than `VoiceBridge`, URL-encode the name
 
 | Capability | iOS Shortcut | Native iOS App ([`ios/`](../ios/)) |
 | --- | --- | --- |
-| Setup | Built-in Shortcuts app, free, ~2 minutes | Requires Apple Developer / TestFlight or sideloading |
-| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap once supported) | Yes (Lock Screen & Control Center controls) |
+| Setup | Built-in Shortcuts app, free, ~2 minutes | Free unsigned build sideloaded with SideStore / AltStore (free Apple Account) |
+| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap) | Yes (Lock Screen & Control Center controls) |
 | Recording while locked | Prompts to unlock | Zero-unlock via `AudioRecordingIntent` |
 | Auto-stop on silence | No (tap to finish recording) | Yes (~2 s trailing silence auto-stop) |
 | Live Activity & retry queue | No | Yes |
@@ -117,4 +115,4 @@ Before generating the public iCloud share link in the Shortcuts app:
 2. Open Shortcut Details (`i`) -> **Setup** -> **Add New Question** and add two **Import Questions**:
    - Action 1 (**Text**): prompt for the VoiceBridge server URL (`https://<laptop>.<tailnet>.ts.net`, no trailing slash), empty default.
    - Action 2 (**Text**): prompt for the bearer token from `~/.config/voicebridge/config.toml`, empty default.
-3. Share -> **Copy iCloud Link** and replace the placeholder at the top of this file.
+3. Share -> **Copy iCloud Link** and replace the placeholder at the top of this file and in [`README.md`](../README.md).

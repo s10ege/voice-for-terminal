@@ -44,7 +44,7 @@ Every iOS workflow run, including PRs, uploads a **VoiceBridge-unsigned** artifa
 
 On `v*` tag pushes, CI publishes the IPA and an [AltStore Classic-compatible source](https://faq.altstore.io/developers/make-a-source) as GitHub Release assets. The source's download URL is pinned to that tag, and its version, build number, minimum iOS version, microphone permission and IPA size come from the built app. Add the release's `source.json` asset URL to SideStore/AltStore sources, or use `https://github.com/<owner>/<repo>/releases/latest/download/source.json` to follow the latest release (replace the placeholders). Branch/PR artifacts are for manual IPA installation; their source URLs are previews and do not point to published assets. No release is published by a PR run.
 
-## Apple Developer & App Store Connect Setup (No Local Mac Needed)
+## Apple Developer & App Store Connect Setup (Optional: Paid TestFlight)
 
 No personal bundle IDs, team IDs, or signing credentials live in this repository (defaults in [Config/Base.xcconfig](Config/Base.xcconfig) use `com.example.voicebridge`).
 
@@ -116,7 +116,7 @@ You can create the certificate on Linux without a Mac:
 
 CI imports the `.p12` into an unlocked temporary keychain before archiving so automatic signing can reuse it for distribution, and removes the keychain and temporary credential files even on failure. Automatic provisioning remains enabled to obtain profiles for the app and widget. Both optional secrets must be nonempty to enable import; an invalid configured certificate fails the job rather than silently creating a replacement. Keep the private key and `.p12` in secure backup, remove temporary copies when finished, and replace the secrets before the certificate expires or is revoked.
 
-## Installing via TestFlight
+## Installing via TestFlight (Optional)
 
 1. Once all five secrets are configured, push to `main` or manually trigger **Actions** -> **iOS** -> **Run workflow**.
    - If the secrets are not set yet, the `Build & Unit Tests` job still runs on every PR and push while the `Archive & Upload to TestFlight` job skips cleanly.
@@ -166,7 +166,7 @@ The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/io
   - `OfflineMicTestControllerTests` (with mocked recorder and player): level metering and duration formatting, no recording when microphone permission is denied, silence and 120 s auto-stop keeping the clip, the no-speech timeout discarding it, playback and discard, removal of the previous clip on a new recording and of clips left by an earlier launch, and the Live Activity flagging only the `Sent` transcript preview as privacy-sensitive.
 - **Proven by the `simulator-demo` job** (manual **Run workflow** and pushes to `main` only): it starts `voicebridge-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `simulator-demo-video` artifact; the separate `unsigned-ipa` job checks the Release build without the Debug-only sample-clip code on PRs too.
 
-**The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
+**The iOS Simulator cannot prove lock-screen behavior.** After installing your first build on a real iPhone, run these manual checks:
 
 1. **Settings & health check:** Enter your Tailscale HTTPS URL and token, tap **Test Connection**, confirm `Connected (/health ok)` with no ATS/TLS errors, and grant Microphone permission.
 2. **Locked Action Button / Lock Screen control start:** Lock the iPhone (Face ID away from face), press the Action Button or Lock Screen **Dictate** control, and confirm the orange mic dot and `Listening` Live Activity with ticking timer appear without unlocking or opening the app.
