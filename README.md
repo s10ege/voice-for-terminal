@@ -190,7 +190,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
-- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"shortcuts://run-shortcut?name=VoiceBridge"`. Empty by default (notification cue only).
+- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"shortcuts://run-shortcut?name=VoiceBridge"`. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
 ### 3. Expose Over Tailscale HTTPS
 
