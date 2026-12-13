@@ -270,6 +270,12 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 ## iPhone Setup
 
+### Instant Free Client: iOS Shortcut
+
+Want to dictate from your iPhone right away with no Apple Developer account, TestFlight, or app build? Use Apple's built-in **Shortcuts** app as a VoiceBridge client. It works on any iPhone (including models without an Action Button) via Back Tap, Lock Screen / Control Center, or tapping the laptop's `ntfy` notification. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
+
+### Native iOS App
+
 The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight. See [`ios/README.md`](ios/README.md) for:
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
