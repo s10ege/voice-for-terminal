@@ -304,14 +304,10 @@ def _download_file(url: str, dest: Path) -> Path:
     return dest
 
 
-def ensure_fleurs_tr_tr(
-    cache_dir: Path,
-    *,
-    revision: str = FLEURS_REVISION,
-) -> tuple[Path, Path]:
-    """Download FLEURS `tr_tr` `test.tsv` and `audio/test.tar.gz` into `cache_dir`."""
-    tsv_url = f"{FLEURS_BASE_URL}/{revision}/data/{FLEURS_CONFIG}/{FLEURS_SPLIT}.tsv"
-    tar_url = f"{FLEURS_BASE_URL}/{revision}/data/{FLEURS_CONFIG}/audio/{FLEURS_SPLIT}.tar.gz"
+def ensure_fleurs_tr_tr(cache_dir: Path) -> tuple[Path, Path]:
+    """Download pinned FLEURS `tr_tr` `test.tsv` and `audio/test.tar.gz` into `cache_dir`."""
+    tsv_url = f"{FLEURS_BASE_URL}/{FLEURS_REVISION}/data/{FLEURS_CONFIG}/{FLEURS_SPLIT}.tsv"
+    tar_url = f"{FLEURS_BASE_URL}/{FLEURS_REVISION}/data/{FLEURS_CONFIG}/audio/{FLEURS_SPLIT}.tar.gz"
     tsv_path = _download_file(tsv_url, cache_dir / f"{FLEURS_SPLIT}.tsv")
     tar_path = _download_file(tar_url, cache_dir / f"{FLEURS_SPLIT}.tar.gz")
     return tsv_path, tar_path
@@ -594,11 +590,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Directory to cache downloaded FLEURS files (default: ~/.cache/voicebridge/benchmarks/fleurs/tr_tr)",
     )
     fleurs.add_argument(
-        "--revision",
-        default=FLEURS_REVISION,
-        help=f"Pinned HuggingFace commit SHA for {FLEURS_REPO_ID} (default: {FLEURS_REVISION})",
-    )
-    fleurs.add_argument(
         "--limit",
         type=int,
         default=DEFAULT_SUBSET_SIZE,
@@ -629,16 +620,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     _import_jiwer()
 
     if args.dataset == "fleurs":
-        tsv_path, tar_path = ensure_fleurs_tr_tr(
-            args.dataset_cache.expanduser(), revision=args.revision
-        )
+        tsv_path, tar_path = ensure_fleurs_tr_tr(args.dataset_cache.expanduser())
         selected = select_subset(parse_fleurs_tsv(tsv_path), limit=args.limit, seed=args.seed)
         audio_map = load_audio_from_tar(tar_path, [rec.filename for rec in selected])
         dataset: dict[str, object] = {
             "name": FLEURS_REPO_ID,
             "config": FLEURS_CONFIG,
             "split": FLEURS_SPLIT,
-            "revision": args.revision,
+            "revision": FLEURS_REVISION,
             "license": FLEURS_LICENSE,
         }
         selection: dict[str, object] = {"seed": args.seed, "requested_limit": args.limit}
