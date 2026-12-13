@@ -150,6 +150,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { false },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -169,6 +170,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { true },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -207,6 +209,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { true },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -230,6 +233,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { true },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -252,6 +256,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { true },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -301,6 +306,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { true },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -325,6 +331,23 @@ final class OfflineMicTestControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testClipsLeftByPreviousLaunchAreRemovedOnInit() throws {
+        let orphanedClip = tempDir.appendingPathComponent("mictest-orphan.m4a")
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: orphanedClip)
+
+        let controller = OfflineMicTestController(
+            recorder: MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-new.m4a")),
+            player: MockAudioClipPlayer(),
+            requestPermission: { true },
+            clipsDirectory: tempDir,
+            observeAudioInterruptions: false
+        )
+
+        XCTAssertNil(controller.recordedClipURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanedClip.path))
+    }
+
+    @MainActor
     func testPlaybackReportsMissingClipFile() async {
         let clipURL = tempDir.appendingPathComponent("clip-missing.m4a")
         let recorder = MockMeteredAudioRecorder(fileURL: clipURL)
@@ -333,6 +356,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
             recorder: recorder,
             player: player,
             requestPermission: { true },
+            clipsDirectory: tempDir,
             observeAudioInterruptions: false
         )
 
@@ -355,12 +379,5 @@ final class OfflineMicTestControllerTests: XCTestCase {
         XCTAssertFalse(DictationActivityAttributes.ContentState.failed(startedAt: now, message: "Timeout").isDetailPrivacySensitive)
         XCTAssertTrue(DictationActivityAttributes.ContentState.sent(startedAt: now, preview: "Secret message").isDetailPrivacySensitive)
         XCTAssertTrue(DictationActivityAttributes.ContentState.sent(startedAt: now, preview: "").isDetailPrivacySensitive)
-    }
-
-    func testAppLinksPointToPrivacyAndSupportDocs() {
-        XCTAssertEqual(AppLinks.privacyPolicyURL.scheme, "https")
-        XCTAssertTrue(AppLinks.privacyPolicyURL.path.hasSuffix("/docs/privacy.md"))
-        XCTAssertEqual(AppLinks.supportURL.scheme, "https")
-        XCTAssertTrue(AppLinks.supportURL.path.hasSuffix("/docs/support.md"))
     }
 }

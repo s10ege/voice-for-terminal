@@ -14,7 +14,7 @@ Lock-screen iPhone dictation client for [VoiceBridge](../README.md). Press the A
 The project is defined purely as text in [project.yml](project.yml) (no hand-edited `.xcodeproj` checked into git) and builds two targets plus unit and UI tests:
 
 - **`VoiceBridge` (App target):**
-  - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`, either from the Lock Screen / Control Center / Action Button / Back Tap or directly from the in-app **Dictation** section.
+  - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`, either from the Lock Screen / Control Center / Action Button or directly from the in-app **Dictation** section.
   - Includes an **Offline Mic Test** (no receiver required) that records with the real microphone and `SilenceDetector`, displays live input level and duration, and plays the clip back locally.
   - Runs an energy-based silence detector (`SilenceDetector`) that auto-stops after ~2 seconds of silence once speech is detected.
   - Two limits apply on top of that: if no speech is detected within 8 seconds of the press, the recording is discarded with `No speech detected.` (so a stray press never sends silence, which Whisper can turn into invented text); a recording that reaches 120 seconds stops and is sent automatically.
@@ -142,7 +142,7 @@ CI imports the `.p12` into an unlocked temporary keychain before archiving so au
    - Touch and hold the Lock Screen -> **Customize** -> **Lock Screen**.
    - Tap `-` on one of the two bottom corner controls (flashlight or camera), tap `+`, search for **VoiceBridge**, and add **Dictate**.
    - Tap **Done**.
-5. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center, or assign **Start or Stop Dictation** to **Back Tap** via Apple Shortcuts (**Settings** -> **Accessibility** -> **Touch** -> **Back Tap**). The same steps are available inside the app under **Setup Guide**, alongside links to the [Privacy Policy](../docs/privacy.md) and [Support](../docs/support.md).
+5. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center. You can also try assigning **Start or Stop Dictation** to **Back Tap** via Apple Shortcuts (**Settings** -> **Accessibility** -> **Touch** -> **Back Tap**); this path has not been verified on a device yet, so use the Lock Screen or Control Center control if it does not start dictation. The same steps are available inside the app under **Setup Guide**, alongside links to the [Privacy Policy](../docs/privacy.md) and [Support](../docs/support.md).
 
 ## Local Development (macOS)
 

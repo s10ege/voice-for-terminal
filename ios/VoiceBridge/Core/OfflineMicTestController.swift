@@ -109,6 +109,7 @@ extension AudioClipPlayer: AVAudioPlayerDelegate {
 final class OfflineMicTestController: ObservableObject {
     nonisolated static let clipsDirectory = FileManager.default.temporaryDirectory
         .appendingPathComponent("VoiceBridgeMicTest", isDirectory: true)
+    nonisolated static let microphonePermissionDeniedMessage = "Microphone permission is required. Enable it in iOS Settings."
 
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isPlaying: Bool = false
@@ -129,6 +130,7 @@ final class OfflineMicTestController: ObservableObject {
     private let player: AudioPlaying
     private let requestPermission: @MainActor () async -> Bool
     private let fileManager: FileManager
+    private let clipsDirectory: URL
     private var isStarting = false
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
 
@@ -138,17 +140,20 @@ final class OfflineMicTestController: ObservableObject {
         silenceThresholdDB: Float = SilenceDetector.defaultSilenceThresholdDB,
         requestPermission: (@MainActor () async -> Bool)? = nil,
         fileManager: FileManager = .default,
+        clipsDirectory: URL = OfflineMicTestController.clipsDirectory,
         observeAudioInterruptions: Bool = true
     ) {
         self.silenceThresholdDB = silenceThresholdDB
         self.recorder = recorder ?? AudioRecorder(
             silenceDetector: SilenceDetector(silenceThresholdDB: silenceThresholdDB),
-            recordingsDirectory: Self.clipsDirectory,
+            recordingsDirectory: clipsDirectory,
             filePrefix: "mictest"
         )
         self.player = player ?? AudioClipPlayer()
         self.requestPermission = requestPermission ?? Self.defaultRequestPermission
         self.fileManager = fileManager
+        self.clipsDirectory = clipsDirectory
+        removeClips()
 
         if observeAudioInterruptions {
             interruptionObserver = NotificationCenter.default.addObserver(
@@ -214,11 +219,11 @@ final class OfflineMicTestController: ObservableObject {
         defer { isStarting = false }
 
         guard await requestPermission() else {
-            errorMessage = "Microphone permission is required. Enable it in iOS Settings."
+            errorMessage = Self.microphonePermissionDeniedMessage
             return
         }
 
-        removeRecordedClip()
+        removeClips()
         normalizedLevel = 0
         powerDB = -160
         duration = 0
@@ -298,7 +303,7 @@ final class OfflineMicTestController: ObservableObject {
 
     func discardClip() {
         stopAll()
-        removeRecordedClip()
+        removeClips()
         duration = 0
         statusMessage = nil
         errorMessage = nil
@@ -345,11 +350,12 @@ final class OfflineMicTestController: ObservableObject {
         }
     }
 
-    private func removeRecordedClip() {
-        if let existing = recordedClipURL {
-            try? fileManager.removeItem(at: existing)
-            recordedClipURL = nil
+    private func removeClips() {
+        let clips = (try? fileManager.contentsOfDirectory(at: clipsDirectory, includingPropertiesForKeys: nil)) ?? []
+        for clip in clips {
+            try? fileManager.removeItem(at: clip)
         }
+        recordedClipURL = nil
     }
 
     private static func defaultRequestPermission() async -> Bool {

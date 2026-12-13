@@ -4,7 +4,7 @@ VoiceBridge does not collect, track, sell, or share personal data, analytics, te
 
 ## Audio Recordings
 
-- **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded or replaced by a new test clip. Nothing leaves your device.
+- **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded, when replaced by a new test clip, or, if iOS closes VoiceBridge while a clip is kept, the next time you open VoiceBridge. Nothing leaves your device.
 - **Dictation to Your Receiver:** When you enter your own receiver URL and bearer token, VoiceBridge uploads your `.m4a` recording directly over HTTPS to the receiver you configured (for example, your own laptop over Tailscale). The VoiceBridge developer never receives or has access to your audio or transcripts.
 - **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, the recording stays in local app storage until you tap **Retry Upload** or **Discard Recording**.
 
@@ -16,7 +16,7 @@ VoiceBridge does not collect, track, sell, or share personal data, analytics, te
 ## Permissions
 
 - **Microphone:** Used only when you actively start dictation or run the Offline Mic Test.
-- **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. Transcript previews shown in the Live Activity are marked privacy-sensitive so iOS hides them while your device is locked.
+- **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. After a successful upload, the Live Activity briefly shows a transcript preview. VoiceBridge marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
 
 ## Third-Party Services & Tracking
 

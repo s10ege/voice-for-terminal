@@ -374,6 +374,8 @@ struct SettingsView: View {
         }
         do {
             try await coordinator.toggleDictation()
+        } catch VoiceBridgeError.microphonePermissionRequired {
+            dictationError = OfflineMicTestController.microphonePermissionDeniedMessage
         } catch {
             dictationError = error.localizedDescription
         }
