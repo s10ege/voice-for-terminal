@@ -67,15 +67,16 @@ def test_send_speak_now_raises_on_http_error_status() -> None:
         send_speak_now("https://ntfy.sh/test-topic", opener=fake_opener)
 
 
-def test_main_reports_unencodable_click_url_as_clean_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("name", ["Dikteçi", "Sesli Yazı"])
+def test_main_rejects_non_ascii_click_url_before_sending(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
         'ntfy_topic_url = "http://127.0.0.1:9/test-topic"\n'
-        'ntfy_click_url = "shortcuts://run-shortcut?name=Sesli Yazı"\n',
+        f'ntfy_click_url = "shortcuts://run-shortcut?name={name}"\n',
         encoding="utf-8",
     )
 
     assert main(["--config", str(cfg_file)]) == 1
-    assert capsys.readouterr().err.startswith("voicebridge-notify: Failed to send ntfy notification:")
+    assert capsys.readouterr().err.startswith("voicebridge-notify: ntfy_click_url must contain only ASCII")

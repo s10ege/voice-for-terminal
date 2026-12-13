@@ -98,3 +98,7 @@ def test_validate_for_notify_requires_http_url() -> None:
         Config(ntfy_topic_url="ftp://ntfy.sh/topic").validate_for_notify()
 
     Config(ntfy_topic_url="https://ntfy.sh/test-topic").validate_for_notify()
+    Config(
+        ntfy_topic_url="https://ntfy.sh/test-topic",
+        ntfy_click_url="shortcuts://run-shortcut?name=Yaz%C4%B1",
+    ).validate_for_notify()

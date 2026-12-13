@@ -58,6 +58,12 @@ class Config:
             raise ConfigError(
                 f"ntfy_topic_url must start with https:// or http://, got {url!r}"
             )
+        click_url = self.ntfy_click_url.strip()
+        if not click_url.isascii():
+            raise ConfigError(
+                "ntfy_click_url must contain only ASCII characters; percent-encode the rest "
+                f"(for example \"Yazı\" as \"Yaz%C4%B1\"), got {click_url!r}"
+            )
 
 
 def _require_type(data: Mapping[str, object], key: str, expected: type, default: object) -> object:
