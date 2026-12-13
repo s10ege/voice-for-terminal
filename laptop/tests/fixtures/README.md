@@ -1,0 +1,7 @@
+# Test Audio Fixtures
+
+## `sample_dictation.wav`
+
+- **Spoken text:** `"Testing local dictation, one, two, three."`
+- **Format:** 16 kHz, mono, signed 16-bit PCM WAV (`~5.67 s`: `0.25 s` leading silence, speech, and `2.5 s` trailing silence so the 2.0 s trailing-silence detector triggers before EOF).
+- **Provenance & license:** Synthesized locally using [Piper TTS](https://github.com/rhasspy/piper) (MIT License) with the `en_US-ljspeech-medium` voice model from `rhasspy/piper-voices` (MIT License, trained from scratch on the Public Domain [LJ Speech Dataset](https://keithito.com/LJ-Speech-Dataset/)), then padded and resampled to 16 kHz mono with `ffmpeg`.

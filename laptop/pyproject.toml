@@ -24,6 +24,7 @@ dev = [
 [project.scripts]
 voicebridge-server = "voicebridge.server:main"
 voicebridge-notify = "voicebridge.notify:main"
+voicebridge-demo = "voicebridge.demo:main"
 
 [tool.setuptools.packages.find]
 include = ["voicebridge*"]
