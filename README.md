@@ -150,13 +150,14 @@ mkdir -p ~/.config/voicebridge
 cp ~/.local/share/voicebridge/laptop/config.example.toml ~/.config/voicebridge/config.toml
 chmod 600 ~/.config/voicebridge/config.toml
 
-# Generate a random bearer token and paste it into config.toml:
+# Generate a random bearer token and set it as `token` in config.toml
+# (the server refuses to start while `token` is empty):
 openssl rand -hex 32
 ```
 
-Key settings in `~/.config/voicebridge/config.toml` (every setting can also be overridden via `VOICEBRIDGE_*` environment variables):
+Key settings in `~/.config/voicebridge/config.toml`:
 
-- `token` (`VOICEBRIDGE_TOKEN`) - Shared bearer token matching the iPhone app settings.
+- `token` - Shared bearer token matching the iPhone app settings.
 - `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
 - `model_path` - `"large-v3-turbo"` (auto-downloaded on first run) or a local CTranslate2 model directory path.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
@@ -224,7 +225,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 - **Local transcription only:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue - no audio, no transcripts, and no bearer tokens.
-- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voicebridge/config.toml` (`chmod 600`) or environment variables.
+- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voicebridge/config.toml` (`chmod 600`).
 
 ---
 

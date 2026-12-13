@@ -80,9 +80,9 @@ def decode_audio_bytes(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
             stream = audio_streams[0]
             for frame in container.decode(stream):
                 for resampled in resampler.resample(frame):
-                    chunks.append(bytes(resampled.planes[0]))
+                    chunks.append(resampled.to_ndarray().tobytes())
             for resampled in resampler.resample(None):
-                chunks.append(bytes(resampled.planes[0]))
+                chunks.append(resampled.to_ndarray().tobytes())
     except AudioDecodeError:
         raise
     except Exception as exc:  # av raises av.error.* / ValueError / RuntimeError

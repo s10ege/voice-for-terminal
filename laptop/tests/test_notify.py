@@ -24,7 +24,6 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     send_speak_now(
         "https://ntfy.sh/test-topic",
         token="ntfy-secret",
-        message="Speak now",
         opener=fake_opener,
     )
 
@@ -32,7 +31,7 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     req = captured[0]
     assert req.full_url == "https://ntfy.sh/test-topic"
     assert req.get_method() == "POST"
-    assert req.data == b"Speak now"
+    assert req.data.startswith(b"Speak now")
     assert req.get_header("Authorization") == "Bearer ntfy-secret"
     assert req.get_header("Title") == "VoiceBridge"
     assert req.get_header("Priority") == "high"

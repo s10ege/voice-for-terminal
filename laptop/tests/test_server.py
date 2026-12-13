@@ -65,7 +65,7 @@ def _request(
     path: str,
     *,
     body: bytes | None = None,
-    headers: dict[str, str] | None = None,
+    headers: dict[str, str | bytes] | None = None,
 ) -> tuple[int, dict[str, object]]:
     conn = http.client.HTTPConnection(addr[0], addr[1], timeout=5)
     try:
@@ -109,6 +109,38 @@ def test_dictate_rejects_missing_and_wrong_auth() -> None:
             assert "error" in payload
         assert stub.received == []
         assert pasted == []
+
+
+def test_dictate_rejects_non_ascii_wrong_token_with_401() -> None:
+    with running_server(token="correct-token") as (addr, stub, pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=b"fake-m4a",
+            headers={"Content-Type": "audio/mp4", "Authorization": "Bearer çok-gizli"},
+        )
+        assert status == 401
+        assert "error" in payload
+        assert stub.received == []
+        assert pasted == []
+
+
+def test_dictate_accepts_non_ascii_token_sent_as_utf8() -> None:
+    with running_server(token="gizli-şifre") as (addr, stub, _pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=b"m4a-payload",
+            headers={
+                "Content-Type": "audio/mp4",
+                "Authorization": "Bearer gizli-şifre".encode("utf-8"),
+            },
+        )
+        assert status == 200
+        assert payload == {"text": "merhaba Claude Code"}
+        assert stub.received == [b"m4a-payload"]
 
 
 def test_dictate_rejects_empty_body() -> None:
@@ -229,8 +261,8 @@ def test_dictate_returns_200_even_if_paste_fails() -> None:
         assert payload == {"text": "merhaba"}
 
 
-def test_dictate_accepts_chunked_transfer_encoding() -> None:
-    with running_server(transcribe_fn=lambda b: f"got {len(b)} bytes") as (addr, _stub, pasted):
+def test_dictate_rejects_chunked_body_without_content_length() -> None:
+    with running_server() as (addr, stub, pasted):
         conn = http.client.HTTPConnection(addr[0], addr[1], timeout=5)
         try:
             conn.putrequest("POST", "/dictate")
@@ -244,6 +276,7 @@ def test_dictate_accepts_chunked_transfer_encoding() -> None:
         finally:
             conn.close()
 
-        assert resp.status == 200
-        assert payload == {"text": "got 11 bytes"}
-        assert pasted == ["got 11 bytes"]
+        assert resp.status == 400
+        assert "error" in payload
+        assert stub.received == []
+        assert pasted == []

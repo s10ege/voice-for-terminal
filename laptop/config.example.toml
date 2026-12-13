@@ -3,12 +3,10 @@
 #   mkdir -p ~/.config/voicebridge
 #   cp config.example.toml ~/.config/voicebridge/config.toml
 #   chmod 600 ~/.config/voicebridge/config.toml
-#
-# Environment variables (VOICEBRIDGE_*) override values in this file.
 
-# Shared bearer token required on POST /dictate.
+# Shared bearer token required on POST /dictate. The server refuses to start while it is empty.
 # Generate with: openssl rand -hex 32
-token = "replace-with-random-bearer-token"
+token = ""
 
 # Bind on localhost by default so `tailscale serve` fronts the receiver with HTTPS.
 host = "127.0.0.1"

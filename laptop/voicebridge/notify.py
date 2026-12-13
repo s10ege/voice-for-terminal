@@ -16,8 +16,8 @@ from urllib import request as urllib_request
 from voicebridge.config import ConfigError, load_config
 
 
-DEFAULT_MESSAGE = "Speak now - press Action Button on your iPhone"
-DEFAULT_TITLE = "VoiceBridge"
+MESSAGE = "Speak now - press Action Button on your iPhone"
+TITLE = "VoiceBridge"
 
 
 class NotifyError(RuntimeError):
@@ -28,8 +28,6 @@ def send_speak_now(
     topic_url: str,
     *,
     token: str = "",
-    title: str = DEFAULT_TITLE,
-    message: str = DEFAULT_MESSAGE,
     timeout: float = 5.0,
     opener: Callable[..., object] = urllib_request.urlopen,
 ) -> None:
@@ -39,7 +37,7 @@ def send_speak_now(
         raise NotifyError(f"Invalid ntfy topic URL: {url!r}")
 
     headers = {
-        "Title": title,
+        "Title": TITLE,
         "Priority": "high",
         "Tags": "microphone",
         "Content-Type": "text/plain; charset=utf-8",
@@ -49,7 +47,7 @@ def send_speak_now(
 
     req = urllib_request.Request(
         url,
-        data=message.encode("utf-8"),
+        data=MESSAGE.encode("utf-8"),
         headers=headers,
         method="POST",
     )
@@ -68,8 +66,6 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Send an optional 'speak now' push chime to your iPhone via ntfy.",
     )
     parser.add_argument("--config", help="Path to config.toml (default: ~/.config/voicebridge/config.toml)")
-    parser.add_argument("--message", default=DEFAULT_MESSAGE, help="Notification body text")
-    parser.add_argument("--title", default=DEFAULT_TITLE, help="Notification title")
     return parser
 
 
@@ -78,12 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(config_path=args.config)
         config.validate_for_notify()
-        send_speak_now(
-            config.ntfy_topic_url,
-            token=config.ntfy_token,
-            title=args.title,
-            message=args.message,
-        )
+        send_speak_now(config.ntfy_topic_url, token=config.ntfy_token)
     except (ConfigError, NotifyError) as exc:
         print(f"voicebridge-notify: {exc}", file=sys.stderr)
         return 1

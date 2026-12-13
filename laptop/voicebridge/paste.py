@@ -10,9 +10,6 @@ from typing import Callable
 
 
 OMARCHY_PASTE_CMD = "omarchy-clipboard-paste-text"
-_OMARCHY_FLAG_TOKENS = frozenset(
-    {"--universal", "--shift-insert", "--copy-only", "--history-index"}
-)
 _CLIPBOARD_SETTLE_SECONDS = 0.15
 _PASTE_TIMEOUT_SECONDS = 5.0
 
@@ -46,16 +43,14 @@ def paste_text(
 
     Prefers `omarchy-clipboard-paste-text --universal` when available (which sends
     Ctrl+Shift+V to terminals and Ctrl+V elsewhere). Falls back to copying UTF-8 text
-    with `wl-copy` and triggering Shift+Insert via `wtype`.
+    into both the clipboard and primary selections with `wl-copy` and triggering
+    Shift+Insert via `wtype`.
     """
     cleaned = sanitize_for_paste(text)
     if not cleaned:
         return "noop"
 
     backend = select_paste_backend(which)
-    if backend == "omarchy" and cleaned in _OMARCHY_FLAG_TOKENS:
-        if which("wl-copy") and which("wtype"):
-            backend = "wayland"
 
     if backend == "omarchy":
         omarchy_bin = which(OMARCHY_PASTE_CMD)
@@ -79,14 +74,15 @@ def paste_text(
         try:
             # wl-copy forks a background process holding the Wayland selection;
             # DEVNULL prevents it from inheriting open pipes and blocking.
-            run(
-                [wl_copy_bin],
-                input=cleaned.encode("utf-8"),
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=_PASTE_TIMEOUT_SECONDS,
-            )
+            for selection_args in ([], ["--primary"]):
+                run(
+                    [wl_copy_bin, *selection_args],
+                    input=cleaned.encode("utf-8"),
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=_PASTE_TIMEOUT_SECONDS,
+                )
             sleep(_CLIPBOARD_SETTLE_SECONDS)
             run(
                 [wtype_bin, "-M", "shift", "-k", "Insert", "-m", "shift"],

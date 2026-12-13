@@ -91,50 +91,11 @@ class VoiceBridgeHandler(BaseHTTPRequestHandler):
         scheme, sep, supplied = header.partition(" ")
         if not sep or scheme.lower() != "bearer" or not supplied:
             return False
-        return hmac.compare_digest(supplied, self.server.token)
-
-    def _read_chunked_body(self) -> bytes:
-        chunks: list[bytes] = []
-        total = 0
-        limit = self.server.max_body_bytes
-        while True:
-            size_line = self.rfile.readline(64)
-            if not size_line or not size_line.endswith(b"\n"):
-                raise _BadRequest("malformed chunked encoding")
-            size_token = size_line.split(b";", 1)[0].strip()
-            try:
-                chunk_size = int(size_token, 16)
-            except ValueError as exc:
-                raise _BadRequest("invalid chunk size") from exc
-            if chunk_size < 0:
-                raise _BadRequest("invalid chunk size")
-            if chunk_size == 0:
-                # Consume optional trailer headers up to the terminating empty line.
-                while True:
-                    trailer = self.rfile.readline(8192)
-                    if not trailer or trailer in (b"\r\n", b"\n"):
-                        break
-                break
-            total += chunk_size
-            if total > limit:
-                raise _PayloadTooLarge("body exceeds 25 MB limit")
-            chunk = self.rfile.read(chunk_size)
-            if len(chunk) != chunk_size:
-                raise _BadRequest("truncated chunked body")
-            crlf = self.rfile.read(2)
-            if crlf != b"\r\n":
-                raise _BadRequest("malformed chunk terminator")
-            chunks.append(chunk)
-        body = b"".join(chunks)
-        if not body:
-            raise _BadRequest("empty body")
-        return body
+        return hmac.compare_digest(
+            supplied.encode("latin-1"), self.server.token.encode("utf-8")
+        )
 
     def _read_request_body(self) -> bytes:
-        transfer_encoding = self.headers.get("Transfer-Encoding", "").lower()
-        if "chunked" in transfer_encoding:
-            return self._read_chunked_body()
-
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
             raise _BadRequest("missing Content-Length header")
@@ -215,7 +176,6 @@ def create_server(
     *,
     transcriber: Transcriber | None = None,
     paster: Callable[[str], str] = paste_text,
-    preload_model: bool = True,
 ) -> VoiceBridgeServer:
     """Create a configured VoiceBridgeServer ready to serve requests."""
     config.validate_for_server()
@@ -227,8 +187,7 @@ def create_server(
             language=config.language,
             initial_prompt=config.initial_prompt,
         )
-        if preload_model:
-            whisper.load()
+        whisper.load()
         transcriber = whisper
 
     return VoiceBridgeServer(
@@ -246,23 +205,10 @@ def _build_parser() -> argparse.ArgumentParser:
         description="VoiceBridge local Whisper HTTP dictation receiver.",
     )
     parser.add_argument("--config", help="Path to config.toml (default: ~/.config/voicebridge/config.toml)")
-    parser.add_argument("--host", help="Bind address override (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, help="Bind port override (default: 8765)")
     parser.add_argument(
         "--no-paste",
         action="store_true",
         help="Disable pasting into the focused window (return JSON transcript only)",
-    )
-    parser.add_argument(
-        "--lazy-load",
-        action="store_true",
-        help="Defer Whisper model loading until the first /dictate request",
-    )
-    parser.add_argument(
-        "--log-level",
-        default="INFO",
-        choices=("DEBUG", "INFO", "WARNING", "ERROR"),
-        help="Logging verbosity (default: INFO)",
     )
     return parser
 
@@ -270,19 +216,15 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     logging.basicConfig(
-        level=getattr(logging, args.log_level),
+        level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
     try:
         config = load_config(config_path=args.config)
-        if args.host:
-            config.host = args.host
-        if args.port is not None:
-            config.port = args.port
         if args.no_paste:
             config.paste_enabled = False
-        server = create_server(config, preload_model=not args.lazy_load)
+        server = create_server(config)
     except (ConfigError, TranscriptionError) as exc:
         logger.error("Startup failed: %s", exc)
         return 1

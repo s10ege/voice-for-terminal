@@ -2,6 +2,7 @@
 Description=VoiceBridge local Whisper dictation receiver
 After=network-online.target graphical-session.target
 Wants=network-online.target
+PartOf=graphical-session.target
 
 [Service]
 Type=simple

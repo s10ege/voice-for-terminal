@@ -63,7 +63,7 @@ def test_paste_uses_omarchy_universal_without_enter() -> None:
     assert kwargs["stderr"] is subprocess.DEVNULL
 
 
-def test_paste_falls_back_to_wl_copy_and_wtype_shift_insert() -> None:
+def test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert() -> None:
     calls: list[tuple[list[str], dict[str, object]]] = []
     sleeps: list[float] = []
 
@@ -79,13 +79,15 @@ def test_paste_falls_back_to_wl_copy_and_wtype_shift_insert() -> None:
     )
 
     assert backend == "wayland"
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert calls[0][0] == ["/usr/bin/wl-copy"]
-    assert calls[0][1]["input"] == "Türkçe + English test".encode("utf-8")
-    assert calls[0][1]["stdout"] is subprocess.DEVNULL
-    assert calls[0][1]["stderr"] is subprocess.DEVNULL
+    assert calls[1][0] == ["/usr/bin/wl-copy", "--primary"]
+    for _cmd, kwargs in calls[:2]:
+        assert kwargs["input"] == "Türkçe + English test".encode("utf-8")
+        assert kwargs["stdout"] is subprocess.DEVNULL
+        assert kwargs["stderr"] is subprocess.DEVNULL
     assert sleeps == [0.15]
-    assert calls[1][0] == ["/usr/bin/wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
+    assert calls[2][0] == ["/usr/bin/wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
 
 
 def test_paste_noop_on_whitespace_only() -> None:
