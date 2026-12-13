@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
+from pathlib import Path
 from urllib import request as urllib_request
 import pytest
 
-from voicebridge.notify import NotifyError, send_speak_now
+from voicebridge.notify import NotifyError, main, send_speak_now
 
 
-def test_send_speak_now_posts_headers_and_optional_token() -> None:
+@pytest.mark.parametrize(
+    "click_url",
+    [
+        "",
+        "shortcuts://run-shortcut?name=VoiceBridge",
+        "shortcuts://run-shortcut?name=VoiceBridge&input=text&text=tr,en;x",
+    ],
+)
+def test_send_speak_now_posts_headers_and_optional_token(click_url: str) -> None:
     captured: list[urllib_request.Request] = []
 
     class FakeResponse:
@@ -24,6 +34,7 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     send_speak_now(
         "https://ntfy.sh/test-topic",
         token="ntfy-secret",
+        click_url=click_url,
         opener=fake_opener,
     )
 
@@ -31,11 +42,17 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     req = captured[0]
     assert req.full_url == "https://ntfy.sh/test-topic"
     assert req.get_method() == "POST"
-    assert req.data.startswith(b"Speak now")
+    assert req.data == (b"Speak now - tap to dictate" if click_url else b"Speak now")
     assert req.get_header("Authorization") == "Bearer ntfy-secret"
     assert req.get_header("Title") == "VoiceBridge"
     assert req.get_header("Priority") == "high"
     assert req.get_header("Tags") == "microphone"
+    assert req.get_header("Click") == (click_url or None)
+    actions = req.get_header("Actions")
+    if click_url:
+        assert json.loads(actions) == [{"action": "view", "label": "Record", "url": click_url}]
+    else:
+        assert actions is None
 
 
 def test_send_speak_now_raises_on_http_error_status() -> None:
@@ -48,3 +65,18 @@ def test_send_speak_now_raises_on_http_error_status() -> None:
 
     with pytest.raises(NotifyError, match="HTTP 403"):
         send_speak_now("https://ntfy.sh/test-topic", opener=fake_opener)
+
+
+@pytest.mark.parametrize("name", ["Dikteçi", "Sesli Yazı"])
+def test_main_rejects_non_ascii_click_url_before_sending(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        'ntfy_topic_url = "http://127.0.0.1:9/test-topic"\n'
+        f'ntfy_click_url = "shortcuts://run-shortcut?name={name}"\n',
+        encoding="utf-8",
+    )
+
+    assert main(["--config", str(cfg_file)]) == 1
+    assert capsys.readouterr().err.startswith("voicebridge-notify: ntfy_click_url must contain only ASCII")

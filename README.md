@@ -22,7 +22,7 @@ VoiceBridge works *within* iOS's documented lock-screen capabilities instead of 
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Recording stops automatically after ~2 seconds of silence (or on a second press), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. It wakes the screen as a cue without attempting to start the microphone.
+3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url` set, tapping it opens an iOS Shortcut that records and sends the dictation.
 4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -41,6 +41,7 @@ flowchart LR
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
+    NTFY -. "Optional tap link (ntfy_click_url)" .-> SC["iOS Shortcut 'VoiceBridge' (Record Audio + POST)"]
 
     subgraph Tailnet["Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -54,6 +55,7 @@ flowchart LR
     end
 
     REC -- "POST /dictate (Bearer token, audio/mp4)" --> TS
+    SC -- "POST /dictate (Bearer token)" --> TS
     TS --> SRV
     SRV --> WH
     WH --> SRV
@@ -188,6 +190,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
+- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"shortcuts://run-shortcut?name=VoiceBridge"`. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
 ### 3. Expose Over Tailscale HTTPS
 
@@ -214,10 +217,11 @@ Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE
 
 ### 5. Optional Laptop Shortcut (`ntfy` Chime)
 
-If you want a laptop keybind that chimes your iPhone when you are ready to talk (remember: this only sends a notification cue; pressing the iPhone Action Button or Lock Screen control starts recording):
+A laptop keybind can chime your iPhone when you are ready to talk. Configure a tap link to open an iOS Shortcut and start recording, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voicebridge/config.toml`.
-2. Add a Hyprland keybind:
+2. To record by tapping the notification or its **Record** button, create an iOS Shortcut named **VoiceBridge**: **Record Audio**, then **Get Contents of URL** with your receiver's `/dictate` URL, Method **POST**, Request Body **File** (the Recorded Audio), and header `Authorization: Bearer <token>`, then **Show Result**. Set `ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"` in the config. If unset, the notification remains a cue to start recording manually.
+3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 
@@ -284,7 +288,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 - **Audio never leaves your tailnet:** Recordings travel directly from your iPhone to your laptop over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary audio files to disk.
 - **Local transcription only:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
-- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue - no audio, no transcripts, and no bearer tokens.
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no audio, no transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voicebridge/config.toml` (`chmod 600`).
 
 ---

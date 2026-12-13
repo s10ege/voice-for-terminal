@@ -37,3 +37,7 @@ ntfy_topic_url = ""
 
 # Optional bearer token if your ntfy topic requires authentication.
 ntfy_token = ""
+
+# Optional notification tap link and Record action button; empty keeps a cue only.
+# iOS example: "shortcuts://run-shortcut?name=VoiceBridge"
+ntfy_click_url = ""
