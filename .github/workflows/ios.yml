@@ -334,7 +334,6 @@ jobs:
 
           xcrun simctl install "$SIM_ID" \
             ios/build/DerivedData/Build/Products/Debug-iphonesimulator/VoiceBridge.app
-          xcrun simctl privacy "$SIM_ID" grant microphone com.example.voicebridge || true
 
           echo "Starting simulator screen recording to ${VIDEO_PATH}..."
           nice -n 20 xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force "$VIDEO_PATH" > "$RECORD_LOG" 2>&1 &
