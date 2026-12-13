@@ -73,7 +73,7 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, mono, 16 kHz; max 25 MB) | `200 {"text": "<transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB) | `200 {"text": "<transcript>"}` |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
