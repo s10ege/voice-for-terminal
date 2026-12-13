@@ -103,6 +103,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         settings.preferences.registerOnSharedPreferenceChangeListener(listener)
+        DictationWidget.refresh(this)
         refresh()
     }
 
@@ -130,7 +131,7 @@ class MainActivity : Activity() {
         transcript.text = settings.lastTranscript.ifEmpty { getString(R.string.no_transcript) }
         retry.isEnabled = pending && !busy
         discard.isEnabled = pending && !busy
-        dictate.isEnabled = !pending && !busy
+        dictate.isEnabled = !busy
         save.isEnabled = !busy && !testing
         test.isEnabled = !busy && !testing
     }
@@ -179,6 +180,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        DictationWidget.refresh(this)
         refresh()
     }
 

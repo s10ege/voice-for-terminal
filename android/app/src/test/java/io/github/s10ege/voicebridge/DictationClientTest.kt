@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
@@ -22,12 +23,14 @@ class DictationClientTest {
     private var delay = 0L
     private val request = AtomicReference<List<String>>()
     private val body = AtomicReference<ByteArray>()
+    private val paths = CopyOnWriteArrayList<String>()
 
     @Before fun start() {
         directory = Files.createTempDirectory("voicebridge-client").toFile()
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.executor = executor
         server.createContext("/") { exchange ->
+            paths.add(exchange.requestURI.path)
             request.set(listOf(exchange.requestMethod, exchange.requestURI.path,
                 exchange.requestHeaders.getFirst("Authorization") ?: "",
                 exchange.requestHeaders.getFirst("Content-Length") ?: "",
@@ -85,6 +88,12 @@ class DictationClientTest {
         code = 200
         assertEquals("Türkçe test", client().upload(file))
         assertFalse(file.exists())
+    }
+
+    @Test fun neverFollowsRedirects() {
+        code = 302
+        assertThrows(IOException::class.java) { client().checkHealth() }
+        assertEquals(listOf("/health"), paths.toList())
     }
 
     @Test fun malformedSuccessRetainsAudioButEmptyTranscriptIsValid() {

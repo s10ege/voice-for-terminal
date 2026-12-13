@@ -41,32 +41,32 @@ class DictationService : Service() {
         if (busy) return START_NOT_STICKY
         busy = true
         try {
-            check(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                getString(R.string.microphone_required)
-            }
             val retry = intent?.action == ACTION_RETRY
             recording = !retry
             foreground(getString(if (retry) R.string.uploading else R.string.listening))
+            check(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                getString(R.string.microphone_required)
+            }
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "voicebridge:dictation").apply {
                     acquire(300_000L)
                 }
             val client = settings.client()
-            check(retry || !settings.pendingClip.exists()) { getString(R.string.unsent_first) }
+            val clip = if (retry) settings.pendingClip else settings.recordingClip
             recorder = if (retry) null else AudioRecorder()
             publish(getString(if (retry) R.string.uploading else R.string.listening))
             worker.execute {
-                val message = try {
+                var captured = false
+                var sent = false
+                var message = try {
                     if (!retry) {
-                        val hasSpeech = recorder!!.record(settings.recordingClip)
+                        val hasSpeech = recorder!!.record(clip)
                         if (!hasSpeech) {
-                            settings.recordingClip.delete()
-                            main.post { if (!destroyed) finishWith(getString(R.string.no_speech)) }
+                            clip.delete()
+                            main.post { if (!destroyed) finishWith(getString(R.string.no_speech), false) }
                             return@execute
                         }
-                        check(settings.recordingClip.renameTo(settings.pendingClip)) {
-                            getString(R.string.cannot_keep_clip)
-                        }
+                        captured = true
                         main.post {
                             if (!destroyed) {
                                 recording = false
@@ -75,7 +75,8 @@ class DictationService : Service() {
                             }
                         }
                     }
-                    val transcript = client.upload(settings.pendingClip)
+                    val transcript = client.upload(clip)
+                    sent = true
                     settings.saveTranscript(transcript)
                     getString(if (transcript.isEmpty()) R.string.empty_transcript else R.string.sent)
                 } catch (_: java.io.IOException) {
@@ -84,24 +85,42 @@ class DictationService : Service() {
                 } catch (_: Exception) {
                     getString(R.string.dictation_failed)
                 }
+                if (captured && !sent && !settings.recordingClip.renameTo(settings.pendingClip)) {
+                    message = getString(R.string.cannot_keep_clip)
+                }
                 settings.recordingClip.delete()
-                main.post { if (!destroyed) finishWith(message) }
+                main.post { if (!destroyed) finishWith(message, !sent) }
             }
         } catch (_: Exception) {
-            finishWith(getString(R.string.setup_required))
+            DictationWidget.refresh(this)
+            finishWith(getString(R.string.setup_required), true)
         }
         return START_NOT_STICKY
     }
 
     private fun publish(message: String) { settings.updateStatus(message) }
 
-    private fun finishWith(message: String) {
+    private fun finishWith(message: String, failed: Boolean) {
         recorder = null
         releaseWakeLock()
         recording = false
         busy = false
         publish(message)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        if (failed) {
+            val open = PendingIntent.getActivity(this, 4, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID,
+                Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_microphone)
+                    .setContentTitle(getString(R.string.not_sent))
+                    .setContentText(message)
+                    .setStyle(Notification.BigTextStyle().bigText(message))
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_ERROR)
+                    .build())
+        }
         stopSelf()
     }
 

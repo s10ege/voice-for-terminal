@@ -38,5 +38,5 @@ adb shell am instrument -w -r \
     io.github.s10ege.voicebridge.test/androidx.test.runner.AndroidJUnitRunner \
     | tee "$RESULTS/instrumentation.txt"
 # am instrument can exit zero even when assertions or the runner fail.
-rg '^OK \([1-9][0-9]* tests?\)' "$RESULTS/instrumentation.txt"
-if rg -q 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' "$RESULTS/instrumentation.txt"; then exit 1; fi
+grep -E '^OK \([1-9][0-9]* tests?\)' "$RESULTS/instrumentation.txt"
+if grep -qE 'FAILURES|INSTRUMENTATION_FAILED|Process crashed' "$RESULTS/instrumentation.txt"; then exit 1; fi

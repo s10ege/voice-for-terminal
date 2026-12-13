@@ -56,7 +56,7 @@ class DictateActivity : Activity() {
                 finish()
                 return
             }
-            if (!DictationService.busy && !settings.pendingClip.exists()) {
+            if (!DictationService.busy) {
                 try {
                     startForegroundService(Intent(this, DictationService::class.java).setAction(DictationService.ACTION_START))
                 } catch (_: Exception) {

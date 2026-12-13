@@ -30,9 +30,8 @@
     <string name="dictate_intro">Speak, then pause for 2 seconds. No speech cancels after 8 seconds. Recording is capped at 2 minutes.</string>
     <string name="open_settings">Open settings</string>
     <string name="close">Close</string>
-    <string name="unsent_first">Retry or discard the unsent clip before recording again.</string>
     <string name="unsent_clip">Unsent recording. Open settings to retry or discard.</string>
-    <string name="retry_warning">If a response was lost after the laptop pasted, retrying can paste twice. A failed clip stays on this phone until you retry or discard it.</string>
+    <string name="retry_warning">If a response was lost after the laptop pasted, retrying can paste twice. The newest failed clip stays on this phone until you retry or discard it, or a newer failed recording replaces it.</string>
     <string name="retry_clip">Retry unsent recording</string>
     <string name="discard_clip">Discard recording</string>
     <string name="discard_confirmation">Permanently delete the unsent recording?</string>
@@ -42,9 +41,10 @@
     <string name="no_speech">No speech detected. Recording discarded.</string>
     <string name="sent">Transcript received. Audio deleted.</string>
     <string name="empty_transcript">Laptop returned an empty transcript. Audio deleted.</string>
+    <string name="not_sent">Dictation not sent</string>
     <string name="cannot_keep_clip">Could not keep the recording.</string>
     <string name="upload_or_record_failed">Recording or upload failed. Check settings and the network. Any completed clip is kept for retry.</string>
     <string name="dictation_failed">Dictation failed. Check settings. Any completed clip is kept for retry.</string>
-    <string name="setup_required">Open VoiceBridge settings, check the URL and token, grant microphone access, and retry or discard any unsent clip.</string>
+    <string name="setup_required">Open VoiceBridge settings, check the URL and token, and grant microphone access.</string>
     <string name="widget_description">Tap to record and send dictation to your laptop.</string>
 </resources>

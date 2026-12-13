@@ -14,7 +14,7 @@ The release workflow uploads an **unsigned** APK when signing secrets are absent
 ## Quick Settings, widget and laptop notification
 
 - Edit your Quick Settings tiles and drag **VoiceBridge** into the panel. Tapping it opens a recording activity that can show over the lock screen and turn the screen on. Android or an OEM may still require unlocking for permission prompts or access to Quick Settings. Configure and grant permissions once while unlocked first.
-- Long-press the home screen, choose Widgets, and add the 1x1 **VoiceBridge** widget. Its tap directly starts the microphone foreground service using a foreground-service PendingIntent. The widget requires saved settings and microphone permission first. If those are missing, open the app to finish setup.
+- Long-press the home screen, choose Widgets, and add the 1x1 **VoiceBridge** widget. Once microphone permission is granted, its tap directly starts the microphone foreground service using a foreground-service PendingIntent. Until then its tap opens settings to finish setup. If you revoke the microphone permission in system settings, open VoiceBridge once so the widget switches back to opening settings. Without saved settings, a tap ends with a failure notification.
 - With a version of `voicebridge-notify` supporting tap links, set this in the laptop config outside git:
 
   ```toml
@@ -23,11 +23,11 @@ The release workflow uploads an **unsigned** APK when signing secrets are absent
 
   A tap on the notification or its **Record** view action opens the recording activity. Use ntfy **view** actions. Broadcast actions pass through WorkManager and lose the user interaction needed to start a microphone service.
 
-The ongoing notification shows listening or sending state, with **Stop and send** while recording. It shows no transcript. Closing the recording screen leaves the foreground service running. Settings require unlocking and exclude screenshots/recents previews. No assistant/VoiceInteractionService integration is included.
+The ongoing notification shows listening or sending state, with **Stop and send** while recording. It shows no transcript. When a dictation fails, it is replaced by a failure message; tap it to open settings and retry. Closing the recording screen leaves the foreground service running. Settings require unlocking and exclude screenshots/recents previews. No assistant/VoiceInteractionService integration is included.
 
 ## Retry and privacy
 
-A failed, completed WAV stays in private credential-encrypted storage until **Retry unsent recording** succeeds or **Discard recording** is confirmed. New recordings are blocked while that clip exists. A successful response deletes the audio and keeps the last transcript in settings. A capture with no speech is deleted. A process killed during capture can leave an incomplete scratch file, which the next recording replaces; it is never uploaded as a completed clip.
+The newest failed, completed WAV stays in private credential-encrypted storage until **Retry unsent recording** succeeds, **Discard recording** is confirmed, or a newer recording also fails to send and replaces it, as on iOS. An unsent clip does not block new recordings. A successful response deletes the audio and keeps the last transcript in settings. A capture with no speech is deleted. A process killed during capture or upload can leave a scratch file, which the next recording replaces; it is never kept for retry.
 
 A retry can paste twice if the laptop already pasted but its response was lost. There is no automatic retry. The bearer token is AES-GCM encrypted using Android Keystore with no per-use biometric prompt. App data is available after the first device unlock following reboot; Android backups and device transfer of settings are disabled. Release builds require HTTPS and reject redirects. Debug builds permit HTTP for emulator-to-host integration. There is no certificate-validation bypass.
 
