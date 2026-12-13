@@ -38,11 +38,6 @@ def test_send_speak_now_posts_headers_and_optional_token() -> None:
     assert req.get_header("Tags") == "microphone"
 
 
-def test_send_speak_now_rejects_bad_url() -> None:
-    with pytest.raises(NotifyError, match="Invalid ntfy topic URL"):
-        send_speak_now("not-a-url")
-
-
 def test_send_speak_now_raises_on_http_error_status() -> None:
     class ErrorResponse:
         status = 403

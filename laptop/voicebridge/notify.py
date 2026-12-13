@@ -33,9 +33,6 @@ def send_speak_now(
 ) -> None:
     """POST a high-priority 'speak now' notification to the configured ntfy topic."""
     url = topic_url.strip()
-    if not (url.startswith("https://") or url.startswith("http://")):
-        raise NotifyError(f"Invalid ntfy topic URL: {url!r}")
-
     headers = {
         "Title": TITLE,
         "Priority": "high",

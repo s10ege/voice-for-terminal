@@ -112,13 +112,8 @@ class WhisperTranscriber:
         self._compute_type = compute_type
         self._language = language.strip() or None
         self._initial_prompt = initial_prompt.strip() or None
-        self._resolved_device: str | None = None
         self._model: Any = None
         self._lock = threading.Lock()
-
-    @property
-    def device(self) -> str:
-        return self._resolved_device or self._requested_device
 
     def load(self) -> None:
         """Load the Whisper model into memory/VRAM if not already loaded."""
@@ -151,7 +146,6 @@ class WhisperTranscriber:
                 device=device,
                 compute_type=self._compute_type,
             )
-            self._resolved_device = device
             return self._model
         except Exception as exc:
             raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc

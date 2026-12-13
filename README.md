@@ -134,7 +134,7 @@ uv venv --python 3.12 ~/.local/share/voicebridge/.venv
 
 # With NVIDIA CUDA support (recommended):
 uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
-  -e ~/.local/share/voicebridge/laptop[cuda]
+  -e "$HOME/.local/share/voicebridge/laptop[cuda]"
 
 # Or CPU-only:
 uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
@@ -242,7 +242,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 
 ```bash
 uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
-  -e laptop[dev]
+  -e 'laptop[dev]'
 ~/.local/share/voicebridge/.venv/bin/pytest -v laptop/tests
 ```
 
