@@ -1,9 +1,11 @@
 package io.github.s10ege.voicebridge
 
-import com.sun.net.httpserver.HttpServer
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -13,8 +15,9 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
+/** Local unit tests compile against android.jar, which lacks the JDK's com.sun.net.httpserver. */
 class DictationClientTest {
-    private lateinit var server: HttpServer
+    private lateinit var server: ServerSocket
     private val executor = Executors.newCachedThreadPool()
     private lateinit var base: String
     private lateinit var directory: File
@@ -27,31 +30,43 @@ class DictationClientTest {
 
     @Before fun start() {
         directory = Files.createTempDirectory("voicebridge-client").toFile()
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.executor = executor
-        server.createContext("/") { exchange ->
-            paths.add(exchange.requestURI.path)
-            request.set(listOf(exchange.requestMethod, exchange.requestURI.path,
-                exchange.requestHeaders.getFirst("Authorization") ?: "",
-                exchange.requestHeaders.getFirst("Content-Length") ?: "",
-                exchange.requestHeaders.getFirst("Content-Type") ?: ""))
-            body.set(exchange.requestBody.readBytes())
-            if (delay > 0) Thread.sleep(delay)
-            if (code == 302) exchange.responseHeaders.add("Location", "$base/other")
-            val bytes = response.toByteArray(Charsets.UTF_8)
-            try {
-                exchange.sendResponseHeaders(code, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
-            } finally {
-                exchange.close()
+        server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        executor.execute {
+            while (true) {
+                val socket = try { server.accept() } catch (_: IOException) { break }
+                executor.execute { socket.use { serve(it) } }
             }
         }
-        server.start()
-        base = "http://127.0.0.1:${server.address.port}"
+        base = "http://127.0.0.1:${server.localPort}"
+    }
+
+    /** Answers one HTTP/1.1 request, then closes the connection so the client never reuses it. */
+    private fun serve(socket: Socket) {
+        try {
+            val input = DataInputStream(socket.getInputStream().buffered())
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) head.append(input.readUnsignedByte().toChar())
+            val lines = head.trim().lines()
+            val (method, path) = lines.first().split(" ")
+            val headers = lines.drop(1).associate {
+                it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim()
+            }
+            paths.add(path)
+            request.set(listOf(method, path, headers["authorization"] ?: "",
+                headers["content-length"] ?: "", headers["content-type"] ?: ""))
+            body.set(ByteArray(headers["content-length"]?.toInt() ?: 0).also { input.readFully(it) })
+            if (delay > 0) Thread.sleep(delay)
+            val location = if (code == 302) "Location: $base/other\r\n" else ""
+            val bytes = response.toByteArray(Charsets.UTF_8)
+            val status = "HTTP/1.1 $code Test\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n$location\r\n"
+            socket.getOutputStream().write(status.toByteArray(Charsets.US_ASCII) + bytes)
+        } catch (_: Exception) {
+            // The client timed out or the test is tearing down; assertions run on the client side.
+        }
     }
 
     @After fun stop() {
-        server.stop(0)
+        server.close()
         executor.shutdownNow()
         directory.deleteRecursively()
     }
