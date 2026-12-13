@@ -3,34 +3,36 @@ import XCTest
 @testable import VoiceBridge
 
 final class SampleClipAudioRecorderTests: XCTestCase {
-    func testDebugLaunchConfigurationReturnsNilWhenNoOverridesPresent() {
-        let config = DebugLaunchConfiguration(arguments: ["VoiceBridge"], environment: [:])
-        XCTAssertNil(config)
+    func testDebugLaunchConfigurationRequiresSampleClipPath() {
+        XCTAssertNil(DebugLaunchConfiguration(environment: [:]))
+        XCTAssertNil(DebugLaunchConfiguration(environment: [
+            "VOICEBRIDGE_TEST_BASE_URL": "http://localhost:8765",
+            "VOICEBRIDGE_TEST_TOKEN": "demo-token",
+            "VOICEBRIDGE_TEST_TIMEOUT": "60",
+        ]))
+        XCTAssertNil(DebugLaunchConfiguration(environment: ["VOICEBRIDGE_SAMPLE_CLIP_PATH": "   "]))
     }
 
-    func testDebugLaunchConfigurationParsesEnvironmentAndBoundsDelay() {
-        let config = DebugLaunchConfiguration(
-            arguments: ["VoiceBridge", "--use-sample-clip"],
-            environment: [
-                "VOICEBRIDGE_TEST_BASE_URL": " http://localhost:8765 ",
-                "VOICEBRIDGE_TEST_TOKEN": " demo-token ",
-                "VOICEBRIDGE_SAMPLE_CLIP_PATH": "/tmp/clip.m4a",
-                "VOICEBRIDGE_SAMPLE_CLIP_DELAY": "1.2",
-                "VOICEBRIDGE_TEST_TIMEOUT": "60",
-            ]
-        )
+    func testDebugLaunchConfigurationParsesEnvironment() {
+        let config = DebugLaunchConfiguration(environment: [
+            "VOICEBRIDGE_TEST_BASE_URL": " http://localhost:8765 ",
+            "VOICEBRIDGE_TEST_TOKEN": " demo-token ",
+            "VOICEBRIDGE_SAMPLE_CLIP_PATH": "/tmp/clip.m4a",
+            "VOICEBRIDGE_TEST_TIMEOUT": "60",
+        ])
 
         XCTAssertEqual(config?.baseURL, "http://localhost:8765")
         XCTAssertEqual(config?.token, "demo-token")
-        XCTAssertEqual(config?.sampleClipURL?.path, "/tmp/clip.m4a")
-        XCTAssertEqual(config?.autoStopDelay, 1.2)
+        XCTAssertEqual(config?.sampleClipURL.path, "/tmp/clip.m4a")
         XCTAssertEqual(config?.requestTimeout, 60)
 
-        let fallbackDelay = DebugLaunchConfiguration(
-            arguments: ["--use-sample-clip"],
-            environment: ["VOICEBRIDGE_SAMPLE_CLIP_DELAY": "999"]
-        )
-        XCTAssertEqual(fallbackDelay?.autoStopDelay, DebugLaunchConfiguration.defaultAutoStopDelay)
+        let clipOnly = DebugLaunchConfiguration(environment: [
+            "VOICEBRIDGE_SAMPLE_CLIP_PATH": "/tmp/clip.m4a",
+            "VOICEBRIDGE_TEST_TIMEOUT": "999",
+        ])
+        XCTAssertNil(clipOnly?.baseURL)
+        XCTAssertNil(clipOnly?.token)
+        XCTAssertNil(clipOnly?.requestTimeout)
     }
 
     @MainActor

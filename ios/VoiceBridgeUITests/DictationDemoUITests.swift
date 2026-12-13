@@ -18,11 +18,9 @@ final class DictationDemoUITests: XCTestCase {
         let token = env["VOICEBRIDGE_TOKEN"] ?? "voicebridge-simulator-demo-token"
 
         let app = XCUIApplication()
-        app.launchArguments.append("--use-sample-clip")
         app.launchEnvironment["VOICEBRIDGE_TEST_BASE_URL"] = baseURL
         app.launchEnvironment["VOICEBRIDGE_TEST_TOKEN"] = token
         app.launchEnvironment["VOICEBRIDGE_SAMPLE_CLIP_PATH"] = clipURL.path
-        app.launchEnvironment["VOICEBRIDGE_SAMPLE_CLIP_DELAY"] = "2.0"
         app.launchEnvironment["VOICEBRIDGE_TEST_TIMEOUT"] = "90"
         app.launch()
 

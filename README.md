@@ -6,7 +6,7 @@ Press the iPhone **Action Button** (or a Lock Screen control) without unlocking 
 
 ![VoiceBridge iOS Simulator dictation demo](docs/simulator-demo.gif)
 
-_iOS Simulator recording using a bundled sample audio clip against the localhost `voicebridge-server` Whisper receiver (GitHub Actions macOS runner, CPU `tiny.en`, `--no-paste`)._
+_iOS Simulator recording of a Debug build: a UI test sends a bundled sample audio clip to the localhost `voicebridge-server` Whisper receiver (GitHub Actions macOS runner, CPU `tiny.en`, `--no-paste`)._
 
 ---
 
