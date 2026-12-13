@@ -65,7 +65,7 @@ flowchart LR
 
 ### Repository Layout
 
-- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, systemd user unit, and unit tests.
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -86,9 +86,9 @@ Error status codes on `POST /dictate`:
 
 ## Measured Numbers
 
-Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voicebridge-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
-
 ### Latency & VRAM
+
+Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voicebridge-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
 
 | Metric | Measured Value | Notes |
 | --- | --- | --- |
