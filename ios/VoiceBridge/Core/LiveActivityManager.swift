@@ -1,0 +1,71 @@
+import ActivityKit
+import Foundation
+
+/// Manages the mandatory Live Activity required by `AudioRecordingIntent`.
+@MainActor
+final class LiveActivityManager {
+    private var currentActivity: Activity<DictationActivityAttributes>?
+
+    var areActivitiesEnabled: Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
+    func startListening(startedAt: Date) async throws {
+        for stale in Activity<DictationActivityAttributes>.activities {
+            await stale.end(nil, dismissalPolicy: .immediate)
+        }
+        currentActivity = nil
+
+        let attributes = DictationActivityAttributes(sessionID: UUID().uuidString)
+        let content = ActivityContent<DictationActivityAttributes.ContentState>(
+            state: .listening(startedAt: startedAt),
+            staleDate: nil
+        )
+        currentActivity = try Activity<DictationActivityAttributes>.request(
+            attributes: attributes,
+            content: content,
+            pushType: nil
+        )
+    }
+
+    func updateUploading(startedAt: Date) async {
+        guard let activity = currentActivity else { return }
+        let content = ActivityContent<DictationActivityAttributes.ContentState>(
+            state: .uploading(startedAt: startedAt),
+            staleDate: nil
+        )
+        await activity.update(content)
+    }
+
+    func finishSent(startedAt: Date, preview: String) async {
+        guard let activity = currentActivity else { return }
+        let content = ActivityContent<DictationActivityAttributes.ContentState>(
+            state: .sent(startedAt: startedAt, preview: preview),
+            staleDate: nil
+        )
+        await activity.end(
+            content,
+            dismissalPolicy: .after(Date().addingTimeInterval(4))
+        )
+        currentActivity = nil
+    }
+
+    func finishFailed(startedAt: Date, message: String) async {
+        guard let activity = currentActivity else { return }
+        let content = ActivityContent<DictationActivityAttributes.ContentState>(
+            state: .failed(startedAt: startedAt, message: message),
+            staleDate: nil
+        )
+        await activity.end(
+            content,
+            dismissalPolicy: .after(Date().addingTimeInterval(8))
+        )
+        currentActivity = nil
+    }
+
+    func endImmediately() async {
+        guard let activity = currentActivity else { return }
+        await activity.end(nil, dismissalPolicy: .immediate)
+        currentActivity = nil
+    }
+}
