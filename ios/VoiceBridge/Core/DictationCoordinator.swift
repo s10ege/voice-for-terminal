@@ -175,6 +175,8 @@ final class DictationCoordinator: ObservableObject {
             isRecording = false
             let startedAt = currentStartedAt ?? Date()
             currentStartedAt = nil
+            beginUploadBackgroundTask()
+            defer { endUploadBackgroundTask() }
             recorder.cancelRecording()
             await liveActivityManager.finishFailed(
                 startedAt: startedAt,
