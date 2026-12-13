@@ -208,6 +208,28 @@ bind = SUPER SHIFT, V, exec, ~/.local/share/voicebridge/.venv/bin/voicebridge-no
 
 ---
 
+## Run the demo on the laptop
+
+Try the full dictation flow directly on the laptop without an iPhone app installed yet. `voicebridge-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~2 s trailing silence auto-stop, 8 s no-speech cancel, 120 s cap) and `POST`s 16 kHz mono AAC (`.m4a`) to the local receiver's `/dictate` endpoint with your bearer token.
+
+1. **Install & configure:** Complete steps 1 and 2 in [Laptop Setup](#laptop-setup-linux--wayland--hyprland) (`laptop[cuda]` for NVIDIA GPU or `laptop` for CPU-only, plus `~/.config/voicebridge/config.toml` with a non-empty `token`). Make sure one of `parec` (`pipewire-pulse` / `pulseaudio-utils`), `pw-record` (`pipewire-audio`), or `arecord` (`alsa-utils`) is on `PATH` for microphone capture.
+2. **First-run model download:** On the very first launch with the default `model_path = "large-v3-turbo"`, `faster-whisper` downloads the CTranslate2 model weights (~1.6 GB) to the local Hugging Face cache before `/health` becomes ready. Subsequent runs load from cache in a few seconds.
+3. **Run the one command:**
+
+   ```bash
+   ~/.local/share/voicebridge/.venv/bin/voicebridge-demo
+   ```
+
+   You can also invoke it as `~/.local/share/voicebridge/.venv/bin/python -m voicebridge.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print transcripts without pasting into the focused window). To smoke-test without a microphone, pass `--wav laptop/tests/fixtures/sample_dictation.wav --no-paste`.
+
+4. **What to expect:**
+   - If the receiver is not already healthy on `GET /health`, `voicebridge-demo` starts `voicebridge.server` for you and waits for Whisper to finish loading (if a receiver is already running, it reuses it).
+   - When prompted, press **Enter** to start listening (switch focus to another window if you want the text pasted there), speak, and pause for ~2 seconds. Recording stops automatically, transcribes locally, pastes into the focused window without pressing Enter (unless `--no-paste` is set), prints the transcript and latency, and prompts for the next utterance.
+   - If you do not speak for 8 seconds, the turn cancels without uploading and returns to the prompt.
+5. **How to stop:** Type `q` and press **Enter**, or press **Ctrl+C** (or **Ctrl+D**). If `voicebridge-demo` started the receiver, it shuts the receiver down cleanly on exit; an already-running receiver is left running.
+
+---
+
 ## iPhone Setup
 
 The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight. See [`ios/README.md`](ios/README.md) for:
