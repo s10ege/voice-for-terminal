@@ -104,7 +104,7 @@ If you name the Shortcut something other than `VoiceBridge`, URL-encode the name
 **Show Result** displays the server's JSON reply, so match what you see:
 
 - **`{"error": "unauthorized"}`:** Verify the `Authorization` header value starts with `Bearer ` (one space) followed by the exact `token` from `~/.config/voicebridge/config.toml`.
-- **`{"error": "not found"}`:** Remove any trailing `/` from the first **Text** action so the URL is `https://<laptop>.<tailnet>.ts.net/dictate`, not `...//dictate`, and check that **Method** is `POST`.
+- **`{"error": "not found"}`:** Check that **Method** is `POST` and that the URL ends in exactly `/dictate`, all lowercase, with no typo and no `/` after it (`/dictate/` fails).
 - **`{"error": "undecodable audio"}`, `{"error": "empty body"}`, or another `Content-Length` error:** Confirm **Request Body** in **Get Contents of URL** is set to **File** and points to **Recorded Audio** (not `JSON` or `Form`).
 - **`{"error": "transcription failed"}`:** The laptop could not transcribe the recording; check the receiver log with `journalctl --user -u voicebridge.service`.
 - **Connection fails or times out:** Confirm Tailscale is connected on the iPhone and `tailscale serve status` on the laptop shows your HTTPS URL forwarding to `http://127.0.0.1:8765`.
