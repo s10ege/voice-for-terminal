@@ -223,7 +223,6 @@ final class DictationCoordinator: ObservableObject {
 
         let token = settingsStore.loadToken()
         isUploading = true
-        defer { isUploading = false }
 
         let request = Task {
             try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: token)
@@ -242,6 +241,8 @@ final class DictationCoordinator: ObservableObject {
             }
             settingsStore.pendingRecordingURL = pendingRecordingURL
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
+            // Clear before ending the Live Activity so the UI never shows "Sending" next to the result.
+            isUploading = false
             if updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
@@ -249,6 +250,7 @@ final class DictationCoordinator: ObservableObject {
             keepFailedRecording(fileURL)
             let message = error.localizedDescription
             lastStatusMessage = message
+            isUploading = false
             if updateLiveActivity {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
             }
