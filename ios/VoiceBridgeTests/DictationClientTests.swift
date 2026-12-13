@@ -1,0 +1,210 @@
+import XCTest
+@testable import VoiceBridge
+
+private final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
+    typealias Handler = (URLRequest) throws -> (Data, URLResponse)
+
+    private let lock = NSLock()
+    private var handlers: [Handler]
+    private(set) var recordedRequests: [URLRequest] = []
+
+    init(handlers: [Handler]) {
+        self.handlers = handlers
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let handler: Handler = lock.withLock {
+            recordedRequests.append(request)
+            precondition(!handlers.isEmpty, "Unexpected HTTP request #\(recordedRequests.count)")
+            return handlers.removeFirst()
+        }
+        return try handler(request)
+    }
+}
+
+final class DictationClientTests: XCTestCase {
+    private let baseURL = URL(string: "https://laptop.tailnet.ts.net")!
+
+    func testMakeHealthRequestBuildsUnauthenticatedGET() {
+        let request = DictationClient.makeHealthRequest(baseURL: baseURL)
+
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.absoluteString, "https://laptop.tailnet.ts.net/health")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testMakeDictateRequestSetsAuthorizationContentTypeAndBody() throws {
+        let payload = Data([0x00, 0x01, 0x02, 0x03])
+        let request = try DictationClient.makeDictateRequest(
+            baseURL: baseURL,
+            token: "  secret-token-123 \n",
+            audioData: payload
+        )
+
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.absoluteString, "https://laptop.tailnet.ts.net/dictate")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret-token-123")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
+        XCTAssertEqual(request.httpBody, payload)
+    }
+
+    func testMakeDictateRequestValidatesTokenAndBodySize() {
+        let sample = Data([0xAA, 0xBB])
+
+        XCTAssertThrowsError(
+            try DictationClient.makeDictateRequest(baseURL: baseURL, token: "   ", audioData: sample)
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .missingToken)
+        }
+
+        XCTAssertThrowsError(
+            try DictationClient.makeDictateRequest(baseURL: baseURL, token: "tok", audioData: Data())
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .emptyRecording)
+        }
+
+        let oversized = Data(count: DictationClient.maxBodyBytes + 1)
+        XCTAssertThrowsError(
+            try DictationClient.makeDictateRequest(baseURL: baseURL, token: "tok", audioData: oversized)
+        ) { error in
+            XCTAssertEqual(
+                error as? DictationClientError,
+                .recordingTooLarge(byteCount: DictationClient.maxBodyBytes + 1)
+            )
+        }
+    }
+
+    func testMapDictateResponseMapsContractStatusCodes() throws {
+        let okData = Data(#"{"text":"merhaba Claude Code"}"#.utf8)
+        let okResponse = makeHTTPResponse(path: "dictate", statusCode: 200)
+        XCTAssertEqual(try DictationClient.mapDictateResponse(data: okData, response: okResponse), "merhaba Claude Code")
+
+        XCTAssertThrowsError(
+            try DictationClient.mapDictateResponse(data: Data("not-json".utf8), response: okResponse)
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .invalidResponse)
+        }
+
+        XCTAssertThrowsError(
+            try DictationClient.mapDictateResponse(data: Data(), response: makeHTTPResponse(path: "dictate", statusCode: 401))
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .unauthorized)
+        }
+
+        XCTAssertThrowsError(
+            try DictationClient.mapDictateResponse(data: Data(), response: makeHTTPResponse(path: "dictate", statusCode: 400))
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .badRequest)
+        }
+
+        XCTAssertThrowsError(
+            try DictationClient.mapDictateResponse(data: Data(), response: makeHTTPResponse(path: "dictate", statusCode: 503))
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .transcriptionFailed)
+        }
+
+        XCTAssertThrowsError(
+            try DictationClient.mapDictateResponse(data: Data(), response: makeHTTPResponse(path: "dictate", statusCode: 502))
+        ) { error in
+            XCTAssertEqual(error as? DictationClientError, .serverError(statusCode: 502))
+        }
+    }
+
+    func testCheckHealthValidatesOkTrue() async throws {
+        let okTransport = MockHTTPTransport(handlers: [
+            { _ in (Data(#"{"ok":true}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
+        ])
+        let okClient = DictationClient(transport: okTransport, retryDelaySeconds: 0)
+        try await okClient.checkHealth(baseURL: baseURL)
+        XCTAssertEqual(okTransport.recordedRequests.count, 1)
+
+        let badBodyTransport = MockHTTPTransport(handlers: [
+            { _ in (Data(#"{"ok":false}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
+        ])
+        let badBodyClient = DictationClient(transport: badBodyTransport, retryDelaySeconds: 0)
+        do {
+            try await badBodyClient.checkHealth(baseURL: baseURL)
+            XCTFail("Expected invalidResponse error")
+        } catch let error as DictationClientError {
+            XCTAssertEqual(error, .invalidResponse)
+        }
+    }
+
+    func testUploadRecordingRetriesOnceOn503ThenSucceedsAndDeletesFile() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let transport = MockHTTPTransport(handlers: [
+            { _ in (Data(), self.makeHTTPResponse(path: "dictate", statusCode: 503)) },
+            { _ in (Data(#"{"text":"recovered"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+        ])
+        let client = DictationClient(transport: transport, retryDelaySeconds: 0)
+
+        let text = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
+
+        XCTAssertEqual(text, "recovered")
+        XCTAssertEqual(transport.recordedRequests.count, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    func testUploadRecordingRetriesOnceOnNetworkErrorAndKeepsFileWhenRetryFails() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let transport = MockHTTPTransport(handlers: [
+            { _ in throw URLError(.timedOut) },
+            { _ in throw URLError(.cannotConnectToHost) },
+        ])
+        let client = DictationClient(transport: transport, retryDelaySeconds: 0)
+
+        do {
+            _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
+            XCTFail("Expected networkError")
+        } catch let error as DictationClientError {
+            if case .networkError = error {
+                // expected
+            } else {
+                XCTFail("Unexpected error: \(error)")
+            }
+        }
+
+        XCTAssertEqual(transport.recordedRequests.count, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    func testUploadRecordingDoesNotRetryOn401AndKeepsFile() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let transport = MockHTTPTransport(handlers: [
+            { _ in (Data(), self.makeHTTPResponse(path: "dictate", statusCode: 401)) },
+        ])
+        let client = DictationClient(transport: transport, retryDelaySeconds: 0)
+
+        do {
+            _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "wrong")
+            XCTFail("Expected unauthorized")
+        } catch let error as DictationClientError {
+            XCTAssertEqual(error, .unauthorized)
+        }
+
+        XCTAssertEqual(transport.recordedRequests.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    private func makeHTTPResponse(path: String, statusCode: Int) -> HTTPURLResponse {
+        HTTPURLResponse(
+            url: baseURL.appendingPathComponent(path),
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: nil
+        )!
+    }
+
+    private func makeTempAudioFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("voicebridge-test-\(UUID().uuidString).m4a")
+        try Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]).write(to: url)
+        return url
+    }
+}

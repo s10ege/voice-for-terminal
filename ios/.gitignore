@@ -1,0 +1,18 @@
+# Generated Xcode project (use `xcodegen generate`)
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+
+# Local signing & bundle identifier overrides
+Config/Local.xcconfig
+
+# Build artifacts
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store

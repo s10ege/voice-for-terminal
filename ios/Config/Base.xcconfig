@@ -1,0 +1,8 @@
+// Default placeholder identifiers. Override locally in Config/Local.xcconfig
+// (gitignored) or via CI secrets before archiving for TestFlight.
+VOICEBRIDGE_BUNDLE_ID = com.example.voicebridge
+VOICEBRIDGE_APP_GROUP = group.com.example.voicebridge
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+
+#include? "Local.xcconfig"
