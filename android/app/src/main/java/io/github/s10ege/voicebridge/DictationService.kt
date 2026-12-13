@@ -65,8 +65,10 @@ class DictationService : Service() {
                             main.post { if (!destroyed) finishWith(getString(R.string.no_speech), false) }
                             return@execute
                         }
-                        check(settings.recordingClip.renameTo(settings.pendingClip)) {
-                            getString(R.string.cannot_keep_clip)
+                        if (!settings.recordingClip.renameTo(settings.pendingClip)) {
+                            settings.recordingClip.delete()
+                            main.post { if (!destroyed) finishWith(getString(R.string.cannot_keep_clip), true) }
+                            return@execute
                         }
                         main.post {
                             if (!destroyed) {

@@ -118,9 +118,8 @@ class MainActivity : Activity() {
         val previous = settings.status
         status.text = when {
             busy -> previous
-            pending -> getString(R.string.unsent_clip)
             previous == getString(R.string.listening) || previous == getString(R.string.uploading) ->
-                getString(R.string.interrupted)
+                getString(if (pending) R.string.unsent_clip else R.string.interrupted)
             else -> previous.ifEmpty { getString(R.string.ready) }
         }
         permissions.text = getString(R.string.permission_status,
