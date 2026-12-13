@@ -114,14 +114,14 @@ final class DictationClientTests: XCTestCase {
         let okTransport = MockHTTPTransport(handlers: [
             { _ in (Data(#"{"ok":true}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
         ])
-        let okClient = DictationClient(transport: okTransport, retryDelaySeconds: 0)
+        let okClient = DictationClient(transport: okTransport)
         try await okClient.checkHealth(baseURL: baseURL)
         XCTAssertEqual(okTransport.recordedRequests.count, 1)
 
         let badBodyTransport = MockHTTPTransport(handlers: [
             { _ in (Data(#"{"ok":false}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
         ])
-        let badBodyClient = DictationClient(transport: badBodyTransport, retryDelaySeconds: 0)
+        let badBodyClient = DictationClient(transport: badBodyTransport)
         do {
             try await badBodyClient.checkHealth(baseURL: baseURL)
             XCTFail("Expected invalidResponse error")
@@ -130,46 +130,49 @@ final class DictationClientTests: XCTestCase {
         }
     }
 
-    func testUploadRecordingRetriesOnceOn503ThenSucceedsAndDeletesFile() async throws {
+    func testUploadRecordingSucceedsAndDeletesFile() async throws {
         let fileURL = try makeTempAudioFile()
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
         let transport = MockHTTPTransport(handlers: [
-            { _ in (Data(), self.makeHTTPResponse(path: "dictate", statusCode: 503)) },
-            { _ in (Data(#"{"text":"recovered"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+            { _ in (Data(#"{"text":"merhaba"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
         ])
-        let client = DictationClient(transport: transport, retryDelaySeconds: 0)
+        let client = DictationClient(transport: transport)
 
         let text = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
 
-        XCTAssertEqual(text, "recovered")
-        XCTAssertEqual(transport.recordedRequests.count, 2)
+        XCTAssertEqual(text, "merhaba")
+        XCTAssertEqual(transport.recordedRequests.count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
-    func testUploadRecordingRetriesOnceOnNetworkErrorAndKeepsFileWhenRetryFails() async throws {
-        let fileURL = try makeTempAudioFile()
-        defer { try? FileManager.default.removeItem(at: fileURL) }
-
-        let transport = MockHTTPTransport(handlers: [
+    func testUploadRecordingDoesNotResendAfterTimeoutOr503AndKeepsFile() async throws {
+        let failures: [MockHTTPTransport.Handler] = [
             { _ in throw URLError(.timedOut) },
-            { _ in throw URLError(.cannotConnectToHost) },
-        ])
-        let client = DictationClient(transport: transport, retryDelaySeconds: 0)
+            { _ in (Data(), self.makeHTTPResponse(path: "dictate", statusCode: 503)) },
+        ]
 
-        do {
-            _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
-            XCTFail("Expected networkError")
-        } catch let error as DictationClientError {
-            if case .networkError = error {
+        for failure in failures {
+            let fileURL = try makeTempAudioFile()
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+
+            // A second request would re-send audio the laptop may already have pasted.
+            let transport = MockHTTPTransport(handlers: [
+                failure,
+                { _ in (Data(#"{"text":"pasted twice"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+            ])
+            let client = DictationClient(transport: transport)
+
+            do {
+                _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
+                XCTFail("Expected the first failure to surface")
+            } catch is DictationClientError {
                 // expected
-            } else {
-                XCTFail("Unexpected error: \(error)")
             }
-        }
 
-        XCTAssertEqual(transport.recordedRequests.count, 2)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+            XCTAssertEqual(transport.recordedRequests.count, 1)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        }
     }
 
     func testUploadRecordingDoesNotRetryOn401AndKeepsFile() async throws {
@@ -179,7 +182,7 @@ final class DictationClientTests: XCTestCase {
         let transport = MockHTTPTransport(handlers: [
             { _ in (Data(), self.makeHTTPResponse(path: "dictate", statusCode: 401)) },
         ])
-        let client = DictationClient(transport: transport, retryDelaySeconds: 0)
+        let client = DictationClient(transport: transport)
 
         do {
             _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "wrong")

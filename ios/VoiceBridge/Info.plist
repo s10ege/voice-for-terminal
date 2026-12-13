@@ -40,7 +40,5 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<key>VoiceBridgeAppGroup</key>
-	<string>$(VOICEBRIDGE_APP_GROUP)</string>
 </dict>
 </plist>

@@ -25,7 +25,7 @@ struct SilenceDetector: Sendable {
     init(
         silenceThresholdDB: Float = -45.0,
         silenceDuration: TimeInterval = 2.0,
-        initialNoSpeechTimeout: TimeInterval = 5.0,
+        initialNoSpeechTimeout: TimeInterval = 8.0,
         maxDuration: TimeInterval = 120.0
     ) {
         self.silenceThresholdDB = silenceThresholdDB

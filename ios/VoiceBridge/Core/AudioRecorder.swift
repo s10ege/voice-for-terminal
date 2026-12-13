@@ -2,13 +2,10 @@ import AVFoundation
 import Foundation
 
 enum AudioRecorderError: Error, LocalizedError {
-    case directoryUnavailable
     case failedToStart
 
     var errorDescription: String? {
         switch self {
-        case .directoryUnavailable:
-            return "Unable to prepare recordings directory."
         case .failedToStart:
             return "Unable to start microphone recording."
         }
@@ -26,6 +23,9 @@ final class AudioRecorder {
         AVEncoderBitRateKey: 32_000,
     ]
 
+    nonisolated static let recordingsDirectory = URL.applicationSupportDirectory
+        .appendingPathComponent("VoiceBridge/Recordings", isDirectory: true)
+
     private var recorder: AVAudioRecorder?
     private var meterTimer: Timer?
     private var silenceDetector: SilenceDetector
@@ -36,14 +36,10 @@ final class AudioRecorder {
         self.silenceDetector = silenceDetector
     }
 
-    var isRecording: Bool {
-        recorder?.isRecording == true
-    }
-
     func startRecording(
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
-        let directory = try recordingsDirectory()
+        let directory = try prepareRecordingsDirectory()
         let fileURL = directory.appendingPathComponent("dictation-\(UUID().uuidString).m4a")
 
         let session = AVAudioSession.sharedInstance()
@@ -126,14 +122,8 @@ final class AudioRecorder {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func recordingsDirectory() throws -> URL {
-        guard let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
-            throw AudioRecorderError.directoryUnavailable
-        }
-        let directory = appSupport.appendingPathComponent("VoiceBridge/Recordings", isDirectory: true)
+    private func prepareRecordingsDirectory() throws -> URL {
+        let directory = Self.recordingsDirectory
         if !FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.createDirectory(
                 at: directory,

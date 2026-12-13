@@ -28,18 +28,6 @@ enum DictationClientError: Error, Equatable, LocalizedError {
     case invalidResponse
     case networkError(String)
 
-    var isRetryable: Bool {
-        switch self {
-        case .networkError, .transcriptionFailed:
-            return true
-        case .serverError(let code):
-            return code >= 500
-        case .invalidBaseURL, .missingToken, .emptyRecording, .recordingTooLarge,
-             .unauthorized, .badRequest, .invalidResponse:
-            return false
-        }
-    }
-
     var errorDescription: String? {
         switch self {
         case .invalidBaseURL:
@@ -79,14 +67,9 @@ struct DictationClient: Sendable {
     }
 
     private let transport: HTTPTransport
-    private let retryDelaySeconds: TimeInterval
 
-    init(
-        transport: HTTPTransport = URLSessionTransport(),
-        retryDelaySeconds: TimeInterval = 1.0
-    ) {
+    init(transport: HTTPTransport = URLSessionTransport()) {
         self.transport = transport
-        self.retryDelaySeconds = retryDelaySeconds
     }
 
     static func makeHealthRequest(baseURL: URL) -> URLRequest {
@@ -113,7 +96,7 @@ struct DictationClient: Sendable {
         request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
         request.httpBody = audioData
-        request.timeoutInterval = 60
+        request.timeoutInterval = 20
         return request
     }
 
@@ -172,7 +155,7 @@ struct DictationClient: Sendable {
         return try Self.mapDictateResponse(data: responseData, response: response)
     }
 
-    /// Uploads the recording at `fileURL`. Retries once on transient errors.
+    /// Uploads the recording at `fileURL` once.
     /// Deletes the file on success; keeps the file on disk if upload fails.
     func uploadRecording(
         at fileURL: URL,
@@ -187,16 +170,7 @@ struct DictationClient: Sendable {
             throw DictationClientError.emptyRecording
         }
 
-        let transcript: String
-        do {
-            transcript = try await uploadAudioData(audioData, baseURL: baseURL, token: token)
-        } catch let firstError as DictationClientError where firstError.isRetryable {
-            if retryDelaySeconds > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(retryDelaySeconds * 1_000_000_000))
-            }
-            transcript = try await uploadAudioData(audioData, baseURL: baseURL, token: token)
-        }
-
+        let transcript = try await uploadAudioData(audioData, baseURL: baseURL, token: token)
         try? fileManager.removeItem(at: fileURL)
         return transcript
     }

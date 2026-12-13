@@ -20,7 +20,7 @@ enum VoiceBridgeError: Error, LocalizedError {
 }
 
 /// Coordinates lock-screen recording, silence auto-stop, Live Activity updates,
-/// and Tailscale upload with single retry and failed-recording retention.
+/// and Tailscale upload with failed-recording retention.
 @MainActor
 final class DictationCoordinator: ObservableObject {
     static let shared = DictationCoordinator()
@@ -35,6 +35,8 @@ final class DictationCoordinator: ObservableObject {
     private let recorder: AudioRecorder
     private let liveActivityManager: LiveActivityManager
     private var currentStartedAt: Date?
+    private var isStarting = false
+    private var uploadTask: Task<String, Error>?
     private var uploadBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
 
@@ -90,7 +92,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startRecording() async throws {
-        guard !isUploading else { return }
+        guard !isStarting, !isRecording, !isUploading else { return }
 
         // Gate before touching AVAudioSession: AudioRecordingIntent requires Live Activities.
         guard liveActivityManager.areActivitiesEnabled else {
@@ -105,13 +107,11 @@ final class DictationCoordinator: ObservableObject {
             throw VoiceBridgeError.notConfigured
         }
 
+        isStarting = true
+        defer { isStarting = false }
+
         let startedAt = Date()
         try await liveActivityManager.startListening(startedAt: startedAt)
-
-        // Confirm a Live Activity is active before opening the microphone.
-        guard liveActivityManager.hasActiveActivity else {
-            throw VoiceBridgeError.liveActivitiesDisabled
-        }
 
         do {
             _ = try recorder.startRecording { [weak self] reason in
@@ -152,7 +152,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func retryPendingRecording() async {
-        guard !isRecording, !isUploading, let fileURL = pendingRecordingURL else { return }
+        guard !isStarting, !isRecording, !isUploading, let fileURL = pendingRecordingURL else { return }
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             clearPendingRecordingReference()
             return
@@ -187,6 +187,8 @@ final class DictationCoordinator: ObservableObject {
     }
 
     private func uploadFile(_ fileURL: URL, startedAt: Date, updateLiveActivity: Bool) async {
+        settingsStore.pendingRecordingURL = fileURL
+
         guard let baseURL = settingsStore.resolvedBaseURL else {
             keepFailedRecording(fileURL)
             let message = DictationClientError.invalidBaseURL.localizedDescription
@@ -201,19 +203,22 @@ final class DictationCoordinator: ObservableObject {
         isUploading = true
         defer { isUploading = false }
 
+        let request = Task {
+            try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: token)
+        }
+        uploadTask = request
+        defer { uploadTask = nil }
+
         if updateLiveActivity {
             await liveActivityManager.updateUploading(startedAt: startedAt)
         }
 
         do {
-            let transcript = try await client.uploadRecording(
-                at: fileURL,
-                baseURL: baseURL,
-                token: token
-            )
+            let transcript = try await request.value
             if pendingRecordingURL == fileURL {
-                clearPendingRecordingReference()
+                pendingRecordingURL = nil
             }
+            settingsStore.pendingRecordingURL = pendingRecordingURL
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
             if updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
@@ -245,7 +250,7 @@ final class DictationCoordinator: ObservableObject {
         endUploadBackgroundTask()
         uploadBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VoiceBridgeUpload") { [weak self] in
             Task { @MainActor [weak self] in
-                self?.endUploadBackgroundTask()
+                self?.uploadTask?.cancel()
             }
         }
     }

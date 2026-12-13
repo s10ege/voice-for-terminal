@@ -4,7 +4,6 @@ import Security
 protocol TokenStoring: Sendable {
     func loadToken() -> String?
     func saveToken(_ token: String) throws
-    func deleteToken() throws
 }
 
 enum KeychainError: Error, Equatable, LocalizedError {

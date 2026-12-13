@@ -11,15 +11,8 @@ private final class InMemoryTokenStore: TokenStoring, @unchecked Sendable {
     }
 
     func saveToken(_ token: String) throws {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         lock.withLock {
-            storedToken = trimmed.isEmpty ? nil : trimmed
-        }
-    }
-
-    func deleteToken() throws {
-        lock.withLock {
-            storedToken = nil
+            storedToken = token
         }
     }
 }
@@ -72,41 +65,83 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(SettingsStore.normalizeBaseURL("https://"))
     }
 
-    func testTokenPersistenceAndIsConfigured() throws {
+    func testNormalizeBaseURLRejectsPlainHTTPExceptLoopback() {
+        XCTAssertNil(SettingsStore.normalizeBaseURL("http://omarchy.tailnet.ts.net"))
+        XCTAssertNil(SettingsStore.normalizeBaseURL("http://100.101.102.103:8765"))
+        XCTAssertNil(SettingsStore.normalizeBaseURL("http://192.168.1.20:8765"))
+
+        XCTAssertEqual(
+            SettingsStore.normalizeBaseURL("http://localhost:8765/")?.absoluteString,
+            "http://localhost:8765"
+        )
+        XCTAssertEqual(
+            SettingsStore.normalizeBaseURL("http://127.0.0.1:8765")?.absoluteString,
+            "http://127.0.0.1:8765"
+        )
+    }
+
+    func testIsConfiguredRequiresValidBaseURLAndNonBlankToken() throws {
         let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
         XCTAssertFalse(store.isConfigured)
 
         store.baseURLString = "https://laptop.tailnet.ts.net"
         XCTAssertFalse(store.isConfigured)
 
-        try store.saveToken("  my-bearer-token  ")
-        XCTAssertEqual(store.loadToken(), "my-bearer-token")
+        try store.saveToken("my-bearer-token")
         XCTAssertTrue(store.isConfigured)
 
-        try store.clearToken()
-        XCTAssertEqual(store.loadToken(), "")
+        try store.saveToken("   ")
+        XCTAssertFalse(store.isConfigured)
+
+        try store.saveToken("my-bearer-token")
+        store.baseURLString = "http://laptop.tailnet.ts.net"
         XCTAssertFalse(store.isConfigured)
     }
 
-    func testPendingRecordingURLPersistence() {
-        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
-        XCTAssertNil(store.pendingRecordingURL)
+    func testPendingRecordingSurvivesDataContainerMove() {
+        let oldRecordings = URL(fileURLWithPath: "/containers/OLD-UUID/Library/Application Support/VoiceBridge/Recordings", isDirectory: true)
+        let newRecordings = URL(fileURLWithPath: "/containers/NEW-UUID/Library/Application Support/VoiceBridge/Recordings", isDirectory: true)
 
-        let url = URL(fileURLWithPath: "/tmp/voicebridge-sample.m4a")
-        store.pendingRecordingURL = url
-        XCTAssertEqual(store.pendingRecordingURL?.path, url.path)
+        let beforeUpdate = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: oldRecordings)
+        XCTAssertNil(beforeUpdate.pendingRecordingURL)
+        beforeUpdate.pendingRecordingURL = oldRecordings.appendingPathComponent("dictation-1.m4a")
 
-        store.pendingRecordingURL = nil
-        XCTAssertNil(store.pendingRecordingURL)
+        let afterUpdate = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: newRecordings)
+        XCTAssertEqual(
+            afterUpdate.pendingRecordingURL?.path,
+            newRecordings.appendingPathComponent("dictation-1.m4a").path
+        )
+
+        afterUpdate.pendingRecordingURL = nil
+        XCTAssertNil(afterUpdate.pendingRecordingURL)
     }
 
-    func testKeychainAddQueryUsesAfterFirstUnlockAccessibility() {
-        let keychain = KeychainTokenStore(service: "com.example.voicebridge.test", account: "token")
-        let query = keychain.makeAddQuery(data: Data("abc".utf8))
+    func testKeychainTokenStoreRoundTripsWithAfterFirstUnlockAccessibility() throws {
+        let keychain = KeychainTokenStore(service: "VoiceBridgeTests.\(UUID().uuidString)", account: "token")
+        defer { try? keychain.deleteToken() }
 
-        let accessible = query[kSecAttrAccessible as String] as? String
+        XCTAssertNil(keychain.loadToken())
+
+        try keychain.saveToken("  first-token \n")
+        XCTAssertEqual(keychain.loadToken(), "first-token")
+
+        try keychain.saveToken("second-token")
+        XCTAssertEqual(keychain.loadToken(), "second-token")
+
+        let attributesQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychain.service,
+            kSecAttrAccount as String: keychain.account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var attributes: AnyObject?
+        let status = SecItemCopyMatching(attributesQuery as CFDictionary, &attributes)
+        XCTAssertEqual(status, errSecSuccess)
+        let accessible = (attributes as? [String: Any])?[kSecAttrAccessible as String] as? String
         XCTAssertEqual(accessible, kSecAttrAccessibleAfterFirstUnlock as String)
-        XCTAssertEqual(query[kSecAttrService as String] as? String, "com.example.voicebridge.test")
-        XCTAssertEqual(query[kSecAttrAccount as String] as? String, "token")
+
+        try keychain.saveToken("   ")
+        XCTAssertNil(keychain.loadToken())
     }
 }

@@ -1,17 +1,6 @@
 import ActivityKit
 import Foundation
 
-enum LiveActivityError: Error, LocalizedError {
-    case activitiesDisabled
-
-    var errorDescription: String? {
-        switch self {
-        case .activitiesDisabled:
-            return "Live Activities are disabled for VoiceBridge. Enable them in iOS Settings."
-        }
-    }
-}
-
 /// Manages the mandatory Live Activity required by `AudioRecordingIntent`.
 @MainActor
 final class LiveActivityManager {
@@ -21,15 +10,7 @@ final class LiveActivityManager {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
-    var hasActiveActivity: Bool {
-        currentActivity != nil
-    }
-
     func startListening(startedAt: Date) async throws {
-        guard areActivitiesEnabled else {
-            throw LiveActivityError.activitiesDisabled
-        }
-
         for stale in Activity<DictationActivityAttributes>.activities {
             await stale.end(nil, dismissalPolicy: .immediate)
         }

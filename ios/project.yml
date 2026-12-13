@@ -14,7 +14,6 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
-    TARGETED_DEVICE_FAMILY: "1"
     GENERATE_INFOPLIST_FILE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
@@ -26,13 +25,11 @@ targets:
       - path: VoiceBridge
         excludes:
           - "Info.plist"
-          - "*.entitlements"
       - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID)
         INFOPLIST_FILE: VoiceBridge/Info.plist
-        CODE_SIGN_ENTITLEMENTS: VoiceBridge/VoiceBridge.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) VOICEBRIDGE_APP
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -48,13 +45,11 @@ targets:
       - path: VoiceBridgeWidget
         excludes:
           - "Info.plist"
-          - "*.entitlements"
       - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID).widget
         INFOPLIST_FILE: VoiceBridgeWidget/Info.plist
-        CODE_SIGN_ENTITLEMENTS: VoiceBridgeWidget/VoiceBridgeWidget.entitlements
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
     dependencies:

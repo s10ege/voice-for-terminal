@@ -1,33 +1,27 @@
 import Foundation
 
-/// Persists base URL and pending-recording path in shared App Group UserDefaults
+/// Persists base URL and pending-recording file name in UserDefaults
 /// and the bearer token in Keychain (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voicebridge.baseURL"
-        static let pendingRecordingPath = "voicebridge.pendingRecordingPath"
+        static let pendingRecordingFileName = "voicebridge.pendingRecordingFileName"
     }
 
     static let shared = SettingsStore()
 
     private let userDefaults: UserDefaults
     private let tokenStore: TokenStoring
+    private let recordingsDirectory: URL
 
     init(
-        userDefaults: UserDefaults? = nil,
-        tokenStore: TokenStoring = KeychainTokenStore()
+        userDefaults: UserDefaults = .standard,
+        tokenStore: TokenStoring = KeychainTokenStore(),
+        recordingsDirectory: URL = AudioRecorder.recordingsDirectory
     ) {
-        if let userDefaults {
-            self.userDefaults = userDefaults
-        } else {
-            let groupID = Bundle.main.object(forInfoDictionaryKey: "VoiceBridgeAppGroup") as? String
-            if let groupID, !groupID.isEmpty, let sharedDefaults = UserDefaults(suiteName: groupID) {
-                self.userDefaults = sharedDefaults
-            } else {
-                self.userDefaults = .standard
-            }
-        }
+        self.userDefaults = userDefaults
         self.tokenStore = tokenStore
+        self.recordingsDirectory = recordingsDirectory
     }
 
     var baseURLString: String {
@@ -48,16 +42,16 @@ final class SettingsStore: @unchecked Sendable {
 
     var pendingRecordingURL: URL? {
         get {
-            guard let path = userDefaults.string(forKey: Keys.pendingRecordingPath), !path.isEmpty else {
+            guard let fileName = userDefaults.string(forKey: Keys.pendingRecordingFileName), !fileName.isEmpty else {
                 return nil
             }
-            return URL(fileURLWithPath: path)
+            return recordingsDirectory.appendingPathComponent(fileName)
         }
         set {
             if let url = newValue {
-                userDefaults.set(url.path, forKey: Keys.pendingRecordingPath)
+                userDefaults.set(url.lastPathComponent, forKey: Keys.pendingRecordingFileName)
             } else {
-                userDefaults.removeObject(forKey: Keys.pendingRecordingPath)
+                userDefaults.removeObject(forKey: Keys.pendingRecordingFileName)
             }
         }
     }
@@ -68,10 +62,6 @@ final class SettingsStore: @unchecked Sendable {
 
     func saveToken(_ token: String) throws {
         try tokenStore.saveToken(token)
-    }
-
-    func clearToken() throws {
-        try tokenStore.deleteToken()
     }
 
     var isConfigured: Bool {
@@ -86,9 +76,9 @@ final class SettingsStore: @unchecked Sendable {
         guard !trimmed.isEmpty,
               let components = URLComponents(string: trimmed),
               let scheme = components.scheme?.lowercased(),
-              scheme == "https" || scheme == "http",
               let host = components.host,
               !host.isEmpty,
+              scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1"].contains(host.lowercased())),
               let url = components.url
         else {
             return nil

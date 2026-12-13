@@ -26,19 +26,3 @@ struct ToggleDictationIntent: AudioRecordingIntent, LiveActivityIntent {
         return .result()
     }
 }
-
-#if VOICEBRIDGE_APP
-struct VoiceBridgeShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: ToggleDictationIntent(),
-            phrases: [
-                "Dictate with \(.applicationName)",
-                "Start \(.applicationName) dictation",
-            ],
-            shortTitle: "Dictate",
-            systemImageName: "mic.fill"
-        )
-    }
-}
-#endif

@@ -7,7 +7,7 @@ Lock-screen iPhone dictation client for [VoiceBridge](../README.md). Press the A
 - **iPhone running iOS 18.0 or later** (Action Button supported on iPhone 15 Pro and newer; Lock Screen and Control Center controls work on all iOS 18+ iPhones).
 - **Tailscale** installed on your iPhone and connected to the same tailnet as your laptop, with `tailscale serve` exposing the laptop receiver over HTTPS (`https://<laptop>.<tailnet>.ts.net`).
 - **Paid Apple Developer Program account ($99/year)** for automated TestFlight builds from GitHub Actions without a local Mac.
-- *(Optional, only if building locally on macOS)* Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+- *(Optional, only if building locally on macOS)* Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ## How It Works
 
@@ -15,11 +15,12 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 
 - **`VoiceBridge` (App target):**
   - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`.
-  - Runs an energy-based silence detector (`SilenceDetector`) that auto-stops after ~2 seconds of silence once speech is detected (with a 5-second no-speech timeout and a 120-second maximum recording cap).
+  - Runs an energy-based silence detector (`SilenceDetector`) that auto-stops after ~2 seconds of silence once speech is detected.
+  - Two limits apply on top of that: if no speech is detected within 8 seconds of the press, the recording is discarded with `No speech detected.` (so a stray press never sends silence, which Whisper can turn into invented text); a recording that reaches 120 seconds stops and is sent automatically.
   - Starts and updates a Live Activity (`Listening` with elapsed timer -> `Sending` -> `Sent` with transcript preview, then auto-dismisses; or shows a clear error on failure).
-  - Uploads raw `.m4a` bytes to `POST /dictate` (`Content-Type: audio/mp4`, `Authorization: Bearer <token>`, 25 MB limit) using `URLSession` over standard HTTPS (no App Transport Security exceptions).
-  - Retries once automatically on transient network/5xx errors; keeps the failed `.m4a` recording on disk so you can retry or discard it from Settings.
-  - Stores the base URL in App Group `UserDefaults` and the bearer token in the iOS Keychain with `kSecAttrAccessibleAfterFirstUnlock` so background lock-screen intents can read credentials while the phone is locked.
+  - Uploads raw `.m4a` bytes to `POST /dictate` (`Content-Type: audio/mp4`, `Authorization: Bearer <token>`, 25 MB limit) using `URLSession` over standard HTTPS (no App Transport Security exceptions). Only `https://` receiver URLs are accepted; plain `http://` is allowed only for `localhost` and `127.0.0.1`, so the Simulator can reach a local receiver.
+  - Never resends automatically (`POST /dictate` is not idempotent, so a resend could paste the text twice). The request times out after 20 seconds so a failure is shown before iOS suspends the app, and the failed `.m4a` recording stays on disk so you can retry or discard it from Settings.
+  - Stores the base URL in `UserDefaults` and the bearer token in the iOS Keychain with `kSecAttrAccessibleAfterFirstUnlock` so background lock-screen intents can read credentials while the phone is locked.
 - **`VoiceBridgeWidget` (Widget Extension):**
   - Provides `DictationControlWidget` (`ControlWidget`) for the Lock Screen, Control Center, and Action Button, backed by `ToggleDictationIntent` (`AudioRecordingIntent`, `LiveActivityIntent`, `authenticationPolicy = .alwaysAllowed`).
   - Renders the Lock Screen and Dynamic Island Live Activity (`DictationLiveActivity`).
@@ -39,13 +40,10 @@ No personal bundle IDs, team IDs, or signing credentials live in this repository
 1. Enroll in the [Apple Developer Program](https://developer.apple.com/programs/).
 2. In the [Apple Developer Portal](https://developer.apple.com/account/resources/identifiers/list), note your **Team ID** (Membership details, 10 characters).
 3. Pick a unique reverse-DNS bundle identifier for your own copy, for example `com.yourname.voicebridge`.
-4. Create an **App Group**:
-   - Identifiers -> `+` -> **App Groups**
-   - Identifier: `group.com.yourname.voicebridge` (must be `group.<IOS_BUNDLE_ID>`)
-5. Create two **App IDs** (both with the **App Groups** capability enabled and bound to your App Group above):
+4. Create two **App IDs** (no extra capabilities needed):
    - Main app: `com.yourname.voicebridge`
    - Widget extension: `com.yourname.voicebridge.widget`
-6. In [App Store Connect](https://appstoreconnect.apple.com/) -> **Apps** -> `+` -> **New App**:
+5. In [App Store Connect](https://appstoreconnect.apple.com/) -> **Apps** -> `+` -> **New App**:
    - Platform: iOS
    - Bundle ID: select `com.yourname.voicebridge`
    - Name / SKU: any unique name and SKU for your personal TestFlight build.
@@ -113,12 +111,12 @@ open VoiceBridge.xcodeproj
 
 ## What CI Proves vs. Manual On-Device Checks
 
-The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/ios.yml)) generates the Xcode project with XcodeGen, compiles both the `VoiceBridge` app and `VoiceBridgeWidget` extension, and runs `VoiceBridgeTests` on an iOS 18+ Simulator:
+The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/ios.yml)) runs on the `macos-26` runner with Xcode 26 (App Store Connect only accepts uploads built with Xcode 26 or later), generates the Xcode project with XcodeGen, compiles both the `VoiceBridge` app and `VoiceBridgeWidget` extension, and runs `VoiceBridgeTests` on an iOS 18+ Simulator:
 
 - **Proven by CI unit tests:**
-  - `SilenceDetectorTests`: energy threshold, ~2s post-speech silence auto-stop, speech resetting the silence clock, initial no-speech timeout, max duration cap, reset behavior.
-  - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, raw body, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), single retry on transient failure, file deletion on success, file retention on failure.
-  - `SettingsStoreTests`: base URL normalization and App Group `UserDefaults` persistence, token storage, `isConfigured` gating, pending recording URL persistence, and `kSecAttrAccessibleAfterFirstUnlock` Keychain attribute verification.
+  - `SilenceDetectorTests`: energy threshold, ~2s post-speech silence auto-stop, speech resetting the silence clock, the default 8 s no-speech timeout and 120 s maximum length, reset behavior.
+  - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, raw body, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), no automatic resend after a timeout or `503`, file deletion on success, file retention on failure.
+  - `SettingsStoreTests`: base URL normalization (https only, plain http only for loopback) and `UserDefaults` persistence, `isConfigured` gating, the pending recording reference surviving an app-update data-container move, and a real Keychain save/load round trip that reads back `kSecAttrAccessibleAfterFirstUnlock`.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 
@@ -126,5 +124,5 @@ The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/io
 2. **Locked Action Button / Lock Screen control start:** Lock the iPhone (Face ID away from face), press the Action Button or Lock Screen **Dictate** control, and confirm the orange mic dot and `Listening` Live Activity with ticking timer appear without unlocking or opening the app.
 3. **Auto-stop on silence & upload:** Speak a mixed Turkish + English prompt, pause for ~2 seconds, and confirm recording stops automatically, Live Activity transitions `Sending` -> `Sent` with transcript preview, text pastes into your laptop window, and the Live Activity auto-dismisses.
 4. **Manual second-press stop:** Start recording while locked, speak, and press the Action Button / Lock Screen control a second time mid-sentence to verify immediate stop and upload.
-5. **Failure retention & retry:** Stop the laptop receiver temporarily, dictate while locked, confirm the Live Activity displays a clear error after retrying once, restart the laptop receiver, open VoiceBridge Settings, and verify **Retry Upload** sends the saved recording.
+5. **Failure retention & retry:** Stop the laptop receiver temporarily, dictate while locked, confirm the Live Activity displays a clear error within about 20 seconds, restart the laptop receiver, open VoiceBridge Settings, and verify **Retry Upload** sends the saved recording.
 6. **Bad token error:** Temporarily set a wrong token, dictate, confirm the Live Activity shows `Unauthorized (401)` without losing the saved recording.

@@ -25,7 +25,5 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.widgetkit-extension</string>
 	</dict>
-	<key>VoiceBridgeAppGroup</key>
-	<string>$(VOICEBRIDGE_APP_GROUP)</string>
 </dict>
 </plist>

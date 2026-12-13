@@ -67,7 +67,7 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(connectionStatus == .testing || SettingsStore.normalizeBaseURL(baseURLText) == nil)
+                    .disabled(connectionStatus == .testing)
 
                     if let saveError {
                         Text(saveError)

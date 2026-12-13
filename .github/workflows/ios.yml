@@ -8,7 +8,7 @@ on:
 jobs:
   build-and-test:
     name: Build & Unit Tests (iOS Simulator)
-    runs-on: macos-15
+    runs-on: macos-26
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
 
@@ -57,9 +57,8 @@ jobs:
             -scheme VoiceBridge \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath ios/build/TestResults.xcresult \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=-
 
       - name: Check TestFlight secrets
         id: asc-check
@@ -83,7 +82,7 @@ jobs:
     if: >-
       needs.build-and-test.outputs.asc_ready == 'true' &&
       (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    runs-on: macos-15
+    runs-on: macos-26
 
     steps:
       - name: Checkout
@@ -99,7 +98,6 @@ jobs:
         run: |
           cat > ios/Config/Local.xcconfig <<EOF
           VOICEBRIDGE_BUNDLE_ID = ${BUNDLE_ID}
-          VOICEBRIDGE_APP_GROUP = group.${BUNDLE_ID}
           DEVELOPMENT_TEAM = ${TEAM_ID}
           CODE_SIGN_STYLE = Automatic
           EOF
