@@ -14,10 +14,11 @@ Lock-screen iPhone dictation client for [VoiceBridge](../README.md). Press the A
 The project is defined purely as text in [project.yml](project.yml) (no hand-edited `.xcodeproj` checked into git) and builds two targets plus unit and UI tests:
 
 - **`VoiceBridge` (App target):**
-  - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`.
+  - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`, either from the Lock Screen / Control Center / Action Button / Back Tap or directly from the in-app **Dictation** section.
+  - Includes an **Offline Mic Test** (no receiver required) that records with the real microphone and `SilenceDetector`, displays live input level and duration, and plays the clip back locally.
   - Runs an energy-based silence detector (`SilenceDetector`) that auto-stops after ~2 seconds of silence once speech is detected.
   - Two limits apply on top of that: if no speech is detected within 8 seconds of the press, the recording is discarded with `No speech detected.` (so a stray press never sends silence, which Whisper can turn into invented text); a recording that reaches 120 seconds stops and is sent automatically.
-  - Starts and updates a Live Activity (`Listening` with elapsed timer -> `Sending` -> `Sent` with transcript preview, then auto-dismisses; or shows a clear error on failure).
+  - Starts and updates a Live Activity (`Listening` with elapsed timer -> `Sending` -> `Sent` with a `.privacySensitive()` transcript preview, then auto-dismisses; or shows a clear error on failure).
   - Uploads raw `.m4a` bytes to `POST /dictate` (`Content-Type: audio/mp4`, `Authorization: Bearer <token>`, 25 MB limit) using `URLSession` over standard HTTPS (no App Transport Security exceptions). Only `https://` receiver URLs are accepted; plain `http://` is allowed only for `localhost`, so the Simulator can reach a local receiver (iOS App Transport Security blocks plain `http://` to IP addresses such as `127.0.0.1`).
   - Never resends automatically (`POST /dictate` is not idempotent, so a resend could paste the text twice). The request fails if the laptop sends nothing for 20 seconds. If iOS's background time runs out first, the upload is cancelled and the error appears the next time the app runs. Either way the failed `.m4a` recording stays on disk so you can retry or discard it from Settings.
   - Stores the base URL in `UserDefaults` and the bearer token in the iOS Keychain with `kSecAttrAccessibleAfterFirstUnlock` so background lock-screen intents can read credentials while the phone is locked.
@@ -141,7 +142,7 @@ CI imports the `.p12` into an unlocked temporary keychain before archiving so au
    - Touch and hold the Lock Screen -> **Customize** -> **Lock Screen**.
    - Tap `-` on one of the two bottom corner controls (flashlight or camera), tap `+`, search for **VoiceBridge**, and add **Dictate**.
    - Tap **Done**.
-5. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center.
+5. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center, or assign **Start or Stop Dictation** to **Back Tap** via Apple Shortcuts (**Settings** -> **Accessibility** -> **Touch** -> **Back Tap**). The same steps are available inside the app under **Setup Guide**, alongside links to the [Privacy Policy](../docs/privacy.md) and [Support](../docs/support.md).
 
 ## Local Development (macOS)
 

@@ -14,6 +14,10 @@ struct DictationActivityAttributes: ActivityAttributes, Sendable {
         var startedAt: Date
         var detail: String?
 
+        var isDetailPrivacySensitive: Bool {
+            phase == .sent
+        }
+
         static func listening(startedAt: Date = Date()) -> ContentState {
             ContentState(phase: .listening, startedAt: startedAt, detail: nil)
         }

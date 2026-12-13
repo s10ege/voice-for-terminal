@@ -31,6 +31,7 @@ struct DictationLiveActivity: Widget {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .privacySensitive(context.state.isDetailPrivacySensitive)
                 }
             } compactLeading: {
                 Image(systemName: iconName(for: context.state.phase))
@@ -133,6 +134,7 @@ private struct LockScreenBannerView: View {
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.8))
                         .lineLimit(2)
+                        .privacySensitive(state.isDetailPrivacySensitive)
                 }
             }
         }

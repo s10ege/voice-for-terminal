@@ -8,20 +8,19 @@ struct SettingsView: View {
     private let client: DictationClient
 
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var micTest = OfflineMicTestController()
     @State private var baseURLText: String = ""
     @State private var tokenText: String = ""
     @State private var connectionStatus: ConnectionStatus = .idle
     @State private var saveError: String?
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
-    #if DEBUG
     @State private var dictationError: String?
 
     private var isConfigured: Bool {
         SettingsStore.normalizeBaseURL(baseURLText) != nil
             && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    #endif
 
     private enum ConnectionStatus: Equatable {
         case idle
@@ -91,8 +90,7 @@ struct SettingsView: View {
                     Text("Use your Tailscale HTTPS URL from `tailscale serve`. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
 
-                #if DEBUG
-                Section("Dictation") {
+                Section {
                     Button {
                         Task { await toggleDictation() }
                     } label: {
@@ -114,7 +112,12 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(coordinator.isUploading || (!coordinator.isRecording && !isConfigured))
+                    .disabled(
+                        coordinator.isUploading
+                            || micTest.isRecording
+                            || micTest.isPlaying
+                            || (!coordinator.isRecording && !isConfigured)
+                    )
                     .accessibilityIdentifier("dictateButton")
 
                     if coordinator.isRecording {
@@ -135,8 +138,13 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("dictationErrorLabel")
                     }
+                } header: {
+                    Text("Dictation")
+                } footer: {
+                    if !isConfigured {
+                        Text("Enter your laptop URL and bearer token above to dictate, or use Offline Mic Test below without a receiver.")
+                    }
                 }
-                #endif
 
                 Section("Device Permissions") {
                     HStack {
@@ -196,6 +204,115 @@ struct SettingsView: View {
                             .accessibilityIdentifier("lastDictationText")
                     }
                 }
+
+                Section {
+                    Button {
+                        Task {
+                            await micTest.toggleRecording()
+                            refreshPermissionState()
+                        }
+                    } label: {
+                        HStack {
+                            if micTest.isRecording {
+                                Label("Stop Mic Test", systemImage: "stop.circle.fill")
+                                    .foregroundStyle(.red)
+                                Spacer()
+                                Text(OfflineMicTestController.formattedDuration(micTest.duration))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("micTestDurationLabel")
+                            } else {
+                                Label("Start Mic Test", systemImage: "waveform")
+                            }
+                        }
+                    }
+                    .disabled(coordinator.isRecording || coordinator.isUploading)
+                    .accessibilityIdentifier("micTestRecordButton")
+
+                    if micTest.isRecording {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView(value: micTest.normalizedLevel)
+                                .tint(micTest.isSpeechLevel ? .green : .secondary)
+                                .accessibilityIdentifier("micTestLevelBar")
+
+                            HStack {
+                                Text(micTest.isSpeechLevel ? "Speech detected" : "Listening - auto-stops after silence")
+                                    .font(.caption)
+                                    .foregroundStyle(micTest.isSpeechLevel ? .green : .secondary)
+                                Spacer()
+                                Text(String(format: "%.0f dB", clampedMicTestDB))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    } else if micTest.recordedClipURL != nil {
+                        HStack {
+                            Text("Recorded Clip")
+                            Spacer()
+                            Text(OfflineMicTestController.formattedDuration(micTest.duration))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("micTestDurationLabel")
+                        }
+
+                        Button {
+                            micTest.togglePlayback()
+                        } label: {
+                            if micTest.isPlaying {
+                                Label("Stop Playback", systemImage: "stop.fill")
+                                    .foregroundStyle(.blue)
+                            } else {
+                                Label("Play Recording", systemImage: "play.fill")
+                            }
+                        }
+                        .disabled(coordinator.isRecording || coordinator.isUploading)
+                        .accessibilityIdentifier("micTestPlayButton")
+
+                        Button("Discard Test Clip", role: .destructive) {
+                            micTest.discardClip()
+                        }
+                        .disabled(micTest.isPlaying)
+                        .accessibilityIdentifier("micTestDiscardButton")
+                    }
+
+                    if let status = micTest.statusMessage {
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("micTestStatusLabel")
+                    }
+
+                    if let error = micTest.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("micTestErrorLabel")
+                    }
+                } header: {
+                    Text("Offline Mic Test")
+                } footer: {
+                    Text("Works offline without a laptop receiver. Records with your microphone using the same silence auto-stop and plays back locally.")
+                }
+
+                Section("Setup & Help") {
+                    NavigationLink {
+                        SetupGuideView()
+                    } label: {
+                        Label("Setup Guide", systemImage: "book")
+                    }
+                    .accessibilityIdentifier("setupGuideLink")
+
+                    Link(destination: AppLinks.privacyPolicyURL) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
+                    .accessibilityIdentifier("privacyPolicyLink")
+
+                    Link(destination: AppLinks.supportURL) {
+                        Label("Support", systemImage: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("supportLink")
+                }
             }
             .navigationTitle("VoiceBridge")
             .onAppear {
@@ -206,6 +323,13 @@ struct SettingsView: View {
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     refreshPermissionState()
+                } else if newPhase == .background {
+                    micTest.stopAll()
+                }
+            }
+            .onChange(of: coordinator.isRecording) { _, isRecording in
+                if isRecording {
+                    micTest.stopAll(deactivateAudioSession: false)
                 }
             }
         }
@@ -234,16 +358,26 @@ struct SettingsView: View {
         liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
-    #if DEBUG
+    private var clampedMicTestDB: Float {
+        guard micTest.powerDB.isFinite else { return -60 }
+        return max(-60, min(0, micTest.powerDB))
+    }
+
     private func toggleDictation() async {
         dictationError = nil
+        if !coordinator.isRecording,
+           coordinator.requiresMicrophonePermission,
+           AVAudioApplication.shared.recordPermission == .undetermined
+        {
+            _ = await AVAudioApplication.requestRecordPermission()
+            refreshPermissionState()
+        }
         do {
             try await coordinator.toggleDictation()
         } catch {
             dictationError = error.localizedDescription
         }
     }
-    #endif
 
     private func testConnection() async {
         guard let url = SettingsStore.normalizeBaseURL(baseURLText) else {
