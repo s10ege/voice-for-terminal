@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 from pathlib import Path
+import select
 import socket
 import wave
 
@@ -223,11 +224,19 @@ def test_enter_pressed_consumes_one_waiting_line() -> None:
 def test_discard_pending_input_drops_enter_typed_before_prompt() -> None:
     master_fd, slave_fd = os.openpty()
     with os.fdopen(slave_fd, "r") as terminal:
+
+        def wait_readable(timeout: float) -> bool:
+            ready, _, _ = select.select([terminal], [], [], timeout)
+            return bool(ready)
+
         try:
             os.write(master_fd, b"\n")
+            assert wait_readable(1.0)
             assert enter_pressed(terminal) is True
             os.write(master_fd, b"\n")
+            assert wait_readable(1.0)
             discard_pending_input(terminal)
+            assert not wait_readable(0.2)
             assert enter_pressed(terminal) is False
         finally:
             os.close(master_fd)
