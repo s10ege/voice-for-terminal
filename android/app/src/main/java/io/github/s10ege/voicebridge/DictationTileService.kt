@@ -25,7 +25,8 @@ class DictationTileService : TileService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             startActivityAndCollapse(pending)
         } else {
-            @Suppress("DEPRECATION")
+            // Lint ignores the SDK_INT guard; this overload only runs below API 34, where it still works.
+            @Suppress("DEPRECATION", "StartActivityAndCollapseDeprecated")
             startActivityAndCollapse(intent)
         }
     }
