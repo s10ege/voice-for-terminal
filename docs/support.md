@@ -39,5 +39,6 @@ Open an issue at [github.com/s10ege/voicebridge/issues](https://github.com/s10eg
 ## Related Documentation
 
 - [Project README](../README.md)
+- [iOS Shortcut Guide](ios-shortcut.md)
 - [iOS Setup Guide](../ios/README.md)
 - [Privacy Policy](privacy.md)
