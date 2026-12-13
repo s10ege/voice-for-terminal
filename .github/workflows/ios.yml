@@ -60,16 +60,6 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=-
 
-      - name: Verify Release build compiles cleanly without debug audio source
-        run: |
-          xcodebuild build \
-            -project ios/VoiceBridge.xcodeproj \
-            -scheme VoiceBridge \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
-
       - name: Check TestFlight secrets
         id: asc-check
         env:
@@ -210,6 +200,16 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
+
+      - name: Verify Release build compiles cleanly without debug audio source
+        run: |
+          xcodebuild build \
+            -project ios/VoiceBridge.xcodeproj \
+            -scheme VoiceBridge \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
 
       - name: Select iOS Simulator
         id: sim
