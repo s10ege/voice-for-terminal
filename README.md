@@ -22,7 +22,7 @@ VoiceBridge works *within* iOS's documented lock-screen capabilities instead of 
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Recording stops automatically after ~2 seconds of silence (or on a second press), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. It wakes the screen as a cue without attempting to start the microphone.
+3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url` set, tapping it opens an iOS Shortcut that records and sends the dictation.
 4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -41,6 +41,7 @@ flowchart LR
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
+    NTFY -. "Optional tap link (ntfy_click_url)" .-> SC["iOS Shortcut 'VoiceBridge' (Record Audio + POST)"]
 
     subgraph Tailnet["Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -54,6 +55,7 @@ flowchart LR
     end
 
     REC -- "POST /dictate (Bearer token, audio/mp4)" --> TS
+    SC -- "POST /dictate (Bearer token)" --> TS
     TS --> SRV
     SRV --> WH
     WH --> SRV

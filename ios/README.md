@@ -27,7 +27,7 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 
 ## Honest iOS Limits
 
-- **One press on the iPhone is required.** iOS strictly blocks remote push notifications from starting the microphone, opening a dictation box, or running an `AudioRecordingIntent` on a locked iPhone. A laptop shortcut can optionally chime your phone, but the recording must be started from the phone (Action Button or Lock Screen control).
+- **One press on the iPhone is required.** iOS strictly blocks remote push notifications from starting the microphone, opening a dictation box, or running an `AudioRecordingIntent` on a locked iPhone. A laptop shortcut can optionally chime your phone, but the recording must be started from the phone: the Action Button or Lock Screen control, or, with `ntfy_click_url` set, tapping the notification to run the VoiceBridge Shortcut (see the [laptop shortcut setup](../README.md#5-optional-laptop-shortcut-ntfy-chime)).
 - **Live Activity buttons are inactive while locked.** Apple disables interactive buttons inside Lock Screen Live Activities until unlocked. Stopping recording therefore happens automatically after ~2 seconds of silence, or by pressing the same Action Button / Lock Screen control a second time.
 - **First-time microphone permission requires opening the app once.** iOS cannot display the microphone permission prompt while locked.
 

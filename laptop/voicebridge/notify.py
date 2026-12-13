@@ -9,6 +9,7 @@ it, for example to run an iOS Shortcut that records and dictates.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from typing import Callable
 from urllib import error as urllib_error
@@ -48,7 +49,7 @@ def send_speak_now(
     click = click_url.strip()
     if click:
         headers["Click"] = click
-        headers["Actions"] = f"view, Record, {click}"
+        headers["Actions"] = json.dumps([{"action": "view", "label": "Record", "url": click}])
 
     req = urllib_request.Request(
         url,
@@ -61,7 +62,7 @@ def send_speak_now(
             status = getattr(resp, "status", 200)
             if status >= 400:
                 raise NotifyError(f"ntfy returned HTTP {status}")
-    except (urllib_error.URLError, OSError) as exc:
+    except (urllib_error.URLError, OSError, ValueError) as exc:
         raise NotifyError(f"Failed to send ntfy notification: {exc}") from exc
 
 
