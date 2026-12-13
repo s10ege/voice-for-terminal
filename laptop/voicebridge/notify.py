@@ -1,8 +1,9 @@
 """Optional laptop shortcut helper that sends a 'speak now' nudge via ntfy.
 
 iOS does not allow a remote push to open the microphone or start recording on a
-locked iPhone. This helper simply chimes the phone with a notification so the
-user can tap a configured link to start an iOS Shortcut.
+locked iPhone. This helper simply chimes the phone with a notification as a cue
+to start recording. If a tap link is configured, tapping the notification opens
+it, for example to run an iOS Shortcut that records and dictates.
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ from urllib import request as urllib_request
 from voicebridge.config import ConfigError, load_config
 
 
-MESSAGE = "Speak now - tap to dictate"
+MESSAGE = "Speak now"
+TAP_MESSAGE = "Speak now - tap to dictate"
 TITLE = "VoiceBridge"
 
 
@@ -43,13 +45,14 @@ def send_speak_now(
     if token.strip():
         headers["Authorization"] = f"Bearer {token.strip()}"
 
-    if click_url.strip():
-        headers["Click"] = click_url.strip()
-        headers["Actions"] = f"view, Record, {click_url.strip()}"
+    click = click_url.strip()
+    if click:
+        headers["Click"] = click
+        headers["Actions"] = f"view, Record, {click}"
 
     req = urllib_request.Request(
         url,
-        data=MESSAGE.encode("utf-8"),
+        data=(TAP_MESSAGE if click else MESSAGE).encode("utf-8"),
         headers=headers,
         method="POST",
     )
