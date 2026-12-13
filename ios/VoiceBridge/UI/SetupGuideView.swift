@@ -36,7 +36,7 @@ struct SetupGuideView: View {
             } header: {
                 Label("Back Tap", systemImage: "hand.tap")
             } footer: {
-                Text("An option to try on iPhones without an Action Button. Back Tap may not start dictation on every iPhone; if it does not, use the Lock Screen or Control Center control instead.")
+                Text("An option to try on iPhones without an Action Button. This path has not been verified on a device yet; if it does not start dictation, use the Lock Screen or Control Center control instead.")
             }
 
             Section {

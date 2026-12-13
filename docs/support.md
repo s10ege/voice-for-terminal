@@ -22,7 +22,7 @@ VoiceBridge is an open-source iOS client for dictating to your own self-hosted V
 - Open VoiceBridge once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.
 - See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Control Center control, or Action Button (iPhone 15 Pro and newer).
-- Back Tap via Apple Shortcuts is an optional path to try; it has not been verified on every iPhone, so use the Lock Screen or Control Center control if it does not start dictation.
+- Back Tap via Apple Shortcuts is an optional path to try; it has not been verified on a device yet, so use the Lock Screen or Control Center control if it does not start dictation.
 
 ### Upload failed or timed out
 - VoiceBridge never auto-resends a failed recording so text is not pasted twice.
