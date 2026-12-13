@@ -17,8 +17,12 @@ cuda = [
     "nvidia-cublas-cu12",
     "nvidia-cudnn-cu12",
 ]
+bench = [
+    "jiwer>=3.0.0",
+]
 dev = [
     "pytest>=8.0",
+    "jiwer>=3.0.0",
 ]
 
 [project.scripts]

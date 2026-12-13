@@ -1,0 +1,1065 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-13T02:22:54Z",
+  "dataset": {
+    "name": "google/fleurs",
+    "config": "tr_tr",
+    "split": "test",
+    "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+    "license": "CC-BY-4.0"
+  },
+  "selection": {
+    "method": "seeded",
+    "seed": 42,
+    "requested_limit": 100,
+    "evaluated_utterances": 100,
+    "unique_sentences": 95,
+    "total_audio_seconds": 1284.18
+  },
+  "transcriber": {
+    "model": "large-v3-turbo",
+    "device": "cpu",
+    "compute_type": "int8",
+    "language": "",
+    "initial_prompt": "",
+    "vad_filter": true,
+    "beam_size": 5,
+    "condition_on_previous_text": false
+  },
+  "normalization": {
+    "name": "turkish_lower_no_punct_v1",
+    "steps": [
+      "Unicode NFC normalization",
+      "Turkish-aware lowercasing (U+0130 'İ' -> 'i', U+0049 'I' -> 'ı', then .lower(), stripping stray U+0307)",
+      "Remove apostrophes (U+0027, U+2019, U+2018, U+02BC) so Turkish proper-noun suffixes remain attached to their stem",
+      "Replace remaining Unicode punctuation (P*) and symbols (S*) with spaces",
+      "Collapse repeated whitespace and strip leading/trailing spaces"
+    ]
+  },
+  "hardware": {
+    "cpu": "Intel(R) Core(TM) i7-7820HQ CPU @ 2.90GHz",
+    "cpu_cores": 4,
+    "os": "Linux x86_64",
+    "python": "3.12.16"
+  },
+  "metrics": {
+    "wer": 0.057735,
+    "wer_percent": 5.77,
+    "cer": 0.015578,
+    "cer_percent": 1.56,
+    "word_substitutions": 86,
+    "word_deletions": 6,
+    "word_insertions": 11,
+    "word_hits": 1692,
+    "reference_words": 1784,
+    "char_substitutions": 85,
+    "char_deletions": 65,
+    "char_insertions": 61,
+    "char_hits": 13395,
+    "reference_chars": 13545,
+    "elapsed_seconds": 2027.2,
+    "realtime_factor": 1.579
+  },
+  "utterances": [
+    {
+      "utterance_id": "1830",
+      "filename": "8259077905524112070.wav",
+      "audio_seconds": 12.72,
+      "elapsed_seconds": 23.009,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 13,
+      "hypothesis_words": 13
+    },
+    {
+      "utterance_id": "1701",
+      "filename": "12806793864526178804.wav",
+      "audio_seconds": 11.52,
+      "elapsed_seconds": 24.592,
+      "wer": 0.142857,
+      "cer": 0.064815,
+      "reference_words": 14,
+      "hypothesis_words": 14
+    },
+    {
+      "utterance_id": "1761",
+      "filename": "10553789323222308394.wav",
+      "audio_seconds": 10.68,
+      "elapsed_seconds": 21.486,
+      "wer": 0.083333,
+      "cer": 0.020833,
+      "reference_words": 12,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1953",
+      "filename": "16222696873341846444.wav",
+      "audio_seconds": 5.16,
+      "elapsed_seconds": 19.562,
+      "wer": 0.166667,
+      "cer": 0.135593,
+      "reference_words": 6,
+      "hypothesis_words": 6
+    },
+    {
+      "utterance_id": "1961",
+      "filename": "15582687392435515976.wav",
+      "audio_seconds": 17.76,
+      "elapsed_seconds": 23.479,
+      "wer": 0.068966,
+      "cer": 0.01626,
+      "reference_words": 29,
+      "hypothesis_words": 29
+    },
+    {
+      "utterance_id": "2002",
+      "filename": "15170092636500952308.wav",
+      "audio_seconds": 10.38,
+      "elapsed_seconds": 20.288,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1967",
+      "filename": "13306942636636224192.wav",
+      "audio_seconds": 17.64,
+      "elapsed_seconds": 20.624,
+      "wer": 0.04,
+      "cer": 0.019417,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "1964",
+      "filename": "12450073905085325972.wav",
+      "audio_seconds": 16.26,
+      "elapsed_seconds": 21.791,
+      "wer": 0.055556,
+      "cer": 0.016393,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1992",
+      "filename": "9007819435618669824.wav",
+      "audio_seconds": 12.18,
+      "elapsed_seconds": 19.978,
+      "wer": 0.055556,
+      "cer": 0.018987,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1889",
+      "filename": "6195658550098923340.wav",
+      "audio_seconds": 9.48,
+      "elapsed_seconds": 18.561,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 9,
+      "hypothesis_words": 9
+    },
+    {
+      "utterance_id": "1947",
+      "filename": "12074613235060050857.wav",
+      "audio_seconds": 8.28,
+      "elapsed_seconds": 20.626,
+      "wer": 0.1,
+      "cer": 0.031915,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1768",
+      "filename": "7279071812002827795.wav",
+      "audio_seconds": 9.96,
+      "elapsed_seconds": 18.828,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1668",
+      "filename": "3221402651347514555.wav",
+      "audio_seconds": 15.18,
+      "elapsed_seconds": 20.686,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 19,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1853",
+      "filename": "10657798416573898692.wav",
+      "audio_seconds": 9.42,
+      "elapsed_seconds": 18.967,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 14,
+      "hypothesis_words": 14
+    },
+    {
+      "utterance_id": "1905",
+      "filename": "10624291443218471784.wav",
+      "audio_seconds": 11.64,
+      "elapsed_seconds": 24.022,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 12,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1828",
+      "filename": "1228876447420012394.wav",
+      "audio_seconds": 13.08,
+      "elapsed_seconds": 19.506,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 12,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1794",
+      "filename": "15106340692636518407.wav",
+      "audio_seconds": 12.96,
+      "elapsed_seconds": 19.493,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 19,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1878",
+      "filename": "15340415026548922557.wav",
+      "audio_seconds": 15.84,
+      "elapsed_seconds": 28.197,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 24,
+      "hypothesis_words": 24
+    },
+    {
+      "utterance_id": "1729",
+      "filename": "5391320702022320346.wav",
+      "audio_seconds": 17.94,
+      "elapsed_seconds": 21.843,
+      "wer": 0.085714,
+      "cer": 0.007722,
+      "reference_words": 35,
+      "hypothesis_words": 36
+    },
+    {
+      "utterance_id": "1950",
+      "filename": "7442802829668128797.wav",
+      "audio_seconds": 16.44,
+      "elapsed_seconds": 19.589,
+      "wer": 0.043478,
+      "cer": 0.010101,
+      "reference_words": 23,
+      "hypothesis_words": 23
+    },
+    {
+      "utterance_id": "1920",
+      "filename": "10586596331450835487.wav",
+      "audio_seconds": 15.12,
+      "elapsed_seconds": 20.089,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 20,
+      "hypothesis_words": 20
+    },
+    {
+      "utterance_id": "1868",
+      "filename": "650839995061173894.wav",
+      "audio_seconds": 13.2,
+      "elapsed_seconds": 20.162,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 17,
+      "hypothesis_words": 17
+    },
+    {
+      "utterance_id": "1857",
+      "filename": "14668067879053382944.wav",
+      "audio_seconds": 13.26,
+      "elapsed_seconds": 19.961,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 13,
+      "hypothesis_words": 13
+    },
+    {
+      "utterance_id": "1712",
+      "filename": "8471678873805970837.wav",
+      "audio_seconds": 18.3,
+      "elapsed_seconds": 21.113,
+      "wer": 0.083333,
+      "cer": 0.0375,
+      "reference_words": 24,
+      "hypothesis_words": 24
+    },
+    {
+      "utterance_id": "1692",
+      "filename": "9394144658822050352.wav",
+      "audio_seconds": 6.48,
+      "elapsed_seconds": 21.401,
+      "wer": 0.090909,
+      "cer": 0.012195,
+      "reference_words": 11,
+      "hypothesis_words": 11
+    },
+    {
+      "utterance_id": "1805",
+      "filename": "9710712441223264491.wav",
+      "audio_seconds": 11.04,
+      "elapsed_seconds": 20.481,
+      "wer": 0.357143,
+      "cer": 0.076923,
+      "reference_words": 14,
+      "hypothesis_words": 14
+    },
+    {
+      "utterance_id": "1810",
+      "filename": "3166437323945914853.wav",
+      "audio_seconds": 17.52,
+      "elapsed_seconds": 19.609,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1942",
+      "filename": "1511453975508432374.wav",
+      "audio_seconds": 11.04,
+      "elapsed_seconds": 22.31,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "2005",
+      "filename": "3884567449197541668.wav",
+      "audio_seconds": 8.16,
+      "elapsed_seconds": 17.92,
+      "wer": 0.090909,
+      "cer": 0.030303,
+      "reference_words": 11,
+      "hypothesis_words": 11
+    },
+    {
+      "utterance_id": "1892",
+      "filename": "7224822320122249894.wav",
+      "audio_seconds": 14.58,
+      "elapsed_seconds": 19.956,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 22,
+      "hypothesis_words": 22
+    },
+    {
+      "utterance_id": "1795",
+      "filename": "1626707359375815702.wav",
+      "audio_seconds": 22.8,
+      "elapsed_seconds": 22.149,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 34,
+      "hypothesis_words": 34
+    },
+    {
+      "utterance_id": "1684",
+      "filename": "10153339660659037735.wav",
+      "audio_seconds": 10.2,
+      "elapsed_seconds": 20.147,
+      "wer": 0.142857,
+      "cer": 0.042105,
+      "reference_words": 14,
+      "hypothesis_words": 14
+    },
+    {
+      "utterance_id": "1799",
+      "filename": "13770063171876313516.wav",
+      "audio_seconds": 8.46,
+      "elapsed_seconds": 18.945,
+      "wer": 0.230769,
+      "cer": 0.030612,
+      "reference_words": 13,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1749",
+      "filename": "963634543043131520.wav",
+      "audio_seconds": 9.36,
+      "elapsed_seconds": 21.36,
+      "wer": 0.133333,
+      "cer": 0.036765,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1784",
+      "filename": "17739169122122825314.wav",
+      "audio_seconds": 21.12,
+      "elapsed_seconds": 23.798,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 23,
+      "hypothesis_words": 23
+    },
+    {
+      "utterance_id": "1899",
+      "filename": "9274295088981484182.wav",
+      "audio_seconds": 17.04,
+      "elapsed_seconds": 20.862,
+      "wer": 0.08,
+      "cer": 0.010638,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "1873",
+      "filename": "13740560530852581406.wav",
+      "audio_seconds": 12.48,
+      "elapsed_seconds": 22.888,
+      "wer": 0.052632,
+      "cer": 0.013158,
+      "reference_words": 19,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1837",
+      "filename": "14978300616178681620.wav",
+      "audio_seconds": 12.72,
+      "elapsed_seconds": 23.666,
+      "wer": 0.133333,
+      "cer": 0.029197,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "2008",
+      "filename": "17605379566031572537.wav",
+      "audio_seconds": 15.42,
+      "elapsed_seconds": 21.741,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 27,
+      "hypothesis_words": 27
+    },
+    {
+      "utterance_id": "1854",
+      "filename": "9762523419283830415.wav",
+      "audio_seconds": 11.04,
+      "elapsed_seconds": 20.307,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1787",
+      "filename": "12268353232675450526.wav",
+      "audio_seconds": 11.52,
+      "elapsed_seconds": 25.784,
+      "wer": 0.166667,
+      "cer": 0.014706,
+      "reference_words": 18,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1691",
+      "filename": "2050706128990475783.wav",
+      "audio_seconds": 10.44,
+      "elapsed_seconds": 19.187,
+      "wer": 0.066667,
+      "cer": 0.018349,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1911",
+      "filename": "12332158054154488030.wav",
+      "audio_seconds": 15.78,
+      "elapsed_seconds": 21.402,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "2008",
+      "filename": "18210242206231405463.wav",
+      "audio_seconds": 17.76,
+      "elapsed_seconds": 21.308,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 27,
+      "hypothesis_words": 27
+    },
+    {
+      "utterance_id": "2007",
+      "filename": "17827111547010752255.wav",
+      "audio_seconds": 7.86,
+      "elapsed_seconds": 18.668,
+      "wer": 0.071429,
+      "cer": 0.009804,
+      "reference_words": 14,
+      "hypothesis_words": 14
+    },
+    {
+      "utterance_id": "1808",
+      "filename": "7520058621971283623.wav",
+      "audio_seconds": 12.42,
+      "elapsed_seconds": 21.988,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "1975",
+      "filename": "1602855393940409786.wav",
+      "audio_seconds": 9.12,
+      "elapsed_seconds": 19.658,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "2009",
+      "filename": "10865804320068913800.wav",
+      "audio_seconds": 13.92,
+      "elapsed_seconds": 22.322,
+      "wer": 0.041667,
+      "cer": 0.004975,
+      "reference_words": 24,
+      "hypothesis_words": 24
+    },
+    {
+      "utterance_id": "1819",
+      "filename": "4104225732856888601.wav",
+      "audio_seconds": 14.64,
+      "elapsed_seconds": 20.262,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 21,
+      "hypothesis_words": 21
+    },
+    {
+      "utterance_id": "1758",
+      "filename": "5888432274557329534.wav",
+      "audio_seconds": 12.24,
+      "elapsed_seconds": 18.961,
+      "wer": 0.4375,
+      "cer": 0.104,
+      "reference_words": 16,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1869",
+      "filename": "13130578112627586594.wav",
+      "audio_seconds": 16.14,
+      "elapsed_seconds": 28.813,
+      "wer": 0.034483,
+      "cer": 0.005236,
+      "reference_words": 29,
+      "hypothesis_words": 29
+    },
+    {
+      "utterance_id": "1747",
+      "filename": "201053168611324690.wav",
+      "audio_seconds": 4.8,
+      "elapsed_seconds": 22.452,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 6,
+      "hypothesis_words": 6
+    },
+    {
+      "utterance_id": "1871",
+      "filename": "1196161239118671886.wav",
+      "audio_seconds": 6.0,
+      "elapsed_seconds": 19.117,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1781",
+      "filename": "6348585022053849305.wav",
+      "audio_seconds": 12.0,
+      "elapsed_seconds": 20.341,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1951",
+      "filename": "16559394136762578036.wav",
+      "audio_seconds": 13.62,
+      "elapsed_seconds": 19.508,
+      "wer": 0.111111,
+      "cer": 0.014925,
+      "reference_words": 18,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1775",
+      "filename": "8037452775677544012.wav",
+      "audio_seconds": 13.14,
+      "elapsed_seconds": 19.485,
+      "wer": 0.066667,
+      "cer": 0.007092,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1996",
+      "filename": "7737199873163370997.wav",
+      "audio_seconds": 17.28,
+      "elapsed_seconds": 21.264,
+      "wer": 0.541667,
+      "cer": 0.1875,
+      "reference_words": 24,
+      "hypothesis_words": 22
+    },
+    {
+      "utterance_id": "1726",
+      "filename": "18275875360707951645.wav",
+      "audio_seconds": 15.78,
+      "elapsed_seconds": 19.874,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1960",
+      "filename": "699404953176854879.wav",
+      "audio_seconds": 15.72,
+      "elapsed_seconds": 20.767,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 23,
+      "hypothesis_words": 23
+    },
+    {
+      "utterance_id": "1911",
+      "filename": "14535957378292501574.wav",
+      "audio_seconds": 20.28,
+      "elapsed_seconds": 20.04,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "1914",
+      "filename": "11725220502151423992.wav",
+      "audio_seconds": 12.0,
+      "elapsed_seconds": 19.088,
+      "wer": 0.066667,
+      "cer": 0.062992,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1938",
+      "filename": "10904323644119083565.wav",
+      "audio_seconds": 9.72,
+      "elapsed_seconds": 20.105,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 17,
+      "hypothesis_words": 17
+    },
+    {
+      "utterance_id": "1949",
+      "filename": "8690678883525431401.wav",
+      "audio_seconds": 6.0,
+      "elapsed_seconds": 17.793,
+      "wer": 0.083333,
+      "cer": 0.011905,
+      "reference_words": 12,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1685",
+      "filename": "15235923237460163866.wav",
+      "audio_seconds": 11.28,
+      "elapsed_seconds": 20.054,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1973",
+      "filename": "16473819031702856760.wav",
+      "audio_seconds": 12.36,
+      "elapsed_seconds": 18.977,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 27,
+      "hypothesis_words": 27
+    },
+    {
+      "utterance_id": "1859",
+      "filename": "12009541597302521253.wav",
+      "audio_seconds": 17.94,
+      "elapsed_seconds": 20.382,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 26,
+      "hypothesis_words": 26
+    },
+    {
+      "utterance_id": "1821",
+      "filename": "9572130608734252963.wav",
+      "audio_seconds": 10.08,
+      "elapsed_seconds": 24.093,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1862",
+      "filename": "12445369903381754233.wav",
+      "audio_seconds": 13.8,
+      "elapsed_seconds": 20.838,
+      "wer": 0.04,
+      "cer": 0.004902,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "1772",
+      "filename": "910901622646952539.wav",
+      "audio_seconds": 7.2,
+      "elapsed_seconds": 20.063,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1762",
+      "filename": "9152986289190445363.wav",
+      "audio_seconds": 9.24,
+      "elapsed_seconds": 19.472,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1675",
+      "filename": "4026220559542709224.wav",
+      "audio_seconds": 11.52,
+      "elapsed_seconds": 20.39,
+      "wer": 0.0625,
+      "cer": 0.010204,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "1685",
+      "filename": "8156349437742498295.wav",
+      "audio_seconds": 16.08,
+      "elapsed_seconds": 18.55,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 18,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1843",
+      "filename": "18391117527810328682.wav",
+      "audio_seconds": 19.08,
+      "elapsed_seconds": 19.205,
+      "wer": 0.235294,
+      "cer": 0.093168,
+      "reference_words": 17,
+      "hypothesis_words": 18
+    },
+    {
+      "utterance_id": "1899",
+      "filename": "13849271034880356090.wav",
+      "audio_seconds": 17.04,
+      "elapsed_seconds": 18.954,
+      "wer": 0.16,
+      "cer": 0.031915,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "1714",
+      "filename": "1913443785194858953.wav",
+      "audio_seconds": 13.8,
+      "elapsed_seconds": 18.106,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 19,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1723",
+      "filename": "18120406560210118932.wav",
+      "audio_seconds": 13.5,
+      "elapsed_seconds": 20.2,
+      "wer": 0.08,
+      "cer": 0.030303,
+      "reference_words": 25,
+      "hypothesis_words": 25
+    },
+    {
+      "utterance_id": "1933",
+      "filename": "14825862116680304771.wav",
+      "audio_seconds": 13.32,
+      "elapsed_seconds": 19.436,
+      "wer": 0.047619,
+      "cer": 0.013699,
+      "reference_words": 21,
+      "hypothesis_words": 21
+    },
+    {
+      "utterance_id": "1827",
+      "filename": "16082827652442578895.wav",
+      "audio_seconds": 11.58,
+      "elapsed_seconds": 18.479,
+      "wer": 0.166667,
+      "cer": 0.012821,
+      "reference_words": 12,
+      "hypothesis_words": 13
+    },
+    {
+      "utterance_id": "1832",
+      "filename": "846133807089487847.wav",
+      "audio_seconds": 15.6,
+      "elapsed_seconds": 19.137,
+      "wer": 0.368421,
+      "cer": 0.06383,
+      "reference_words": 19,
+      "hypothesis_words": 20
+    },
+    {
+      "utterance_id": "1844",
+      "filename": "11811044246709563420.wav",
+      "audio_seconds": 7.5,
+      "elapsed_seconds": 18.183,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 12,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1866",
+      "filename": "7591396812895737823.wav",
+      "audio_seconds": 8.1,
+      "elapsed_seconds": 17.77,
+      "wer": 0.133333,
+      "cer": 0.061224,
+      "reference_words": 15,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "1945",
+      "filename": "8581439793600702081.wav",
+      "audio_seconds": 10.38,
+      "elapsed_seconds": 17.313,
+      "wer": 0.166667,
+      "cer": 0.045977,
+      "reference_words": 12,
+      "hypothesis_words": 12
+    },
+    {
+      "utterance_id": "1816",
+      "filename": "1400465048286178078.wav",
+      "audio_seconds": 10.62,
+      "elapsed_seconds": 17.333,
+      "wer": 0.066667,
+      "cer": 0.028302,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1825",
+      "filename": "5859639915746299986.wav",
+      "audio_seconds": 11.46,
+      "elapsed_seconds": 18.475,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1976",
+      "filename": "9804740458037756842.wav",
+      "audio_seconds": 13.56,
+      "elapsed_seconds": 18.077,
+      "wer": 0.125,
+      "cer": 0.046729,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "1735",
+      "filename": "13851197125592317952.wav",
+      "audio_seconds": 25.92,
+      "elapsed_seconds": 22.672,
+      "wer": 0.026316,
+      "cer": 0.003067,
+      "reference_words": 38,
+      "hypothesis_words": 38
+    },
+    {
+      "utterance_id": "1833",
+      "filename": "4191418944498565226.wav",
+      "audio_seconds": 14.94,
+      "elapsed_seconds": 18.857,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 21,
+      "hypothesis_words": 21
+    },
+    {
+      "utterance_id": "1815",
+      "filename": "2013335673617211240.wav",
+      "audio_seconds": 12.6,
+      "elapsed_seconds": 18.167,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 19,
+      "hypothesis_words": 19
+    },
+    {
+      "utterance_id": "1664",
+      "filename": "16155864639905200201.wav",
+      "audio_seconds": 11.22,
+      "elapsed_seconds": 17.882,
+      "wer": 0.058824,
+      "cer": 0.027273,
+      "reference_words": 17,
+      "hypothesis_words": 17
+    },
+    {
+      "utterance_id": "1861",
+      "filename": "6440687708694593747.wav",
+      "audio_seconds": 11.4,
+      "elapsed_seconds": 17.154,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1836",
+      "filename": "15106557884467684286.wav",
+      "audio_seconds": 23.58,
+      "elapsed_seconds": 19.754,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 29,
+      "hypothesis_words": 29
+    },
+    {
+      "utterance_id": "1671",
+      "filename": "17267666989294650034.wav",
+      "audio_seconds": 15.66,
+      "elapsed_seconds": 18.526,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 20,
+      "hypothesis_words": 20
+    },
+    {
+      "utterance_id": "1941",
+      "filename": "11216162222982744010.wav",
+      "audio_seconds": 5.28,
+      "elapsed_seconds": 18.475,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 10,
+      "hypothesis_words": 10
+    },
+    {
+      "utterance_id": "1998",
+      "filename": "15241358412377295197.wav",
+      "audio_seconds": 7.8,
+      "elapsed_seconds": 17.418,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    },
+    {
+      "utterance_id": "1875",
+      "filename": "9635418061675511792.wav",
+      "audio_seconds": 10.26,
+      "elapsed_seconds": 18.099,
+      "wer": 0.1,
+      "cer": 0.073171,
+      "reference_words": 10,
+      "hypothesis_words": 9
+    },
+    {
+      "utterance_id": "1679",
+      "filename": "17044186420928906861.wav",
+      "audio_seconds": 8.28,
+      "elapsed_seconds": 18.137,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 7,
+      "hypothesis_words": 7
+    },
+    {
+      "utterance_id": "1681",
+      "filename": "264630686362334728.wav",
+      "audio_seconds": 16.92,
+      "elapsed_seconds": 21.036,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 27,
+      "hypothesis_words": 27
+    },
+    {
+      "utterance_id": "1837",
+      "filename": "1609457275744586407.wav",
+      "audio_seconds": 14.16,
+      "elapsed_seconds": 18.759,
+      "wer": 0.133333,
+      "cer": 0.029197,
+      "reference_words": 15,
+      "hypothesis_words": 15
+    },
+    {
+      "utterance_id": "1894",
+      "filename": "11583039059297980443.wav",
+      "audio_seconds": 7.14,
+      "elapsed_seconds": 18.737,
+      "wer": 0.153846,
+      "cer": 0.052632,
+      "reference_words": 13,
+      "hypothesis_words": 13
+    },
+    {
+      "utterance_id": "1662",
+      "filename": "14961132468522458611.wav",
+      "audio_seconds": 11.94,
+      "elapsed_seconds": 17.865,
+      "wer": 0.0,
+      "cer": 0.0,
+      "reference_words": 16,
+      "hypothesis_words": 16
+    }
+  ]
+}

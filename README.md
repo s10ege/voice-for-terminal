@@ -103,6 +103,28 @@ Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce 
 
 *(Why INT8 instead of FP16 on GTX 1650: the Turing TU117M GPU has no FP16 Tensor Cores. In the same benchmark, `compute_type = "float16"` took `15.47 s` (warm median) and `1935 MiB` peak VRAM, whereas `int8` ran 4.2x faster with 41% less VRAM.)*
 
+### Turkish Speech Accuracy (FLEURS)
+
+Measured through the receiver's own `WhisperTranscriber` + `sanitize_for_paste` path using [`laptop/voicebridge/bench_accuracy.py`](laptop/voicebridge/bench_accuracy.py) on a fixed, seeded 100-utterance subset of **Google FLEURS `tr_tr` (`test` split, CC-BY-4.0)** downloaded at run time (never committed). Raw run summary: [`laptop/benchmarks/fleurs_tr_tr_summary.json`](laptop/benchmarks/fleurs_tr_tr_summary.json).
+
+| Metric | Measured Value | Details |
+| --- | --- | --- |
+| **Word Error Rate (WER)** | **`5.77%`** | `1,692` hits, `86` sub, `6` del, `11` ins (`1,784` ref words; `52/100` exact-match utterances) |
+| **Character Error Rate (CER)** | **`1.56%`** | `13,395` hits, `85` sub, `65` del, `61` ins (`13,545` ref chars) |
+| Dataset & subset | `google/fleurs` `tr_tr` `test` (`n = 100`) | Pinned rev `70bb2e84b976b7e960aa89f1c648e09c59f894dd`, `--selection seeded --seed 42` (`95` unique sentences, `21.4 min` audio, CC-BY-4.0) |
+| Model & decoding | `large-v3-turbo`, `int8`, `language = ""` | Exact laptop defaults (`vad_filter = true`, `beam_size = 5`, `condition_on_previous_text = false`, `initial_prompt = ""`) |
+| Device & hardware | `device = "cpu"` (Intel Core i7-7820HQ, 4 cores, Linux x86_64) | Measured on CPU with the same model and `int8` quantization; GPU vs. CPU changes latency, not transcription accuracy (`1.58x` RTF on CPU) |
+
+- **Text normalization (`turkish_lower_no_punct_v1`):** Applied identically to FLEURS raw transcripts and Whisper outputs before `jiwer` scoring: Unicode NFC -> Turkish-aware lowercasing (`İ` -> `i`, `I` -> `ı`, `.lower()`, strip stray combining dot `U+0307`) -> remove apostrophes (`'`, `’`, `‘`, `ʼ`) so Turkish proper-noun suffixes remain attached to their stem -> replace remaining Unicode punctuation/symbols with spaces -> collapse whitespace.
+- **Mixed Turkish + English quantitative WER/CER:** Not measured (no open-license public Turkish-English code-switching speech benchmark with reference transcripts was available); see the qualitative sample below.
+- **Reproduce locally:**
+  ```bash
+  uv pip install --python ~/.local/share/voicebridge/.venv/bin/python -e 'laptop[bench]'
+  ~/.local/share/voicebridge/.venv/bin/python -m voicebridge.bench_accuracy \
+    --limit 100 --selection seeded --seed 42 --device cpu --compute-type int8 \
+    --output laptop/benchmarks/fleurs_tr_tr_summary.json
+  ```
+
 ### Turkish + English Transcription Sample
 
 Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-AhmetNeural` and `en-US-AriaNeural`) with `initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, shortcut"`:
