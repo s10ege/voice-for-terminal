@@ -58,6 +58,7 @@ class StopReason(Enum):
     NO_SPEECH_TIMEOUT = "no_speech_timeout"
     MAX_DURATION_REACHED = "max_duration_reached"
     END_OF_STREAM = "end_of_stream"
+    USER_STOPPED = "user_stopped"
 
 
 class SilenceDetector:
@@ -160,11 +161,10 @@ class AudioSource(Protocol):
 class WavAudioSource:
     """AudioSource backed by a WAV file (for tests and microphone-free runs)."""
 
-    def __init__(self, path: str | Path, *, target_sample_rate: int = SAMPLE_RATE) -> None:
+    def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
-        self.sample_rate = target_sample_rate
+        self.sample_rate = SAMPLE_RATE
         self._wave_file: wave.Wave_read | None = None
-        self._buffer: io.BytesIO | None = None
 
     def __enter__(self) -> WavAudioSource:
         if not self._path.is_file():
@@ -175,57 +175,24 @@ class WavAudioSource:
             raise AudioCaptureError(f"Failed to open WAV file {self._path}: {exc}") from exc
 
         if (
-            wf.getnchannels() == CHANNELS
-            and wf.getsampwidth() == SAMPLE_WIDTH_BYTES
-            and wf.getframerate() == self.sample_rate
+            wf.getnchannels() != CHANNELS
+            or wf.getsampwidth() != SAMPLE_WIDTH_BYTES
+            or wf.getframerate() != self.sample_rate
         ):
-            self._wave_file = wf
-            return self
-
-        # Non-16kHz / multi-channel / non-16-bit WAV: resample to 16 kHz mono s16le via PyAV.
-        wf.close()
-        self._buffer = io.BytesIO(_decode_file_to_pcm16(self._path, self.sample_rate))
+            wf.close()
+            raise AudioCaptureError(f"WAV file {self._path} must be 16 kHz mono 16-bit PCM")
+        self._wave_file = wf
         return self
 
     def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         if self._wave_file is not None:
             self._wave_file.close()
             self._wave_file = None
-        if self._buffer is not None:
-            self._buffer.close()
-            self._buffer = None
 
     def read_chunk(self, num_frames: int) -> bytes:
-        if self._wave_file is not None:
-            return self._wave_file.readframes(num_frames)
-        if self._buffer is not None:
-            return self._buffer.read(num_frames * SAMPLE_WIDTH_BYTES)
-        raise AudioCaptureError("WavAudioSource must be opened with a context manager")
-
-
-def _decode_file_to_pcm16(path: Path, sample_rate: int) -> bytes:
-    try:
-        import av
-    except ImportError as exc:
-        raise AudioCaptureError(f"PyAV (av) is required to resample {path}: {exc}") from exc
-
-    try:
-        resampler = av.AudioResampler(format="s16", layout="mono", rate=sample_rate)
-        chunks: list[bytes] = []
-        with av.open(str(path), mode="r") as container:
-            audio_streams = [s for s in container.streams if s.type == "audio"]
-            if not audio_streams:
-                raise AudioCaptureError(f"No audio stream found in {path}")
-            for frame in container.decode(audio_streams[0]):
-                for resampled in resampler.resample(frame):
-                    chunks.append(resampled.to_ndarray().tobytes())
-            for resampled in resampler.resample(None):
-                chunks.append(resampled.to_ndarray().tobytes())
-        return b"".join(chunks)
-    except AudioCaptureError:
-        raise
-    except Exception as exc:
-        raise AudioCaptureError(f"Failed to decode audio file {path}: {exc}") from exc
+        if self._wave_file is None:
+            raise AudioCaptureError("WavAudioSource must be opened with a context manager")
+        return self._wave_file.readframes(num_frames)
 
 
 def select_capture_backend(which: Callable[[str], str | None] = shutil.which) -> str:
@@ -350,47 +317,6 @@ class SubprocessMicSource:
         return result
 
 
-class SoundDeviceMicSource:
-    """Optional PortAudio microphone fallback when `sounddevice` is installed."""
-
-    def __init__(self, *, sample_rate: int = SAMPLE_RATE) -> None:
-        self.sample_rate = sample_rate
-        self._stream: object | None = None
-
-    def __enter__(self) -> SoundDeviceMicSource:
-        try:
-            import sounddevice as sd
-        except Exception as exc:
-            raise AudioCaptureError(f"sounddevice microphone fallback unavailable: {exc}") from exc
-
-        try:
-            stream = sd.RawInputStream(
-                samplerate=self.sample_rate,
-                channels=CHANNELS,
-                dtype="int16",
-            )
-            stream.start()
-        except Exception as exc:
-            raise AudioCaptureError(f"Failed to open default microphone via sounddevice: {exc}") from exc
-        self._stream = stream
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
-        stream = self._stream
-        self._stream = None
-        if stream is not None:
-            try:
-                stream.stop()
-            finally:
-                stream.close()
-
-    def read_chunk(self, num_frames: int) -> bytes:
-        if self._stream is None:
-            raise AudioCaptureError("SoundDeviceMicSource must be opened with a context manager")
-        data, _overflowed = self._stream.read(num_frames)
-        return bytes(data)
-
-
 def open_default_microphone(
     *,
     sample_rate: int = SAMPLE_RATE,
@@ -404,15 +330,10 @@ def open_default_microphone(
         cmd = build_capture_command(backend, binary, sample_rate=sample_rate)
         return SubprocessMicSource(cmd, sample_rate=sample_rate)
 
-    try:
-        import sounddevice  # noqa: F401
-    except Exception:
-        raise AudioCaptureError(
-            "No microphone capture backend found on PATH "
-            "(expected parec, pw-record, or arecord — e.g. install pipewire-pulse or alsa-utils)."
-        ) from None
-
-    return SoundDeviceMicSource(sample_rate=sample_rate)
+    raise AudioCaptureError(
+        "No microphone capture backend found on PATH "
+        "(expected parec, pw-record, or arecord - e.g. install pipewire-pulse or alsa-utils)."
+    )
 
 
 @dataclass(slots=True)
@@ -431,8 +352,13 @@ def record_until_silence(
     *,
     detector: SilenceDetector | None = None,
     chunk_duration: float = DEFAULT_CHUNK_DURATION,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> RecordingResult:
-    """Record mono s16le PCM from `source` until silence stop, timeout, cap, or EOF."""
+    """Record mono s16le PCM from `source` until silence stop, timeout, cap, user stop, or EOF.
+
+    A user stop (`stop_requested()` returning True) keeps the audio even without detected speech,
+    like the iPhone app's second press.
+    """
     if chunk_duration <= 0:
         raise ValueError(f"chunk_duration must be > 0, got {chunk_duration}")
 
@@ -461,6 +387,8 @@ def record_until_silence(
             timestamp = total_frames / source.sample_rate
             power_db = pcm16_power_db(chunk)
             decision = active_detector.process_sample(power_db, timestamp)
+            if decision is None and stop_requested is not None and stop_requested():
+                decision = StopReason.USER_STOPPED
             if decision is not None:
                 stop_reason = decision
                 break
@@ -470,21 +398,13 @@ def record_until_silence(
         stop_reason = StopReason.END_OF_STREAM
 
     has_speech = active_detector.has_detected_speech
-    if stop_reason == StopReason.NO_SPEECH_TIMEOUT or not has_speech:
-        return RecordingResult(
-            pcm_bytes=b"",
-            sample_rate=source.sample_rate,
-            duration_seconds=duration_seconds,
-            stop_reason=stop_reason,
-            has_speech=False,
-        )
-
+    keep_audio = has_speech or stop_reason == StopReason.USER_STOPPED
     return RecordingResult(
-        pcm_bytes=b"".join(chunks),
+        pcm_bytes=b"".join(chunks) if keep_audio else b"",
         sample_rate=source.sample_rate,
         duration_seconds=duration_seconds,
         stop_reason=stop_reason,
-        has_speech=True,
+        has_speech=has_speech,
     )
 
 
@@ -521,19 +441,6 @@ def encode_pcm16_to_m4a(pcm_bytes: bytes, *, sample_rate: int = SAMPLE_RATE) -> 
     if not encoded:
         raise AudioCaptureError("AAC encoder produced empty output")
     return encoded
-
-
-def format_base_url(host: str, port: int) -> str:
-    """Build the local HTTP base URL for a configured receiver bind host and port."""
-    connect_host = host.strip()
-    if connect_host == "0.0.0.0":
-        connect_host = "127.0.0.1"
-    elif connect_host == "::":
-        connect_host = "::1"
-
-    if ":" in connect_host and not connect_host.startswith("["):
-        connect_host = f"[{connect_host}]"
-    return f"http://{connect_host}:{port}"
 
 
 def _join_url(base_url: str, path: str) -> str:
@@ -605,15 +512,11 @@ def post_dictate(
         mb = len(audio_bytes) / (1024.0 * 1024.0)
         raise DictationClientError(f"Recording too large ({mb:.1f} MB, max 25 MB).")
 
-    auth_value = f"Bearer {trimmed_token}"
-    if not auth_value.isascii():
-        auth_value = auth_value.encode("utf-8").decode("latin-1")
-
     req = urllib_request.Request(
         _join_url(base_url, "dictate"),
         data=audio_bytes,
         headers={
-            "Authorization": auth_value,
+            "Authorization": f"Bearer {trimmed_token}",
             "Content-Type": content_type,
         },
         method="POST",

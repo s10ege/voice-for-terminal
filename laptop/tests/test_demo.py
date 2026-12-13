@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 from pathlib import Path
 import socket
 import wave
@@ -15,13 +16,13 @@ from voicebridge.client import (
     SAMPLE_RATE,
     SilenceDetector,
     WavAudioSource,
-    format_base_url,
     is_receiver_healthy,
 )
 from voicebridge.config import Config
 from voicebridge.demo import (
     DemoError,
     build_server_command,
+    enter_pressed,
     main,
     managed_receiver,
     run_demo_loop,
@@ -118,12 +119,12 @@ def test_managed_receiver_reuses_already_healthy_server() -> None:
             popen=lambda cmd: spawned.append(cmd),  # type: ignore[arg-type,return-value]
             out=out,
         ) as (base_url, started_here):
-            assert base_url == format_base_url(addr[0], addr[1])
+            assert base_url == f"http://{addr[0]}:{addr[1]}"
             assert started_here is False
             assert spawned == []
 
         # Existing receiver must still be healthy after managed_receiver exits.
-        assert is_receiver_healthy(format_base_url(addr[0], addr[1])) is True
+        assert is_receiver_healthy(f"http://{addr[0]}:{addr[1]}") is True
 
     output = out.getvalue()
     assert "already running" in output
@@ -194,6 +195,7 @@ def test_run_demo_loop_repeats_handles_no_speech_and_exits_on_quit(tmp_path: Pat
         lambda: WavAudioSource(next(wavs)),
         detector=SilenceDetector(),
         input_fn=lambda _prompt: next(replies),
+        stop_fn=lambda: False,
         post_fn=fake_post,
         out=out,
         err=err,
@@ -205,6 +207,59 @@ def test_run_demo_loop_repeats_handles_no_speech_and_exits_on_quit(tmp_path: Pat
     assert "Testing local dictation, 1-2-3." in out.getvalue()
     assert "No speech detected (cancelled)." in out.getvalue()
     assert "503" in err.getvalue()
+
+
+def test_enter_pressed_consumes_one_waiting_line() -> None:
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "r") as reader, os.fdopen(write_fd, "w") as writer:
+        assert enter_pressed(reader) is False
+        writer.write("\n")
+        writer.flush()
+        assert enter_pressed(reader) is True
+        assert enter_pressed(reader) is False
+
+
+def test_run_demo_loop_enter_stops_turn_early_and_sends_recording(tmp_path: Path) -> None:
+    n_samples = 10 * SAMPLE_RATE
+    t = np.arange(n_samples, dtype=np.float32) / SAMPLE_RATE
+    tone = (0.5 * np.sin(2.0 * np.pi * 440.0 * t) * 32767.0).astype("<i2").tobytes()
+    long_wav = tmp_path / "ten_seconds_of_speech.wav"
+    with wave.open(str(long_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(tone)
+
+    replies = iter(["", "q"])
+    polls = {"n": 0}
+    sent_pcm: list[bytes] = []
+
+    def enter_after_one_second() -> bool:
+        polls["n"] += 1
+        return polls["n"] >= 10
+
+    def capture_encode(pcm: bytes, *, sample_rate: int) -> bytes:
+        sent_pcm.append(pcm)
+        return b"m4a"
+
+    out = io.StringIO()
+    rc = run_demo_loop(
+        "http://127.0.0.1:8765",
+        "secret",
+        lambda: WavAudioSource(long_wav),
+        input_fn=lambda _prompt: next(replies),
+        stop_fn=enter_after_one_second,
+        encode_fn=capture_encode,
+        post_fn=lambda _url, _token, _data: "stopped early",
+        out=out,
+        err=io.StringIO(),
+    )
+
+    assert rc == 0
+    assert "press Enter to stop now" in out.getvalue()
+    assert "stopped early" in out.getvalue()
+    assert len(sent_pcm) == 1
+    assert len(sent_pcm[0]) == SAMPLE_RATE * 2
 
 
 def test_demo_e2e_starts_real_receiver_with_tiny_cpu_model_and_no_paste(
@@ -237,8 +292,6 @@ def test_demo_e2e_starts_real_receiver_with_tiny_cpu_model_and_no_paste(
             "--no-paste",
             "--wav",
             str(FIXTURE_WAV),
-            "--startup-timeout",
-            "180",
         ]
     )
     captured = capsys.readouterr()

@@ -22,7 +22,6 @@ from voicebridge.client import (
     build_capture_command,
     check_health,
     encode_pcm16_to_m4a,
-    format_base_url,
     is_receiver_healthy,
     pcm16_power_db,
     post_dictate,
@@ -191,7 +190,30 @@ def test_record_until_silence_with_bundled_sample_and_aac_roundtrip() -> None:
     assert decoded.size > SAMPLE_RATE * 2
 
 
-def test_wav_audio_source_resamples_non_16khz_stereo(tmp_path: Path) -> None:
+def test_record_until_silence_stops_early_on_user_request_and_keeps_audio(tmp_path: Path) -> None:
+    speech_wav = _write_wav(tmp_path / "long_speech.wav", _sine_pcm16(5.0))
+    calls = {"n": 0}
+
+    def stop_after_one_second() -> bool:
+        calls["n"] += 1
+        return calls["n"] >= 10
+
+    result = record_until_silence(WavAudioSource(speech_wav), stop_requested=stop_after_one_second)
+
+    assert result.stop_reason == StopReason.USER_STOPPED
+    assert result.has_speech is True
+    assert result.duration_seconds == pytest.approx(1.0)
+    assert len(result.pcm_bytes) == SAMPLE_RATE * 2
+
+    silent_wav = _write_wav(tmp_path / "silence.wav", _silence_pcm16(5.0))
+    result = record_until_silence(WavAudioSource(silent_wav), stop_requested=lambda: True)
+
+    assert result.stop_reason == StopReason.USER_STOPPED
+    assert result.has_speech is False
+    assert len(result.pcm_bytes) == int(SAMPLE_RATE * 0.1) * 2
+
+
+def test_wav_audio_source_rejects_non_16khz_mono_s16(tmp_path: Path) -> None:
     mono_48k = _sine_pcm16(0.5, sample_rate=48_000)
     samples = np.frombuffer(mono_48k, dtype="<i2")
     stereo_48k = np.column_stack((samples, samples)).reshape(-1).tobytes()
@@ -202,14 +224,9 @@ def test_wav_audio_source_resamples_non_16khz_stereo(tmp_path: Path) -> None:
         channels=2,
     )
 
-    chunks: list[bytes] = []
-    with WavAudioSource(wav_path) as src:
-        assert src.sample_rate == SAMPLE_RATE
-        while chunk := src.read_chunk(1600):
-            chunks.append(chunk)
-
-    total_frames = len(b"".join(chunks)) // 2
-    assert abs(total_frames - int(0.5 * SAMPLE_RATE)) <= 64
+    with pytest.raises(AudioCaptureError, match="16 kHz mono 16-bit"):
+        with WavAudioSource(wav_path):
+            pass
 
 
 def test_select_capture_backend_and_commands() -> None:
@@ -310,16 +327,9 @@ def test_subprocess_mic_source_raises_on_nonzero_exit() -> None:
             mic.read_chunk(1600)
 
 
-def test_format_base_url_normalizes_wildcard_and_ipv6() -> None:
-    assert format_base_url("127.0.0.1", 8765) == "http://127.0.0.1:8765"
-    assert format_base_url("0.0.0.0", 8765) == "http://127.0.0.1:8765"
-    assert format_base_url("::", 8765) == "http://[::1]:8765"
-    assert format_base_url("::1", 8765) == "http://[::1]:8765"
-
-
 def test_client_health_and_dictate_match_server_contract() -> None:
     with running_server(token="my-secret-token", paste_enabled=False) as (addr, stub, _pasted):
-        base_url = format_base_url(addr[0], addr[1])
+        base_url = f"http://{addr[0]}:{addr[1]}"
         check_health(base_url)
         assert is_receiver_healthy(base_url) is True
 
@@ -330,7 +340,7 @@ def test_client_health_and_dictate_match_server_contract() -> None:
 
 def test_client_maps_http_error_statuses_like_ios() -> None:
     with running_server(token="right-token", paste_enabled=False) as (addr, _stub, _pasted):
-        base_url = format_base_url(addr[0], addr[1])
+        base_url = f"http://{addr[0]}:{addr[1]}"
         with pytest.raises(DictationClientError, match="Unauthorized") as exc_info:
             post_dictate(base_url, "wrong-token", b"audio")
         assert exc_info.value.status_code == 401
@@ -339,7 +349,7 @@ def test_client_maps_http_error_statuses_like_ios() -> None:
         raise AudioDecodeError("corrupt")
 
     with running_server(transcribe_fn=bad_audio, paste_enabled=False) as (addr, _stub, _pasted):
-        base_url = format_base_url(addr[0], addr[1])
+        base_url = f"http://{addr[0]}:{addr[1]}"
         with pytest.raises(DictationClientError, match="400") as exc_info:
             post_dictate(base_url, "test-secret", b"bad")
         assert exc_info.value.status_code == 400
@@ -348,7 +358,7 @@ def test_client_maps_http_error_statuses_like_ios() -> None:
         raise TranscriptionError("oom")
 
     with running_server(transcribe_fn=failing, paste_enabled=False) as (addr, _stub, _pasted):
-        base_url = format_base_url(addr[0], addr[1])
+        base_url = f"http://{addr[0]}:{addr[1]}"
         with pytest.raises(DictationClientError, match="503") as exc_info:
             post_dictate(base_url, "test-secret", b"audio")
         assert exc_info.value.status_code == 503
@@ -363,14 +373,6 @@ def test_client_validates_token_and_payload_before_sending() -> None:
 
     with pytest.raises(DictationClientError, match="Recording too large"):
         post_dictate("http://127.0.0.1:1", "tok", b"x" * (MAX_BODY_BYTES + 1))
-
-
-def test_client_supports_non_ascii_token() -> None:
-    with running_server(token="gizli-şifre", paste_enabled=False) as (addr, stub, _pasted):
-        base_url = format_base_url(addr[0], addr[1])
-        transcript = post_dictate(base_url, "gizli-şifre", b"payload")
-        assert transcript == "merhaba Claude Code"
-        assert stub.received == [b"payload"]
 
 
 def test_is_receiver_healthy_returns_false_on_closed_port() -> None:

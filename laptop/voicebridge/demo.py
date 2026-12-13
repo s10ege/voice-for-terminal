@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+import select
 import subprocess
 import sys
 import time
@@ -15,16 +16,12 @@ from typing import Callable, TextIO
 from voicebridge.client import (
     AudioCaptureError,
     AudioSource,
-    DEFAULT_MAX_DURATION,
-    DEFAULT_NO_SPEECH_TIMEOUT,
-    DEFAULT_SILENCE_DURATION,
     DEFAULT_SILENCE_THRESHOLD_DB,
     DictationClientError,
     SilenceDetector,
     StopReason,
     WavAudioSource,
     encode_pcm16_to_m4a,
-    format_base_url,
     is_receiver_healthy,
     open_default_microphone,
     post_dictate,
@@ -122,7 +119,7 @@ def managed_receiver(
     Yields `(base_url, started_here)`.
     """
     out_stream = out if out is not None else sys.stdout
-    base_url = format_base_url(config.host, config.port)
+    base_url = f"http://{config.host}:{config.port}"
     if health_check(base_url):
         print(f"Receiver already running at {base_url}.", file=out_stream, flush=True)
         if no_paste:
@@ -169,28 +166,44 @@ def managed_receiver(
         stop_receiver(proc)
 
 
+def enter_pressed(stream: TextIO | None = None) -> bool:
+    """Return True and consume the line if a line (Enter) is waiting on `stream` (default stdin)."""
+    active = stream if stream is not None else sys.stdin
+    ready, _, _ = select.select([active], [], [], 0)
+    if not ready:
+        return False
+    active.readline()
+    return True
+
+
 def dictate_once(
     base_url: str,
     token: str,
     source_factory: Callable[[], AudioSource],
     *,
     detector: SilenceDetector | None = None,
+    stop_fn: Callable[[], bool] | None = None,
     encode_fn: Callable[..., bytes] = encode_pcm16_to_m4a,
     post_fn: Callable[..., str] = post_dictate,
     out: TextIO | None = None,
 ) -> DemoTurnResult:
-    """Capture one utterance until silence and POST it to `/dictate`."""
+    """Capture one utterance until silence (or `stop_fn()`) and POST it to `/dictate`."""
     out_stream = out if out is not None else sys.stdout
     active_detector = detector if detector is not None else SilenceDetector()
+    stop_hint = "; press Enter to stop now" if stop_fn is not None else ""
     print(
         f"Listening... speak now (auto-stops after {active_detector.silence_duration:.1f}s "
-        f"silence, {active_detector.initial_no_speech_timeout:.1f}s no-speech cancel).",
+        f"silence, {active_detector.initial_no_speech_timeout:.1f}s no-speech cancel{stop_hint}).",
         file=out_stream,
         flush=True,
     )
-    recording = record_until_silence(source_factory(), detector=active_detector)
+    recording = record_until_silence(
+        source_factory(),
+        detector=active_detector,
+        stop_requested=stop_fn,
+    )
 
-    if not recording.has_speech or recording.stop_reason == StopReason.NO_SPEECH_TIMEOUT:
+    if not recording.pcm_bytes:
         return DemoTurnResult(
             transcript=None,
             stop_reason=recording.stop_reason,
@@ -234,6 +247,7 @@ def run_demo_loop(
     *,
     detector: SilenceDetector | None = None,
     input_fn: Callable[[str], str] = input,
+    stop_fn: Callable[[], bool] = enter_pressed,
     post_fn: Callable[..., str] = post_dictate,
     encode_fn: Callable[..., bytes] = encode_pcm16_to_m4a,
     out: TextIO | None = None,
@@ -266,6 +280,7 @@ def run_demo_loop(
                 token,
                 source_factory,
                 detector=active_detector,
+                stop_fn=stop_fn,
                 encode_fn=encode_fn,
                 post_fn=post_fn,
                 out=out_stream,
@@ -302,39 +317,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Feed a WAV file instead of the default microphone (runs once and exits)",
     )
     parser.add_argument(
-        "--once",
-        action="store_true",
-        help="Record a single utterance immediately and exit",
-    )
-    parser.add_argument(
         "--silence-threshold-db",
         type=float,
         default=DEFAULT_SILENCE_THRESHOLD_DB,
         help=f"RMS silence threshold in dBFS (default: {DEFAULT_SILENCE_THRESHOLD_DB})",
-    )
-    parser.add_argument(
-        "--silence-duration",
-        type=float,
-        default=DEFAULT_SILENCE_DURATION,
-        help=f"Trailing silence seconds before auto-stop (default: {DEFAULT_SILENCE_DURATION})",
-    )
-    parser.add_argument(
-        "--no-speech-timeout",
-        type=float,
-        default=DEFAULT_NO_SPEECH_TIMEOUT,
-        help=f"Seconds without speech before cancelling (default: {DEFAULT_NO_SPEECH_TIMEOUT})",
-    )
-    parser.add_argument(
-        "--max-duration",
-        type=float,
-        default=DEFAULT_MAX_DURATION,
-        help=f"Hard maximum recording duration in seconds (default: {DEFAULT_MAX_DURATION})",
-    )
-    parser.add_argument(
-        "--startup-timeout",
-        type=float,
-        default=DEFAULT_STARTUP_TIMEOUT,
-        help=f"Max seconds to wait for receiver startup/model load (default: {DEFAULT_STARTUP_TIMEOUT:.0f})",
     )
     return parser
 
@@ -345,17 +331,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(config_path=args.config)
         config.validate_for_server()
-        detector = SilenceDetector(
-            silence_threshold_db=args.silence_threshold_db,
-            silence_duration=args.silence_duration,
-            initial_no_speech_timeout=args.no_speech_timeout,
-            max_duration=args.max_duration,
-        )
-        if args.startup_timeout <= 0:
-            raise ValueError(f"startup_timeout must be > 0, got {args.startup_timeout}")
-    except (ConfigError, ValueError) as exc:
+    except ConfigError as exc:
         print(f"voicebridge-demo: {exc}", file=sys.stderr)
         return 1
+    detector = SilenceDetector(silence_threshold_db=args.silence_threshold_db)
 
     if args.wav:
         wav_path = Path(args.wav).expanduser()
@@ -371,9 +350,8 @@ def main(argv: list[str] | None = None) -> int:
             config,
             config_path=args.config,
             no_paste=args.no_paste,
-            startup_timeout=args.startup_timeout,
         ) as (base_url, _started_here):
-            if args.wav or args.once:
+            if args.wav:
                 turn = dictate_once(
                     base_url,
                     config.token,
