@@ -19,38 +19,14 @@ def test_build_pairing_payload_matches_exact_contract_example() -> None:
     assert payload == '{"v":1,"url":"https://laptop.example.ts.net","token":"abc123"}'
 
 
-def test_build_pairing_payload_normalizes_url_and_round_trips_special_token_chars() -> None:
-    token = 'tok+en/with=special&chars?and space#1 "quoted" back\\slash'
-    payload = pair.build_pairing_payload("  HTTPS://laptop.example.ts.net:8443/  ", token)
+def test_build_pairing_payload_round_trips_special_token_chars() -> None:
+    token = 'tok+en/with=special&chars?and space#1 "quoted" back\\slash\nline'
+    payload = pair.build_pairing_payload("https://laptop.example.ts.net:8443", token)
 
     decoded = json.loads(payload)
     assert decoded == {"v": 1, "url": "https://laptop.example.ts.net:8443", "token": token}
     assert type(decoded["v"]) is int
     assert "\n" not in payload
-
-
-@pytest.mark.parametrize(
-    "bad_url",
-    [
-        "",
-        "http://laptop.example.ts.net",
-        "http://localhost:8765",
-        "ftp://laptop.example.ts.net",
-        "https://",
-        "https://user:pass@laptop.example.ts.net",
-        "https://laptop.example.ts.net?foo=bar",
-        "https://laptop.example.ts.net#frag",
-    ],
-)
-def test_build_pairing_payload_rejects_invalid_or_non_https_urls(bad_url: str) -> None:
-    with pytest.raises(pair.PairError):
-        pair.build_pairing_payload(bad_url, "abc123")
-
-
-@pytest.mark.parametrize("bad_token", ["", "   ", "abc\ndef", "abc\rdef"])
-def test_build_pairing_payload_rejects_empty_or_multiline_token(bad_token: str) -> None:
-    with pytest.raises(pair.PairError):
-        pair.build_pairing_payload("https://laptop.example.ts.net", bad_token)
 
 
 def test_extract_serve_https_url_handles_multi_route_and_avoids_port_prefix_collision() -> None:

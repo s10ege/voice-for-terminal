@@ -376,7 +376,8 @@ install_systemd_service() {
     systemd_env="$(systemctl --user show-environment </dev/null 2>/dev/null || true)"
     if ! grep -q '^WAYLAND_DISPLAY=' <<<"$systemd_env"; then
       warn "WAYLAND_DISPLAY is not yet in your systemd user environment."
-      warn "To allow pasting from the service, run: systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE"
+      warn "To allow pasting from the service, run: systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
+      warn "To keep it across logins, run that import-environment command from your session autostart (for example exec-once in Hyprland)."
     fi
   fi
 }
@@ -415,6 +416,7 @@ wait_for_health() {
   local local_url="$1"
   local timeout_sec="$2"
   local interval_sec="$3"
+  local pair_bin="$4"
   local health_url="${local_url}/health"
   local deadline
   local health_body=""
@@ -440,7 +442,7 @@ wait_for_health() {
     fi
 
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
-      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: journalctl --user -u $SERVICE_NAME -f"
+      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: journalctl --user -u $SERVICE_NAME -f. When the receiver is up, pair your iPhone with: $pair_bin"
     fi
 
     sleep "$interval_sec"
@@ -473,9 +475,9 @@ run_install() {
 
   configure_tailscale_serve "$local_url"
 
-  wait_for_health "$local_url" "$health_timeout" "$health_interval"
-
   local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
+  wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
+
   printf '\n'
   if ! "$pair_bin" --config "$config_file" </dev/null; then
     die "Could not show the pairing QR code because Tailscale Serve is not routing HTTPS to $local_url. $TAILSCALE_ENABLE_HINT"

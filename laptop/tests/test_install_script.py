@@ -808,7 +808,7 @@ def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
     assert "https://test-laptop.example.ts.net" in res.stdout
 
 
-def test_health_check_timeout_prints_journalctl_hint(tmp_path: Path) -> None:
+def test_health_check_timeout_prints_journalctl_and_pairing_hint(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     h.set_curl(ok_after=0)
 
@@ -816,6 +816,22 @@ def test_health_check_timeout_prints_journalctl_hint(tmp_path: Path) -> None:
     assert res.returncode != 0
     assert "Timed out" in res.stderr
     assert "journalctl --user -u voicebridge.service" in res.stderr
+
+    pair_bin = h.home / ".local" / "share" / "voicebridge" / ".venv" / "bin" / "voicebridge-pair"
+    assert f"pair your iPhone with: {pair_bin}" in res.stderr
+    assert pair_bin.is_file()
+
+
+def test_wayland_env_hint_restarts_service_after_import(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(wayland_in_env=False)
+
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+    assert (
+        "systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE"
+        " && systemctl --user restart voicebridge.service"
+    ) in res.stderr
 
 
 def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> None:

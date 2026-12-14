@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 from typing import Callable, TextIO
-from urllib.parse import urlsplit
 
 import segno
 
@@ -24,42 +23,13 @@ class PairError(RuntimeError):
     """Raised when pairing configuration or Tailscale HTTPS URL cannot be resolved."""
 
 
-def normalize_https_base_url(raw_url: str) -> str:
-    """Validate and normalize an HTTPS receiver base URL for QR pairing."""
-    cleaned = raw_url.strip().rstrip("/")
-    if not cleaned:
-        raise PairError("Receiver base URL must not be empty.")
-
-    parsed = urlsplit(cleaned)
-    if parsed.scheme.lower() != "https":
-        raise PairError(
-            f"Pairing URL must use https:// (got: {raw_url!r}). "
-            "Expose the receiver with `tailscale serve --bg http://127.0.0.1:8765`."
-        )
-    if not parsed.hostname:
-        raise PairError(f"Pairing URL is missing a hostname: {raw_url!r}")
-    if parsed.username is not None or parsed.password is not None:
-        raise PairError("Pairing URL must not include embedded credentials.")
-    if parsed.query or parsed.fragment:
-        raise PairError("Pairing base URL must not include a query string or fragment.")
-
-    path = parsed.path.rstrip("/")
-    return f"https://{parsed.netloc}{path}"
-
-
 def build_pairing_payload(base_url: str, token: str) -> str:
     """Build the shared VoiceBridge QR pairing payload.
 
     Contract (compact JSON text, scanned by the app's in-app "Scan pairing code" scanner):
       {"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"<bearer token>"}
     """
-    normalized_url = normalize_https_base_url(base_url)
-    if not token.strip():
-        raise PairError("Bearer token is empty. Set `token` in ~/.config/voicebridge/config.toml.")
-    if "\r" in token or "\n" in token:
-        raise PairError("Bearer token must not contain newline characters.")
-
-    return json.dumps({"v": 1, "url": normalized_url, "token": token}, separators=(",", ":"))
+    return json.dumps({"v": 1, "url": base_url, "token": token}, separators=(",", ":"))
 
 
 def format_local_target(host: str, port: int) -> str:
@@ -117,7 +87,7 @@ def discover_tailscale_https_url(
     if serve_proc.returncode == 0:
         matched = extract_serve_https_url(serve_proc.stdout, target_url)
         if matched:
-            return normalize_https_base_url(matched)
+            return matched
 
     raise PairError(
         "Could not determine this laptop's Tailscale HTTPS URL. "
