@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import re
 import shutil
 import subprocess
 import sys
@@ -14,9 +13,6 @@ from typing import Callable, TextIO
 import segno
 
 from voicebridge.config import ConfigError, load_config
-
-
-_HTTPS_URL_RE = re.compile(r"(https://\S+)")
 
 
 class PairError(RuntimeError):
@@ -39,20 +35,25 @@ def format_local_target(host: str, port: int) -> str:
     return f"http://{host}:{port}"
 
 
-def _line_matches_target(line: str, target_url: str) -> bool:
-    padded = f" {line} "
-    return f" {target_url} " in padded or f" {target_url}/" in padded
+def extract_serve_https_url(serve_config: dict, target_url: str) -> str | None:
+    """Find an HTTPS origin routing receiver requests unchanged to `target_url`."""
+    listeners = {}
+    web_servers = {}
+    for scope in [serve_config, *serve_config.get("Foreground", {}).values()]:
+        listeners.update(scope.get("TCP", {}))
+        web_servers.update(scope.get("Web", {}))
 
-
-def extract_serve_https_url(serve_status_text: str, target_url: str) -> str | None:
-    """Extract the Tailscale Serve https:// URL fronting `target_url`."""
-    current_url: str | None = None
-    for line in serve_status_text.splitlines():
-        match = _HTTPS_URL_RE.search(line)
-        if match:
-            current_url = match.group(1).rstrip("/")
-        if current_url and _line_matches_target(line, target_url):
-            return current_url
+    for host_port, web in web_servers.items():
+        host, _, port = host_port.rpartition(":")
+        if not listeners.get(port, {}).get("HTTPS"):
+            continue
+        handlers = web.get("Handlers", {})
+        if handlers.get("/", {}).get("Proxy") != target_url:
+            continue
+        if any(path in handlers for path in ("/health", "/health/", "/dictate", "/dictate/")):
+            continue
+        suffix = "" if port == "443" else f":{port}"
+        return f"https://{host}{suffix}"
     return None
 
 
@@ -72,19 +73,18 @@ def discover_tailscale_https_url(
 
     try:
         serve_proc = run(
-            [tailscale_bin, "serve", "status"],
+            [tailscale_bin, "serve", "status", "--json"],
             capture_output=True,
             text=True,
             timeout=10,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise PairError(f"Failed to run `tailscale serve status`: {exc}") from exc
-
-    if serve_proc.returncode == 0:
-        matched = extract_serve_https_url(serve_proc.stdout, target_url)
-        if matched:
-            return matched
+        if serve_proc.returncode == 0:
+            matched = extract_serve_https_url(json.loads(serve_proc.stdout) or {}, target_url)
+            if matched:
+                return matched
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        raise PairError(f"Failed to read `tailscale serve status --json`: {exc}") from exc
 
     raise PairError(
         "Could not determine this laptop's Tailscale HTTPS URL. "

@@ -29,25 +29,40 @@ def test_build_pairing_payload_round_trips_special_token_chars() -> None:
     assert "\n" not in payload
 
 
+@pytest.fixture
+def serve_config() -> dict:
+    return {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {
+            "laptop.example.ts.net:443": {
+                "Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}
+            }
+        },
+    }
+
+
 def test_extract_serve_https_url_handles_multi_route_and_avoids_port_prefix_collision() -> None:
-    serve_status = "\n".join(
-        [
-            "https://laptop.example.ts.net:8443 (tailnet only)",
-            "|-- / proxy http://127.0.0.1:87650",
-            "",
-            "https://laptop.example.ts.net/ (tailnet only)",
-            "|-- / proxy http://127.0.0.1:8765",
-        ]
-    )
+    config = {
+        "TCP": {"8443": {"HTTPS": True}, "443": {"HTTPS": True}},
+        "Web": {
+            "laptop.example.ts.net:8443": {
+                "Handlers": {"/": {"Proxy": "http://127.0.0.1:87650"}}
+            },
+            "laptop.example.ts.net:443": {
+                "Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}
+            },
+        },
+    }
     assert (
-        pair.extract_serve_https_url(serve_status, "http://127.0.0.1:8765")
+        pair.extract_serve_https_url(config, "http://127.0.0.1:8765")
         == "https://laptop.example.ts.net"
     )
-    assert pair.extract_serve_https_url(serve_status, "http://127.0.0.1:9999") is None
+    assert pair.extract_serve_https_url(config, "http://127.0.0.1:87650") == "https://laptop.example.ts.net:8443"
+    assert pair.extract_serve_https_url(config, "http://127.0.0.1:9999") is None
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0", ""])
-def test_discover_tailscale_https_url_matches_loopback_serve_route(host: str) -> None:
+def test_discover_tailscale_https_url_matches_loopback_serve_route(host: str, serve_config: dict) -> None:
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -55,7 +70,7 @@ def test_discover_tailscale_https_url_matches_loopback_serve_route(host: str) ->
         return subprocess.CompletedProcess(
             cmd,
             0,
-            stdout="https://my-laptop.example.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n",
+            stdout=json.dumps(serve_config),
             stderr="",
         )
 
@@ -65,15 +80,19 @@ def test_discover_tailscale_https_url_matches_loopback_serve_route(host: str) ->
         which=lambda name: "/usr/bin/tailscale" if name == "tailscale" else None,
         run=fake_run,
     )
-    assert url == "https://my-laptop.example.ts.net"
-    assert calls == [["/usr/bin/tailscale", "serve", "status"]]
+    assert url == "https://laptop.example.ts.net"
+    assert calls == [["/usr/bin/tailscale", "serve", "status", "--json"]]
 
 
 @pytest.mark.parametrize(
     ("serve_rc", "serve_stdout"),
     [
-        (0, "No serve config\n"),
-        (0, "https://laptop.example.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n"),
+        (0, "null\n"),
+        (
+            0,
+            '{"TCP":{"443":{"HTTPS":true}},"Web":{"laptop.example.ts.net:443":'
+            '{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8765"}}}}}',
+        ),
         (1, ""),
     ],
 )
@@ -93,12 +112,130 @@ def test_discover_tailscale_https_url_fails_without_serve_route_for_configured_p
             which=lambda _name: "/usr/bin/tailscale",
             run=fake_run,
         )
-    assert calls == [["/usr/bin/tailscale", "serve", "status"]]
+    assert calls == [["/usr/bin/tailscale", "serve", "status", "--json"]]
 
 
 def test_discover_tailscale_https_url_errors_when_tailscale_missing() -> None:
     with pytest.raises(pair.PairError, match="Tailscale CLI"):
         pair.discover_tailscale_https_url(host="127.0.0.1", port=8765, which=lambda _name: None)
+
+
+def test_discovery_rejects_invalid_json() -> None:
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout="invalid JSON", stderr="")
+
+    with pytest.raises(pair.PairError, match="tailscale serve status --json"):
+        pair.discover_tailscale_https_url(
+            host="127.0.0.1", port=8765, which=lambda _name: "/usr/bin/tailscale", run=fake_run
+        )
+
+
+@pytest.mark.parametrize("mount", ["/health", "/health/", "/dictate", "/dictate/"])
+@pytest.mark.parametrize(
+    "handler",
+    [
+        {"Proxy": "http://127.0.0.1:3000"},
+        {"Proxy": "http://127.0.0.1:8765"},
+        {"Text": "another application"},
+        {"Path": "/srv/other-app"},
+        {"Redirect": "https://other.example.ts.net"},
+    ],
+)
+@pytest.mark.parametrize("show_token", [False, True])
+def test_cli_refuses_endpoint_overrides_without_emitting_credentials(
+    tmp_path: Path, serve_config: dict, mount: str, handler: dict, show_token: bool
+) -> None:
+    serve_config["Web"]["laptop.example.ts.net:443"]["Handlers"][mount] = handler
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('token = "secret-bearer-token"\n', encoding="utf-8")
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(serve_config), stderr="")
+
+    out = io.StringIO()
+    err = io.StringIO()
+    rc = pair.main(
+        ["--config", str(cfg), *(["--show-token"] if show_token else [])],
+        stdout=out,
+        stderr=err,
+        discover_url=functools.partial(
+            pair.discover_tailscale_https_url,
+            which=lambda _name: "/usr/bin/tailscale",
+            run=fake_run,
+        ),
+    )
+
+    assert rc == 1
+    assert out.getvalue() == ""
+    assert "Could not determine" in err.getvalue()
+    assert "secret-bearer-token" not in err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        "http://127.0.0.1:8765/app",
+        "http://127.0.0.1:8765/",
+        "http://127.0.0.1:8765?query=1",
+        "https://127.0.0.1:8765",
+        "http://127.0.0.1:87650",
+    ],
+)
+def test_discovery_rejects_other_upstream_paths_or_destinations(serve_config: dict, proxy: str) -> None:
+    serve_config["Web"]["laptop.example.ts.net:443"]["Handlers"]["/"]["Proxy"] = proxy
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") is None
+
+
+@pytest.mark.parametrize("mount", ["/app", "/health", "/dictate"])
+def test_discovery_rejects_receiver_mounted_below_root(serve_config: dict, mount: str) -> None:
+    handlers = serve_config["Web"]["laptop.example.ts.net:443"]["Handlers"]
+    handlers[mount] = handlers.pop("/")
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") is None
+
+
+@pytest.mark.parametrize("listener", [{"HTTP": True}, {"TCPForward": "127.0.0.1:8765"}, {}])
+def test_discovery_requires_an_https_listener(serve_config: dict, listener: dict) -> None:
+    serve_config["TCP"]["443"] = listener
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") is None
+
+
+def test_discovery_does_not_associate_an_http_target_with_another_https_origin(serve_config: dict) -> None:
+    serve_config["Web"]["laptop.example.ts.net:443"]["Handlers"]["/"]["Proxy"] = "http://127.0.0.1:3000"
+    serve_config["TCP"]["80"] = {"HTTP": True}
+    serve_config["Web"]["laptop.example.ts.net:80"] = {
+        "Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}
+    }
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") is None
+
+
+@pytest.mark.parametrize("foreground_matches", [False, True])
+def test_discovery_uses_foreground_web_configuration(serve_config: dict, foreground_matches: bool) -> None:
+    background_target = "http://127.0.0.1:3000" if foreground_matches else "http://127.0.0.1:8765"
+    foreground_target = "http://127.0.0.1:8765" if foreground_matches else "http://127.0.0.1:3000"
+    serve_config["Web"]["laptop.example.ts.net:443"]["Handlers"]["/"]["Proxy"] = background_target
+    serve_config["Foreground"] = {
+        "session": {
+            "TCP": {"443": {"HTTPS": True}},
+            "Web": {
+                "laptop.example.ts.net:443": {"Handlers": {"/": {"Proxy": foreground_target}}}
+            },
+        }
+    }
+    expected = "https://laptop.example.ts.net" if foreground_matches else None
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") == expected
+
+
+def test_discovery_uses_foreground_listener_configuration(serve_config: dict) -> None:
+    serve_config["Foreground"] = {"session": {"TCP": {"443": {"HTTP": True}}}}
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") is None
+
+
+@pytest.mark.parametrize(
+    "mount", ["/other", "/healthcheck", "/dictate-other", "/health/other", "/dictate/other"]
+)
+def test_discovery_preserves_unrelated_routes(serve_config: dict, mount: str) -> None:
+    serve_config["Web"]["laptop.example.ts.net:443"]["Handlers"][mount] = {"Proxy": "http://127.0.0.1:3000"}
+    assert pair.extract_serve_https_url(serve_config, "http://127.0.0.1:8765") == "https://laptop.example.ts.net"
 
 
 def test_cli_prints_qr_and_url_without_raw_token_by_default(
@@ -182,7 +319,7 @@ def test_cli_fails_when_token_empty_or_no_serve_route(tmp_path: Path) -> None:
     cfg.write_text('token = "valid-token"\nport = 8777\n', encoding="utf-8")
 
     def no_route_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout="No serve config\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="null\n", stderr="")
 
     err2 = io.StringIO()
     rc2 = pair.main(

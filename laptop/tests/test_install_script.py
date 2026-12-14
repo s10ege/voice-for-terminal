@@ -406,13 +406,14 @@ import sys
 
 with open(sys.argv[1]) as f:
     config = json.load(f)
-for scope in [config, *config.get("Foreground", {{}}).values()]:
-    for host_port, web in scope.get("Web", {{}}).items():
-        host, port = host_port.rsplit(":", 1)
-        suffix = "" if port == "443" else f":{{port}}"
-        print(f"https://{{host}}{{suffix}} (tailnet only)")
-        for path, handler in web["Handlers"].items():
-            print(f"|-- {{path}} proxy {{handler.get('Proxy', '')}}")
+for host_port, web in config.get("Web", {{}}).items():
+    host, port = host_port.rsplit(":", 1)
+    https = config.get("TCP", {{}}).get(port, {{}}).get("HTTPS", False)
+    scheme = "https" if https else "http"
+    suffix = "" if port == ("443" if https else "80") else f":{{port}}"
+    print(f"{{scheme}}://{{host}}{{suffix}} (tailnet only)")
+    for path, handler in web["Handlers"].items():
+        print(f"|-- {{path}} proxy {{handler.get('Proxy', '')}}")
 STATUS
       exit 0
     fi
@@ -708,7 +709,7 @@ def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path)
     assert "sudo tailscale set --operator=testuser" in calls
     assert "tailscale set --operator=testuser" in calls
     assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
-    assert calls.count("tailscale serve status --json") == 2
+    assert calls.count("tailscale serve status --json") == 3
 
 
 @pytest.mark.parametrize(
@@ -743,6 +744,37 @@ def test_tailscale_conflicting_root_is_preserved(
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
 
 
+@pytest.mark.parametrize("mount", ["/health", "/health/", "/dictate", "/dictate/"])
+@pytest.mark.parametrize("foreground", [False, True])
+def test_install_refuses_pairing_when_an_endpoint_is_overridden(
+    tmp_path: Path, mount: str, foreground: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    config = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {
+            "test-laptop.example.ts.net:443": {
+                "Handlers": {
+                    "/": {"Proxy": "http://127.0.0.1:8765"},
+                    mount: {"Proxy": "http://127.0.0.1:3000"},
+                }
+            }
+        },
+    }
+    if foreground:
+        config = {"Foreground": {"session": config}}
+    h.set_tailscale(serve_config=config)
+
+    res = h.run(piped=True)
+
+    assert res.returncode != 0
+    assert "VoiceBridge laptop receiver is ready." not in res.stdout
+    assert "Receiver URL:" not in res.stdout
+    assert not any(ch in res.stdout for ch in ("▀", "▄", "█"))
+    assert json.loads(h.serve_config_file.read_text()) == config
+    assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+
+
 @pytest.mark.parametrize("foreground", [False, True])
 def test_tailscale_matching_root_is_left_untouched(tmp_path: Path, foreground: bool) -> None:
     h = InstallerHarness(tmp_path)
@@ -768,6 +800,7 @@ def test_tailscale_matching_root_is_left_untouched(tmp_path: Path, foreground: b
     assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+    assert h.calls().count("tailscale serve status --json") == 2
 
 
 def test_tailscale_adds_root_without_changing_other_paths_or_ports(tmp_path: Path) -> None:
@@ -815,7 +848,7 @@ def test_tailscale_rechecks_root_after_operator_grant(tmp_path: Path, matching: 
     assert (res.returncode == 0) is matching, res.stderr
     assert json.loads(h.serve_config_file.read_text()) == config
     assert h.calls().count("tailscale serve --bg http://127.0.0.1:8765") == 1
-    assert h.calls().count("tailscale serve status --json") == 2
+    assert h.calls().count("tailscale serve status --json") == (3 if matching else 2)
 
 
 @pytest.mark.parametrize("mode", ["status-error", "status-invalid"])
