@@ -58,6 +58,7 @@ enum DictationClientError: Error, Equatable, LocalizedError {
 struct DictationClient: Sendable {
     static let maxBodyBytes = 25 * 1024 * 1024
     static let defaultDictateTimeout: TimeInterval = 20
+    static let languageHeaderField = "X-VoiceBridge-Language"
 
     private struct HealthResponse: Decodable {
         let ok: Bool
@@ -89,6 +90,7 @@ struct DictationClient: Sendable {
         baseURL: URL,
         token: String,
         audioData: Data,
+        language: DictationLanguage = .auto,
         timeoutInterval: TimeInterval = defaultDictateTimeout
     ) throws -> URLRequest {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -106,6 +108,9 @@ struct DictationClient: Sendable {
         request.httpMethod = "POST"
         request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+        if let languageCode = language.headerValue {
+            request.setValue(languageCode, forHTTPHeaderField: Self.languageHeaderField)
+        }
         request.httpBody = audioData
         request.timeoutInterval = timeoutInterval
         return request
@@ -155,11 +160,17 @@ struct DictationClient: Sendable {
         try Self.mapHealthResponse(data: data, response: response)
     }
 
-    func uploadAudioData(_ data: Data, baseURL: URL, token: String) async throws -> String {
+    func uploadAudioData(
+        _ data: Data,
+        baseURL: URL,
+        token: String,
+        language: DictationLanguage = .auto
+    ) async throws -> String {
         let request = try Self.makeDictateRequest(
             baseURL: baseURL,
             token: token,
             audioData: data,
+            language: language,
             timeoutInterval: dictateTimeout
         )
         let (responseData, response): (Data, URLResponse)
@@ -177,6 +188,7 @@ struct DictationClient: Sendable {
         at fileURL: URL,
         baseURL: URL,
         token: String,
+        language: DictationLanguage = .auto,
         fileManager: FileManager = .default
     ) async throws -> String {
         let audioData: Data
@@ -186,7 +198,12 @@ struct DictationClient: Sendable {
             throw DictationClientError.emptyRecording
         }
 
-        let transcript = try await uploadAudioData(audioData, baseURL: baseURL, token: token)
+        let transcript = try await uploadAudioData(
+            audioData,
+            baseURL: baseURL,
+            token: token,
+            language: language
+        )
         try? fileManager.removeItem(at: fileURL)
         return transcript
     }

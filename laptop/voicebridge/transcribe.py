@@ -22,13 +22,44 @@ VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
 
+# Whisper's supported language codes (matches faster_whisper.tokenizer._LANGUAGE_CODES).
+WHISPER_LANGUAGES: frozenset[str] = frozenset(
+    {
+        "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo",
+        "br", "bs", "ca", "cs", "cy", "da", "de", "el", "en", "es",
+        "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "haw",
+        "he", "hi", "hr", "ht", "hu", "hy", "id", "is", "it", "ja",
+        "jw", "ka", "kk", "km", "kn", "ko", "la", "lb", "ln", "lo",
+        "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt",
+        "my", "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt",
+        "ro", "ru", "sa", "sd", "si", "sk", "sl", "sn", "so", "sq",
+        "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl",
+        "tr", "tt", "uk", "ur", "uz", "vi", "yi", "yo", "zh", "yue",
+    }
+)
+
 
 class AudioDecodeError(ValueError):
     """Raised when uploaded audio bytes are empty or cannot be decoded."""
 
 
+class UnsupportedLanguageError(ValueError):
+    """Raised when a requested Whisper language code is malformed or unsupported."""
+
+
 class TranscriptionError(RuntimeError):
     """Raised when Whisper fails to load or transcribe decoded audio."""
+
+
+def normalize_language_code(raw: str) -> str:
+    """Validate and normalize a Whisper language code (e.g. 'tr', 'en')."""
+    stripped = raw.strip(" \t")
+    if not stripped or not stripped.isascii():
+        raise UnsupportedLanguageError(f"Unsupported language code: {raw!r}")
+    normalized = stripped.lower()
+    if normalized not in WHISPER_LANGUAGES:
+        raise UnsupportedLanguageError(f"Unsupported language code: {raw!r}")
+    return normalized
 
 
 def _preload_nvidia_libs() -> None:
@@ -154,8 +185,11 @@ class WhisperTranscriber:
         except Exception as exc:
             raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
 
-    def transcribe(self, audio_bytes: bytes) -> str:
+    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
         """Decode audio bytes and return the transcribed text."""
+        effective_language = (
+            self._language if language is None else normalize_language_code(language)
+        )
         audio = decode_audio_bytes(audio_bytes)
 
         with self._lock:
@@ -163,7 +197,7 @@ class WhisperTranscriber:
             try:
                 segments, info = model.transcribe(
                     audio,
-                    language=self._language,
+                    language=effective_language,
                     initial_prompt=self._initial_prompt,
                     vad_filter=VAD_FILTER,
                     beam_size=BEAM_SIZE,

@@ -298,10 +298,16 @@ final class DictationCoordinator: ObservableObject {
         }
 
         let token = settingsStore.loadToken()
+        let language = settingsStore.language
         isUploading = true
 
         let request = Task {
-            try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: token)
+            try await client.uploadRecording(
+                at: fileURL,
+                baseURL: baseURL,
+                token: token,
+                language: language
+            )
         }
         uploadTask = request
         defer { uploadTask = nil }

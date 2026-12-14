@@ -1,11 +1,43 @@
 import Foundation
 
-/// Persists base URL and pending-recording file name in UserDefaults
+enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case turkish = "tr"
+    case english = "en"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto:
+            return "Auto"
+        case .turkish:
+            return "Turkish"
+        case .english:
+            return "English"
+        }
+    }
+
+    /// ISO 639-1 code sent in `X-VoiceBridge-Language`, or `nil` for Auto (omit header).
+    var headerValue: String? {
+        switch self {
+        case .auto:
+            return nil
+        case .turkish:
+            return "tr"
+        case .english:
+            return "en"
+        }
+    }
+}
+
+/// Persists base URL, language choice, and pending-recording file name in UserDefaults
 /// and the bearer token in Keychain (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voicebridge.baseURL"
         static let pendingRecordingFileName = "voicebridge.pendingRecordingFileName"
+        static let language = "voicebridge.language"
     }
 
     static let shared = SettingsStore()
@@ -38,6 +70,24 @@ final class SettingsStore: @unchecked Sendable {
 
     var resolvedBaseURL: URL? {
         Self.normalizeBaseURL(baseURLString)
+    }
+
+    var language: DictationLanguage {
+        get {
+            guard let raw = userDefaults.string(forKey: Keys.language),
+                  let parsed = DictationLanguage(rawValue: raw)
+            else {
+                return .auto
+            }
+            return parsed
+        }
+        set {
+            if newValue == .auto {
+                userDefaults.removeObject(forKey: Keys.language)
+            } else {
+                userDefaults.set(newValue.rawValue, forKey: Keys.language)
+            }
+        }
     }
 
     var pendingRecordingURL: URL? {

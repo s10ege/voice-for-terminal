@@ -11,6 +11,7 @@ struct SettingsView: View {
     @StateObject private var micTest = OfflineMicTestController()
     @State private var baseURLText: String = ""
     @State private var tokenText: String = ""
+    @State private var selectedLanguage: DictationLanguage
     @State private var connectionStatus: ConnectionStatus = .idle
     @State private var saveError: String?
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
@@ -47,6 +48,7 @@ struct SettingsView: View {
         self.coordinator = coordinator
         self.settingsStore = settingsStore
         self.client = client
+        _selectedLanguage = State(initialValue: settingsStore.language)
     }
 
     var body: some View {
@@ -146,6 +148,16 @@ struct SettingsView: View {
                     )
                     .accessibilityIdentifier("dictateButton")
 
+                    Picker("Language", selection: $selectedLanguage) {
+                        ForEach(DictationLanguage.allCases) { language in
+                            Text(language.displayName).tag(language)
+                        }
+                    }
+                    .accessibilityIdentifier("languagePicker")
+                    .onChange(of: selectedLanguage) { _, newValue in
+                        settingsStore.language = newValue
+                    }
+
                     if coordinator.isRecording {
                         Label("Listening - auto-stops after silence", systemImage: "waveform")
                             .font(.footnote)
@@ -167,8 +179,10 @@ struct SettingsView: View {
                 } header: {
                     Text("Dictation")
                 } footer: {
-                    if !isConfigured {
-                        Text("Scan your laptop's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a receiver.")
+                    if isConfigured {
+                        Text("Auto leaves language selection to the laptop (best for mixed Turkish and English). Choose Turkish or English for faster single-language dictation on every recording.")
+                    } else {
+                        Text("Scan your laptop's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a receiver. Language defaults to Auto (mixed Turkish and English), or can be fixed to Turkish or English.")
                     }
                 }
 
@@ -348,10 +362,12 @@ struct SettingsView: View {
             .onAppear {
                 baseURLText = settingsStore.baseURLString
                 tokenText = settingsStore.loadToken()
+                selectedLanguage = settingsStore.language
                 refreshPermissionState()
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
+                    selectedLanguage = settingsStore.language
                     refreshPermissionState()
                 } else if newPhase == .background {
                     micTest.stopAll()

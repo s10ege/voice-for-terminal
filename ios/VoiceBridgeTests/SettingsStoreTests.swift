@@ -125,6 +125,31 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(afterUpdate.pendingRecordingURL)
     }
 
+    func testLanguageDefaultsToAutoAndPersistsAcrossReloads() {
+        XCTAssertEqual(DictationLanguage.allCases, [.auto, .turkish, .english])
+        XCTAssertEqual(DictationLanguage.auto.displayName, "Auto")
+        XCTAssertEqual(DictationLanguage.turkish.displayName, "Turkish")
+        XCTAssertEqual(DictationLanguage.english.displayName, "English")
+        XCTAssertNil(DictationLanguage.auto.headerValue)
+        XCTAssertEqual(DictationLanguage.turkish.headerValue, "tr")
+        XCTAssertEqual(DictationLanguage.english.headerValue, "en")
+
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        XCTAssertEqual(store.language, .auto)
+
+        store.language = .turkish
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .turkish)
+
+        store.language = .english
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .english)
+
+        store.language = .auto
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .auto)
+
+        defaults.set("zz", forKey: "voicebridge.language")
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .auto)
+    }
+
     func testKeychainTokenStoreRoundTripsWithAfterFirstUnlockAccessibility() throws {
         let keychain = KeychainTokenStore(service: "VoiceBridgeTests.\(UUID().uuidString)", account: "token")
         defer { try? keychain.deleteToken() }

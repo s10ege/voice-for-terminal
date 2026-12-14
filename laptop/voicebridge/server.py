@@ -16,15 +16,22 @@ from urllib.parse import urlsplit
 
 from voicebridge.config import Config, ConfigError, load_config
 from voicebridge.paste import PasteError, paste_text, sanitize_for_paste
-from voicebridge.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
+from voicebridge.transcribe import (
+    AudioDecodeError,
+    TranscriptionError,
+    UnsupportedLanguageError,
+    WhisperTranscriber,
+    normalize_language_code,
+)
 
 
 logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
+LANGUAGE_HEADER = "X-VoiceBridge-Language"
 
 
 class Transcriber(Protocol):
-    def transcribe(self, audio_bytes: bytes) -> str: ...
+    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str: ...
 
 
 class _PayloadTooLarge(Exception):
@@ -95,6 +102,17 @@ class VoiceBridgeHandler(BaseHTTPRequestHandler):
             supplied.encode("latin-1"), self.server.token.encode("utf-8")
         )
 
+    def _parse_language_header(self) -> str | None:
+        values = self.headers.get_all(LANGUAGE_HEADER)
+        if not values:
+            return None
+        if len(values) > 1:
+            raise _BadRequest(f"multiple {LANGUAGE_HEADER} headers")
+        try:
+            return normalize_language_code(values[0])
+        except UnsupportedLanguageError as exc:
+            raise _BadRequest(f"unsupported {LANGUAGE_HEADER} value") from exc
+
     def _read_request_body(self) -> bytes:
         raw_length = self.headers.get("Content-Length")
         if raw_length is None:
@@ -133,6 +151,7 @@ class VoiceBridgeHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            language = self._parse_language_header()
             body = self._read_request_body()
         except _PayloadTooLarge as exc:
             self._send_json(
@@ -145,7 +164,13 @@ class VoiceBridgeHandler(BaseHTTPRequestHandler):
 
         started = time.perf_counter()
         try:
-            raw_text = self.server.transcriber.transcribe(body)
+            raw_text = self.server.transcriber.transcribe(body, language=language)
+        except UnsupportedLanguageError:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": f"unsupported {LANGUAGE_HEADER} value"},
+            )
+            return
         except AudioDecodeError as exc:
             logger.warning("Rejected undecodable audio (%d bytes): %s", len(body), exc)
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "undecodable audio"})
