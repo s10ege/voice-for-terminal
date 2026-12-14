@@ -581,7 +581,6 @@ main() {
         exit 2
         ;;
     esac
-    shift
   done
 
   run_install
