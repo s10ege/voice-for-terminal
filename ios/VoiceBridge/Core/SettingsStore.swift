@@ -78,6 +78,10 @@ final class SettingsStore: @unchecked Sendable {
               let scheme = components.scheme?.lowercased(),
               let host = components.host,
               !host.isEmpty,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
               scheme == "https" || (scheme == "http" && host.lowercased() == "localhost"),
               let url = components.url
         else {

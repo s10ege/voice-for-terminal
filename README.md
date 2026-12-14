@@ -67,7 +67,7 @@ flowchart LR
 ### Repository Layout
 
 - [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` and `voicebridge://pair` deep links, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
 ### Shared HTTP Contract
@@ -276,10 +276,10 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 ### Native iOS App
 
-The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voicebridge://dictate` for notification taps, `voicebridge://pair` for QR pairing via the iPhone Camera app, and an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
+The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voicebridge://dictate` for notification taps, scans the laptop's pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
-- Pairing the iPhone with `https://<laptop>.<tailnet>.ts.net` and your bearer token
+- Pairing the iPhone by scanning the laptop's pairing QR code, or by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually
 - Assigning VoiceBridge to the **Action Button**, **Lock Screen**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so recording works without unlocking
 

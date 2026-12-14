@@ -37,6 +37,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>VoiceBridge uses the camera only to read the pairing code shown on your laptop.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>VoiceBridge records your voice and uploads it to your configured laptop receiver for transcription.</string>
 	<key>NSSupportsLiveActivities</key>

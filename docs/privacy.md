@@ -16,6 +16,7 @@ VoiceBridge does not collect, track, sell, or share personal data, analytics, te
 ## Permissions
 
 - **Microphone:** Used only when you actively start dictation or run the Offline Mic Test.
+- **Camera:** Used only to read the pairing QR code shown on your laptop after you tap **Scan Pairing Code**. VoiceBridge does not save or upload camera images.
 - **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. After a successful upload, the Live Activity briefly shows a transcript preview. VoiceBridge marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
 
 ## Third-Party Services & Tracking

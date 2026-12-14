@@ -77,6 +77,18 @@ final class SettingsStoreTests: XCTestCase {
         )
     }
 
+    func testNormalizeBaseURLRejectsUserInfoQueryAndFragment() {
+        XCTAssertNil(SettingsStore.normalizeBaseURL("https://laptop.tailnet.ts.net@attacker.example"))
+        XCTAssertNil(SettingsStore.normalizeBaseURL("https://user:pass@laptop.tailnet.ts.net"))
+        XCTAssertNil(SettingsStore.normalizeBaseURL("https://laptop.tailnet.ts.net?next=attacker.example"))
+        XCTAssertNil(SettingsStore.normalizeBaseURL("https://laptop.tailnet.ts.net#attacker.example"))
+
+        XCTAssertEqual(
+            SettingsStore.normalizeBaseURL("https://laptop.tailnet.ts.net/receiver/")?.absoluteString,
+            "https://laptop.tailnet.ts.net/receiver"
+        )
+    }
+
     func testIsConfiguredRequiresValidBaseURLAndNonBlankToken() throws {
         let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
         XCTAssertFalse(store.isConfigured)

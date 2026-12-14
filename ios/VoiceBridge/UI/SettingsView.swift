@@ -16,10 +16,17 @@ struct SettingsView: View {
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var navigationPath = NavigationPath()
+    @State private var isScanningPairingCode = false
+    @State private var scannedPairingCode: String?
+    @State private var pendingPairing: PairingRequest?
+    @State private var pairingError: String?
 
     private enum Destination: Hashable {
         case setupGuide
     }
+
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> VoiceBridge, or enter the URL and token below."
+    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter the URL and token below."
 
     private var isConfigured: Bool {
         SettingsStore.normalizeBaseURL(baseURLText) != nil
@@ -47,6 +54,20 @@ struct SettingsView: View {
         NavigationStack(path: $navigationPath) {
             Form {
                 Section {
+                    Button {
+                        Task { await scanPairingCode() }
+                    } label: {
+                        Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                    }
+                    .accessibilityIdentifier("scanPairingCodeButton")
+
+                    if let pairingError {
+                        Label(pairingError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("pairingErrorLabel")
+                    }
+
                     TextField("https://laptop.tailnet.ts.net", text: $baseURLText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -91,7 +112,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Laptop Receiver")
                 } footer: {
-                    Text("Use your Tailscale HTTPS URL from `tailscale serve`. The token is stored in the iOS Keychain so dictation works while locked.")
+                    Text("Scan the pairing code shown on your laptop, or enter your Tailscale HTTPS URL from `tailscale serve` and the bearer token. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
 
                 Section {
@@ -146,7 +167,7 @@ struct SettingsView: View {
                     Text("Dictation")
                 } footer: {
                     if !isConfigured {
-                        Text("Enter your laptop URL and bearer token above to dictate, or use Offline Mic Test below without a receiver.")
+                        Text("Scan your laptop's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a receiver.")
                     }
                 }
 
@@ -355,21 +376,45 @@ struct SettingsView: View {
                 refreshPermissionState()
             }
         }
+        .sheet(isPresented: $isScanningPairingCode, onDismiss: handleScannedPairingCode) {
+            NavigationStack {
+                PairingScannerView { code in
+                    scannedPairingCode = code
+                    isScanningPairingCode = false
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .bottom) {
+                    Text("Point the camera at the pairing code on your laptop.")
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 24)
+                }
+                .navigationTitle("Scan Pairing Code")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            isScanningPairingCode = false
+                        }
+                    }
+                }
+            }
+        }
         .alert(
             "Pair with Laptop Receiver?",
             isPresented: Binding(
-                get: { coordinator.pendingPairingRequest != nil },
+                get: { pendingPairing != nil },
                 set: { isPresented in
                     if !isPresented {
-                        coordinator.cancelPendingPairing()
+                        pendingPairing = nil
                     }
                 }
             ),
-            presenting: coordinator.pendingPairingRequest
+            presenting: pendingPairing
         ) { request in
-            Button("Cancel", role: .cancel) {
-                coordinator.cancelPendingPairing()
-            }
+            Button("Cancel", role: .cancel) {}
             Button("Save & Test") {
                 Task { await confirmPairing(request) }
             }
@@ -413,6 +458,37 @@ struct SettingsView: View {
     private func toggleDictation() async {
         await coordinator.toggleDictationFromApp()
         refreshPermissionState()
+    }
+
+    private func scanPairingCode() async {
+        pairingError = nil
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            break
+        case .notDetermined:
+            guard await AVCaptureDevice.requestAccess(for: .video) else {
+                pairingError = Self.cameraDeniedMessage
+                return
+            }
+        default:
+            pairingError = Self.cameraDeniedMessage
+            return
+        }
+        guard PairingScannerView.isAvailable else {
+            pairingError = Self.scannerUnavailableMessage
+            return
+        }
+        isScanningPairingCode = true
+    }
+
+    private func handleScannedPairingCode() {
+        guard let code = scannedPairingCode else { return }
+        scannedPairingCode = nil
+        guard let request = PairingRequest.parse(code) else {
+            pairingError = PairingRequest.invalidCodeMessage
+            return
+        }
+        pendingPairing = request
     }
 
     private func confirmPairing(_ request: PairingRequest) async {

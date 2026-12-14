@@ -4,6 +4,16 @@ struct SetupGuideView: View {
     var body: some View {
         List {
             Section {
+                GuideStepRow(number: 1, text: "On your laptop, run voicebridge-pair to show the pairing QR code.")
+                GuideStepRow(number: 2, text: "In VoiceBridge, tap Scan Pairing Code and point the camera at the code.")
+                GuideStepRow(number: 3, text: "Check the server address, then tap Save & Test.")
+            } header: {
+                Label("Pair with Your Laptop", systemImage: "qrcode.viewfinder")
+            } footer: {
+                Text("Can't scan? Enter your laptop's https:// URL and bearer token manually under Laptop Receiver.")
+            }
+
+            Section {
                 GuideStepRow(number: 1, text: "Touch and hold your Lock Screen, tap Customize, then select Lock Screen.")
                 GuideStepRow(number: 2, text: "Tap - on a bottom corner control to free a slot, then tap +.")
                 GuideStepRow(number: 3, text: "Search for VoiceBridge, choose Dictate, and tap Done.")

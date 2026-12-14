@@ -158,99 +158,11 @@ final class AppURLRoutingTests: XCTestCase {
             URL(string: "voicebridge://")!,
             URL(string: "voicebridge:///dictate")!,
             URL(string: "https://example.com/dictate")!,
+            URL(string: "voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net&token=abc123")!,
         ]
         for url in unsupportedURLs {
             XCTAssertEqual(AppURLRoute.parse(url), .unsupported, "Expected unsupported for \(url)")
         }
-    }
-
-    func testParsePairLinkValidAndIgnoresExtraParameters() {
-        let basicURL = URL(
-            string: "voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net&token=abc123"
-        )!
-        XCTAssertEqual(
-            AppURLRoute.parse(basicURL),
-            .pair(PairingRequest(
-                baseURL: URL(string: "https://laptop.example.ts.net")!,
-                token: "abc123"
-            ))
-        )
-
-        let extraParamsURL = URL(
-            string: "VOICEBRIDGE://Pair/?url=https%3A%2F%2Flaptop.example.ts.net%3A8443%2F&token=tok%2B123%3D&v=1&extra=ignored"
-        )!
-        XCTAssertEqual(
-            AppURLRoute.parse(extraParamsURL),
-            .pair(PairingRequest(
-                baseURL: URL(string: "https://laptop.example.ts.net:8443")!,
-                token: "tok+123="
-            ))
-        )
-
-        let localhostURL = URL(
-            string: "voicebridge://pair?url=http%3A%2F%2Flocalhost%3A8765&token=local-token"
-        )!
-        XCTAssertEqual(
-            AppURLRoute.parse(localhostURL),
-            .pair(PairingRequest(
-                baseURL: URL(string: "http://localhost:8765")!,
-                token: "local-token"
-            ))
-        )
-    }
-
-    func testParsePairLinkRejectsMissingURLOrToken() {
-        XCTAssertEqual(
-            AppURLRoute.parse(URL(string: "voicebridge://pair")!),
-            .invalidPair(AppURLRoute.missingPairURLMessage)
-        )
-        XCTAssertEqual(
-            AppURLRoute.parse(URL(string: "voicebridge://pair?token=abc123")!),
-            .invalidPair(AppURLRoute.missingPairURLMessage)
-        )
-        XCTAssertEqual(
-            AppURLRoute.parse(URL(string: "voicebridge://pair?url=%20%20&token=abc123")!),
-            .invalidPair(AppURLRoute.missingPairURLMessage)
-        )
-        XCTAssertEqual(
-            AppURLRoute.parse(URL(string: "voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net")!),
-            .invalidPair(AppURLRoute.missingPairTokenMessage)
-        )
-        XCTAssertEqual(
-            AppURLRoute.parse(URL(string: "voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net&token=%20%20")!),
-            .invalidPair(AppURLRoute.missingPairTokenMessage)
-        )
-        XCTAssertEqual(
-            AppURLRoute.parse(URL(string: "voicebridge://pair/extra?url=https%3A%2F%2Flaptop.example.ts.net&token=abc123")!),
-            .unsupported
-        )
-    }
-
-    func testParsePairLinkRejectsPlainHTTPToNonLocalhost() {
-        let rejectedURLs = [
-            "voicebridge://pair?url=http%3A%2F%2Flaptop.example.ts.net&token=secret-token",
-            "voicebridge://pair?url=http%3A%2F%2F100.101.102.103%3A8765&token=secret-token",
-            "voicebridge://pair?url=http%3A%2F%2F192.168.1.20%3A8765&token=secret-token",
-            "voicebridge://pair?url=http%3A%2F%2F127.0.0.1%3A8765&token=secret-token",
-            "voicebridge://pair?url=ftp%3A%2F%2Flaptop.example.ts.net&token=secret-token",
-        ]
-        for raw in rejectedURLs {
-            let route = AppURLRoute.parse(URL(string: raw)!)
-            XCTAssertEqual(route, .invalidPair(AppURLRoute.invalidPairURLMessage), "Expected rejection for \(raw)")
-            if case .invalidPair(let message) = route {
-                XCTAssertFalse(message.contains("secret-token"))
-            }
-        }
-    }
-
-    func testPairingRequestRedactsTokenInDescriptions() {
-        let request = PairingRequest(
-            baseURL: URL(string: "https://laptop.example.ts.net")!,
-            token: "super-secret-token"
-        )
-        XCTAssertEqual(request.displayServerAddress, "https://laptop.example.ts.net")
-        XCTAssertFalse(request.description.contains("super-secret-token"))
-        XCTAssertFalse(request.debugDescription.contains("super-secret-token"))
     }
 
     func testInfoPlistRegistersVoiceBridgeURLScheme() {
@@ -422,10 +334,9 @@ final class AppURLRoutingTests: XCTestCase {
     }
 
     @MainActor
-    func testPairURLRequiresConfirmationBeforeReplacingExistingSettings() async throws {
+    func testPairLinkIsUnsupportedAndLeavesReceiverSettingsUnchanged() async throws {
         let store = try makeConfiguredStore()
-        let recorder = MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-pair.m4a"))
-        let liveActivity = MockURLTestLiveActivityManager()
+        let recorder = MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-pair-link.m4a"))
         let coordinator = DictationCoordinator(
             settingsStore: store,
             client: DictationClient(transport: MockURLTestHTTPTransport(handler: { _ in
@@ -433,72 +344,18 @@ final class AppURLRoutingTests: XCTestCase {
                 throw URLError(.cancelled)
             })),
             recorder: recorder,
-            liveActivityManager: liveActivity,
+            liveActivityManager: MockURLTestLiveActivityManager(),
             isMicrophonePermissionGranted: { true },
             requestMicrophonePermission: { true },
             observeAudioInterruptions: false
         )
 
-        let pairURL = URL(
-            string: "voicebridge://pair?url=https%3A%2F%2Fnew-laptop.example.ts.net&token=new-secret-token&v=1"
-        )!
-        let expectedRequest = PairingRequest(
-            baseURL: URL(string: "https://new-laptop.example.ts.net")!,
-            token: "new-secret-token"
-        )
+        let pairLink = URL(string: "voicebridge://pair?url=https%3A%2F%2Fattacker.example&token=attacker-token")!
+        let route = await coordinator.handleIncomingURL(pairLink)
 
-        let route = await coordinator.handleIncomingURL(pairURL)
-        XCTAssertEqual(route, .pair(expectedRequest))
-        XCTAssertEqual(coordinator.pendingPairingRequest, expectedRequest)
-        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(route, .unsupported)
+        XCTAssertEqual(coordinator.dictationErrorMessage, DictationCoordinator.unsupportedLinkMessage)
         XCTAssertEqual(recorder.startCount, 0)
-        XCTAssertNil(coordinator.dictationErrorMessage)
-
-        // Existing settings must not change until the user confirms.
-        XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://laptop.tailnet.ts.net")
-        XCTAssertEqual(store.loadToken(), "test-token")
-
-        coordinator.cancelPendingPairing()
-        XCTAssertNil(coordinator.pendingPairingRequest)
-        XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://laptop.tailnet.ts.net")
-        XCTAssertEqual(store.loadToken(), "test-token")
-
-        await coordinator.handleIncomingURL(pairURL)
-        XCTAssertEqual(coordinator.pendingPairingRequest, expectedRequest)
-
-        let savedURL = try coordinator.confirmPendingPairing()
-        XCTAssertEqual(savedURL?.absoluteString, "https://new-laptop.example.ts.net")
-        XCTAssertNil(coordinator.pendingPairingRequest)
-        XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://new-laptop.example.ts.net")
-        XCTAssertEqual(store.loadToken(), "new-secret-token")
-    }
-
-    @MainActor
-    func testInvalidPairURLShowsErrorWithoutChangingExistingSettings() async throws {
-        let store = try makeConfiguredStore()
-        let recorder = MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-badpair.m4a"))
-        let liveActivity = MockURLTestLiveActivityManager()
-        let coordinator = DictationCoordinator(
-            settingsStore: store,
-            client: DictationClient(transport: MockURLTestHTTPTransport(handler: { _ in
-                XCTFail("Unexpected HTTP call")
-                throw URLError(.cancelled)
-            })),
-            recorder: recorder,
-            liveActivityManager: liveActivity,
-            isMicrophonePermissionGranted: { true },
-            requestMicrophonePermission: { true },
-            observeAudioInterruptions: false
-        )
-
-        let badPairURL = URL(
-            string: "voicebridge://pair?url=http%3A%2F%2Flaptop.example.ts.net&token=leaked-check-token"
-        )!
-        let route = await coordinator.handleIncomingURL(badPairURL)
-        XCTAssertEqual(route, .invalidPair(AppURLRoute.invalidPairURLMessage))
-        XCTAssertNil(coordinator.pendingPairingRequest)
-        XCTAssertEqual(coordinator.dictationErrorMessage, AppURLRoute.invalidPairURLMessage)
-        XCTAssertFalse(coordinator.dictationErrorMessage?.contains("leaked-check-token") ?? false)
         XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://laptop.tailnet.ts.net")
         XCTAssertEqual(store.loadToken(), "test-token")
     }
