@@ -318,11 +318,7 @@ install_python_package() {
 
 generate_token() {
   local python_bin="$1"
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -hex 32
-  else
-    "$python_bin" -c 'import secrets; print(secrets.token_hex(32))' </dev/null
-  fi
+  "$python_bin" -c 'import secrets; print(secrets.token_hex(32))' </dev/null
 }
 
 ensure_config() {
@@ -559,12 +555,7 @@ run_install() {
   printf '\n'
 
   local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
-
-  if [[ -x "$pair_bin" ]]; then
-    "$pair_bin" --config "$config_file" </dev/null
-  else
-    "$venv_python" -m voicebridge.pair --config "$config_file" </dev/null
-  fi
+  "$pair_bin" --config "$config_file" </dev/null
 
   printf '\n'
   printf 'Config file : %s\n' "$config_file"

@@ -121,7 +121,6 @@ class InstallerHarness:
         self.set_nvidia(present=False)
         self.set_uv(enabled=True)
         self.set_python3(enabled=True)
-        self.set_openssl(enabled=True)
         self.set_systemctl()
         self.set_tailscale()
         self.set_sudo(passwordless=True)
@@ -155,21 +154,6 @@ class InstallerHarness:
             self.bin_dir / "nvidia-smi",
             f"#!/usr/bin/env bash\nexit {rc}\n",
         )
-
-    def set_openssl(self, *, enabled: bool) -> None:
-        self.remove_bin("openssl")
-        if enabled:
-            _write_exec(
-                self.bin_dir / "openssl",
-                f"""#!/usr/bin/env bash
-echo "openssl $*" >> "{self.log_file}"
-if [[ "$1" == "rand" && "$2" == "-hex" ]]; then
-  "{sys.executable}" -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "$3"
-  exit 0
-fi
-exit 1
-""",
-            )
 
     def set_uv(self, *, enabled: bool) -> None:
         self.remove_bin("uv")
@@ -588,10 +572,9 @@ def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
     )
 
 
-def test_fresh_install_falls_back_to_python3_venv_without_uv_or_openssl(tmp_path: Path) -> None:
+def test_fresh_install_falls_back_to_python3_venv_without_uv(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     h.set_uv(enabled=False)
-    h.set_openssl(enabled=False)
     h.set_paste_tool("wayland")
 
     res = h.run()

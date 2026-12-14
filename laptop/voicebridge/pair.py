@@ -98,9 +98,7 @@ def discover_tailscale_https_url(
     """Discover this laptop's Tailscale HTTPS base URL for the receiver."""
     tailscale_bin = which("tailscale")
     if not tailscale_bin:
-        raise PairError(
-            "Tailscale CLI was not found on PATH. Install Tailscale or pass --url https://<laptop>.<tailnet>.ts.net."
-        )
+        raise PairError("Tailscale CLI was not found on PATH. Install Tailscale and sign in.")
 
     target_url = _format_local_target(host, port)
 
@@ -122,8 +120,7 @@ def discover_tailscale_https_url(
 
     raise PairError(
         "Could not determine this laptop's Tailscale HTTPS URL. "
-        f"Ensure Tailscale is signed in and running (`tailscale serve --bg {target_url}`), "
-        "or pass --url https://<laptop>.<tailnet>.ts.net."
+        f"Ensure Tailscale is signed in and running (`tailscale serve --bg {target_url}`)."
     )
 
 
@@ -148,10 +145,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Path to config.toml (default: ~/.config/voicebridge/config.toml)",
     )
     parser.add_argument(
-        "--url",
-        help="Override receiver HTTPS base URL (default: auto-detected from Tailscale)",
-    )
-    parser.add_argument(
         "--show-token",
         action="store_true",
         help="Also print the raw bearer token in plain text for manual entry.",
@@ -173,11 +166,7 @@ def main(
     try:
         config = load_config(config_path=args.config)
         config.validate_for_server()
-        base_url = (
-            normalize_https_base_url(args.url)
-            if args.url
-            else discover_url(host=config.host, port=config.port)
-        )
+        base_url = discover_url(host=config.host, port=config.port)
         pairing_payload = build_pairing_payload(base_url, config.token)
         qr_text = render_terminal_qr(pairing_payload)
     except (ConfigError, PairError) as exc:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import io
 import json
 from pathlib import Path
@@ -177,9 +178,10 @@ def test_cli_show_token_prints_raw_token(tmp_path: Path) -> None:
     out = io.StringIO()
     err = io.StringIO()
     rc = pair.main(
-        ["--config", str(cfg), "--url", "https://laptop.example.ts.net", "--show-token"],
+        ["--config", str(cfg), "--show-token"],
         stdout=out,
         stderr=err,
+        discover_url=lambda **_kw: "https://laptop.example.ts.net",
     )
 
     assert rc == 0, err.getvalue()
@@ -188,18 +190,52 @@ def test_cli_show_token_prints_raw_token(tmp_path: Path) -> None:
     assert f"Bearer token: {secret_token}" in output
 
 
-def test_cli_fails_when_token_empty_or_url_invalid(tmp_path: Path) -> None:
+def test_cli_fails_when_token_empty_or_no_serve_route(tmp_path: Path) -> None:
     cfg = tmp_path / "config.toml"
     cfg.write_text('token = ""\n', encoding="utf-8")
 
     out = io.StringIO()
     err = io.StringIO()
-    rc = pair.main(["--config", str(cfg), "--url", "https://laptop.example.ts.net"], stdout=out, stderr=err)
+    rc = pair.main(
+        ["--config", str(cfg)],
+        stdout=out,
+        stderr=err,
+        discover_url=lambda **_kw: "https://laptop.example.ts.net",
+    )
     assert rc == 1
     assert "Bearer token" in err.getvalue()
 
-    cfg.write_text('token = "valid-token"\n', encoding="utf-8")
+    cfg.write_text('token = "valid-token"\nport = 8777\n', encoding="utf-8")
+
+    def no_route_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout="No serve config\n", stderr="")
+
     err2 = io.StringIO()
-    rc2 = pair.main(["--config", str(cfg), "--url", "http://laptop.example.ts.net"], stdout=out, stderr=err2)
+    rc2 = pair.main(
+        ["--config", str(cfg)],
+        stdout=out,
+        stderr=err2,
+        discover_url=functools.partial(
+            pair.discover_tailscale_https_url,
+            which=lambda _name: "/usr/bin/tailscale",
+            run=no_route_run,
+        ),
+    )
     assert rc2 == 1
-    assert "https://" in err2.getvalue()
+    assert "tailscale serve --bg http://127.0.0.1:8777" in err2.getvalue()
+    assert "--url" not in err2.getvalue()
+    assert out.getvalue() == ""
+
+
+def test_cli_rejects_url_override(tmp_path: Path) -> None:
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('token = "valid-token"\n', encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exc_info:
+        pair.main(
+            ["--config", str(cfg), "--url", "https://other.example.ts.net"],
+            stdout=io.StringIO(),
+            stderr=io.StringIO(),
+            discover_url=lambda **_kw: "https://laptop.example.ts.net",
+        )
+    assert exc_info.value.code == 2
