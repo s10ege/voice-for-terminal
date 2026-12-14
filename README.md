@@ -66,6 +66,7 @@ flowchart LR
 
 ### Repository Layout
 
+- [`install.sh`](install.sh) - One-line installer, upgrader, and uninstaller for the Linux laptop receiver.
 - [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
@@ -146,6 +147,31 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-
 
 ## Laptop Setup (Linux / Wayland / Hyprland)
 
+### Quick Install
+
+Run as your normal desktop user (not root):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash
+```
+
+The installer automates the manual steps below:
+
+- Checks prerequisites (Linux, Wayland session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
+- Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
+- Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
+- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and prints the HTTPS URL and bearer token to enter in the iPhone app.
+
+**Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voicebridge/config.toml`.
+
+**Uninstall:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash -s -- --uninstall
+```
+
+This stops and removes `voicebridge.service`, removes VoiceBridge's `tailscale serve` route, and removes `~/.local/share/voicebridge`, while keeping `~/.config/voicebridge/config.toml`. Pass `--uninstall --purge-config` to also remove `config.toml`.
+
 ### Prerequisites
 
 - Python 3.11+ (3.12 recommended) and [`uv`](https://docs.astral.sh/uv/) (or `pip` + `venv`)
@@ -153,7 +179,11 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-
 - Wayland paste tools: `omarchy-clipboard-paste-text` (built into Omarchy) **or** `wl-copy` (`wl-clipboard`) + `wtype`
 - Optional for GPU acceleration: NVIDIA driver (`libcuda.so.1`); CUDA runtime libraries (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) are installed inside the virtualenv with no system CUDA toolkit required.
 
-### 1. Install into a User Virtualenv
+### Manual Setup
+
+Prefer to run each step yourself instead of using [`install.sh`](install.sh)? Follow steps 1-4 below:
+
+#### 1. Install into a User Virtualenv
 
 ```bash
 git clone https://github.com/s10ege/voicebridge.git ~/.local/share/voicebridge
@@ -168,7 +198,7 @@ uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
   -e ~/.local/share/voicebridge/laptop
 ```
 
-### 2. Configure Outside the Repository
+#### 2. Configure Outside the Repository
 
 Secrets, tokens, and Tailscale hostnames never belong in git. Copy the example config to `~/.config/voicebridge/config.toml` and lock down its permissions:
 
@@ -192,7 +222,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
 - `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voicebridge://dictate"` to open the VoiceBridge iOS app and start recording. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
-### 3. Expose Over Tailscale HTTPS
+#### 3. Expose Over Tailscale HTTPS
 
 Front the localhost receiver with `tailscale serve` so iOS App Transport Security gets a valid Let's Encrypt certificate with zero ATS exceptions:
 
@@ -202,7 +232,7 @@ tailscale serve --bg http://127.0.0.1:8765
 
 Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Enter that base URL and your bearer token in the iPhone app settings, and tap Test Connection (`GET /health`).
 
-### 4. Run as a systemd User Service
+#### 4. Run as a systemd User Service
 
 Install the provided unit file from [`laptop/systemd/voicebridge.service`](laptop/systemd/voicebridge.service):
 

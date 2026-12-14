@@ -1,0 +1,856 @@
+"""Automated tests for the root install.sh script using isolated HOME and stubs."""
+
+from __future__ import annotations
+
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from voicebridge.config import load_config
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+INSTALL_SCRIPT = REPO_ROOT / "install.sh"
+
+# Real host coreutils safe to expose inside the isolated test PATH.
+CORE_BINARIES = (
+    "awk",
+    "bash",
+    "cat",
+    "chmod",
+    "cp",
+    "date",
+    "dirname",
+    "env",
+    "git",
+    "grep",
+    "head",
+    "id",
+    "ln",
+    "ls",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "rm",
+    "rmdir",
+    "sed",
+    "sh",
+    "sleep",
+    "tail",
+    "touch",
+    "tr",
+    "uname",
+)
+
+
+def _write_exec(path: Path, content: str) -> Path:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _create_local_origin_repo(tmp_path: Path) -> Path:
+    """Create a local git repo containing the files install.sh expects."""
+    origin = tmp_path / "origin-repo"
+    (origin / "laptop" / "systemd").mkdir(parents=True)
+    shutil.copy2(
+        REPO_ROOT / "laptop" / "config.example.toml",
+        origin / "laptop" / "config.example.toml",
+    )
+    shutil.copy2(
+        REPO_ROOT / "laptop" / "systemd" / "voicebridge.service",
+        origin / "laptop" / "systemd" / "voicebridge.service",
+    )
+    shutil.copy2(
+        REPO_ROOT / "laptop" / "pyproject.toml",
+        origin / "laptop" / "pyproject.toml",
+    )
+    (origin / "VERSION").write_text("1\n", encoding="utf-8")
+
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "init", "-b", "main", str(origin)], check=True, env=git_env, capture_output=True)
+    subprocess.run(["git", "-C", str(origin), "add", "."], check=True, env=git_env, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(origin), "commit", "-m", "initial"],
+        check=True,
+        env=git_env,
+        capture_output=True,
+    )
+    return origin
+
+
+class InstallerHarness:
+    """Isolated HOME, local origin repo, and stubbed system commands."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.tmp_path = tmp_path
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        self.bin_dir = tmp_path / "bin"
+        self.bin_dir.mkdir()
+        self.state_dir = tmp_path / "stub-state"
+        self.state_dir.mkdir()
+        self.log_file = self.state_dir / "calls.log"
+        self.origin = _create_local_origin_repo(tmp_path)
+
+        for name in CORE_BINARIES:
+            real = shutil.which(name)
+            if real:
+                (self.bin_dir / name).symlink_to(real)
+
+        # Default stubs for a healthy CPU-only Wayland + uv + Tailscale machine.
+        self.set_paste_tool("omarchy")
+        self.set_nvidia(present=False)
+        self.set_uv(enabled=True)
+        self.set_python3(enabled=True)
+        self.set_openssl(enabled=True)
+        self.set_systemctl()
+        self.set_tailscale()
+        self.set_sudo(passwordless=True)
+        self.set_curl(ok_after=1)
+
+    def remove_bin(self, name: str) -> None:
+        target = self.bin_dir / name
+        if target.exists() or target.is_symlink():
+            target.unlink()
+
+    def set_paste_tool(self, kind: str) -> None:
+        for name in ("omarchy-clipboard-paste-text", "wl-copy", "wtype"):
+            self.remove_bin(name)
+        if kind == "omarchy":
+            _write_exec(self.bin_dir / "omarchy-clipboard-paste-text", "#!/usr/bin/env bash\nexit 0\n")
+        elif kind == "wayland":
+            _write_exec(self.bin_dir / "wl-copy", "#!/usr/bin/env bash\nexit 0\n")
+            _write_exec(self.bin_dir / "wtype", "#!/usr/bin/env bash\nexit 0\n")
+        elif kind == "wl-copy-only":
+            _write_exec(self.bin_dir / "wl-copy", "#!/usr/bin/env bash\nexit 0\n")
+        elif kind == "wtype-only":
+            _write_exec(self.bin_dir / "wtype", "#!/usr/bin/env bash\nexit 0\n")
+        elif kind == "none":
+            pass
+        else:
+            raise ValueError(f"Unknown paste tool kind: {kind}")
+
+    def set_nvidia(self, *, present: bool) -> None:
+        rc = 0 if present else 1
+        _write_exec(
+            self.bin_dir / "nvidia-smi",
+            f"#!/usr/bin/env bash\nexit {rc}\n",
+        )
+
+    def set_openssl(self, *, enabled: bool) -> None:
+        self.remove_bin("openssl")
+        if enabled:
+            _write_exec(
+                self.bin_dir / "openssl",
+                f"""#!/usr/bin/env bash
+echo "openssl $*" >> "{self.log_file}"
+if [[ "$1" == "rand" && "$2" == "-hex" ]]; then
+  "{sys.executable}" -c 'import secrets, sys; print(secrets.token_hex(int(sys.argv[1])))' "$3"
+  exit 0
+fi
+exit 1
+""",
+            )
+
+    def set_uv(self, *, enabled: bool) -> None:
+        self.remove_bin("uv")
+        if not enabled:
+            return
+        _write_exec(
+            self.bin_dir / "uv",
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "uv $*" >> "{self.log_file}"
+case "${{1:-}}" in
+  venv)
+    venv_dir="${{@: -1}}"
+    mkdir -p "$venv_dir/bin"
+    ln -sf "{sys.executable}" "$venv_dir/bin/python"
+    ;;
+  pip)
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+""",
+        )
+
+    def set_python3(self, *, enabled: bool, fake_old_version: bool = False) -> None:
+        self.remove_bin("python3")
+        if not enabled:
+            return
+        if fake_old_version:
+            _write_exec(
+                self.bin_dir / "python3",
+                "#!/usr/bin/env bash\nexit 1\n",
+            )
+            return
+        _write_exec(
+            self.bin_dir / "python3",
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "venv" ]]; then
+  echo "python3 $*" >> "{self.log_file}"
+  venv_dir="$3"
+  mkdir -p "$venv_dir/bin"
+  cat > "$venv_dir/bin/python" <<'INNER'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
+  echo "venv-pip $*" >> "{self.log_file}"
+  exit 0
+fi
+exec "{sys.executable}" "$@"
+INNER
+  chmod +x "$venv_dir/bin/python"
+  exit 0
+fi
+exec "{sys.executable}" "$@"
+""",
+        )
+
+    def set_systemctl(
+        self,
+        *,
+        enabled: bool = True,
+        user_bus_ok: bool = True,
+        wayland_in_env: bool = True,
+        service_failed: bool = False,
+    ) -> None:
+        self.remove_bin("systemctl")
+        if not enabled:
+            return
+        show_env_rc = 0 if user_bus_ok else 1
+        show_env_out = "WAYLAND_DISPLAY=wayland-1" if wayland_in_env else "PATH=/usr/bin"
+        failed_rc = 0 if service_failed else 1
+        _write_exec(
+            self.bin_dir / "systemctl",
+            f"""#!/usr/bin/env bash
+echo "systemctl $*" >> "{self.log_file}"
+for arg in "$@"; do
+  case "$arg" in
+    show-environment)
+      if [[ {show_env_rc} -eq 0 ]]; then
+        printf '%s\\n' "{show_env_out}"
+      fi
+      exit {show_env_rc}
+      ;;
+    is-failed)
+      exit {failed_rc}
+      ;;
+  esac
+done
+exit 0
+""",
+        )
+
+    def set_sudo(self, *, enabled: bool = True, passwordless: bool = True) -> None:
+        self.remove_bin("sudo")
+        if not enabled:
+            return
+        n_rc = 0 if passwordless else 1
+        _write_exec(
+            self.bin_dir / "sudo",
+            f"""#!/usr/bin/env bash
+echo "sudo $*" >> "{self.log_file}"
+if [[ "${{1:-}}" == "-n" && "${{2:-}}" == "true" ]]; then
+  exit {n_rc}
+fi
+exec "$@"
+""",
+        )
+
+    def set_tailscale(
+        self,
+        *,
+        enabled: bool = True,
+        backend_state: str = "Running",
+        status_rc: int = 0,
+        dns_name: str = "test-laptop.example.ts.net.",
+        serve_mode: str = "ok",
+        initial_serve_target: str | None = None,
+    ) -> None:
+        """Configure stubbed tailscale behavior.
+
+        serve_mode:
+          - "ok": tailscale serve --bg succeeds immediately
+          - "needs-operator": fails until `tailscale set --operator=...` runs
+          - "https-disabled": fails with HTTPS certificates not enabled error
+        """
+        self.remove_bin("tailscale")
+        if not enabled:
+            return
+
+        op_flag = self.state_dir / "ts-operator-granted"
+        if op_flag.exists():
+            op_flag.unlink()
+
+        serve_target_file = self.state_dir / "ts-serve-target"
+        if initial_serve_target is not None:
+            serve_target_file.write_text(initial_serve_target, encoding="utf-8")
+        elif serve_target_file.exists():
+            serve_target_file.unlink()
+
+        status_payload = json.dumps(
+            {
+                "BackendState": backend_state,
+                "Self": {"DNSName": dns_name},
+            }
+        )
+        host_no_dot = dns_name.rstrip(".")
+
+        _write_exec(
+            self.bin_dir / "tailscale",
+            f"""#!/usr/bin/env bash
+set -euo pipefail
+echo "tailscale $*" >> "{self.log_file}"
+cmd="${{1:-}}"
+shift || true
+
+case "$cmd" in
+  status)
+    if [[ {status_rc} -ne 0 ]]; then
+      echo "failed to connect to local tailscaled" >&2
+      exit {status_rc}
+    fi
+    printf '%s\\n' '{status_payload}'
+    ;;
+  set)
+    for arg in "$@"; do
+      if [[ "$arg" == --operator=* ]]; then
+        touch "{op_flag}"
+        exit 0
+      fi
+    done
+    exit 0
+    ;;
+  serve)
+    sub="${{1:-}}"
+    if [[ "$sub" == "status" ]]; then
+      if [[ -f "{serve_target_file}" ]]; then
+        target="$(cat "{serve_target_file}")"
+        printf 'https://{host_no_dot} (tailnet only)\\n'
+        printf '|-- / proxy %s\\n' "$target"
+      else
+        printf 'No serve config\\n'
+      fi
+      exit 0
+    fi
+
+    if [[ "$*" == *" off" ]]; then
+      rm -f "{serve_target_file}"
+      exit 0
+    fi
+
+    if [[ "{serve_mode}" == "needs-operator" && ! -f "{op_flag}" ]]; then
+      cat >&2 <<'ERR'
+Access denied: serve config denied
+
+You can allow the current user to run `tailscale serve` without sudo by running:
+  sudo tailscale set --operator=$USER
+ERR
+      exit 1
+    fi
+
+    if [[ "{serve_mode}" == "https-disabled" ]]; then
+      cat >&2 <<'ERR'
+HTTPS is not enabled on your tailnet.
+Enable HTTPS certificates in the Tailscale admin console: https://login.tailscale.com/admin/dns
+ERR
+      exit 1
+    fi
+
+    target="${{@: -1}}"
+    printf '%s' "$target" > "{serve_target_file}"
+    printf 'Available within your tailnet:\\n\\nhttps://{host_no_dot}/\\n|-- proxy %s\\n' "$target"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+""",
+        )
+
+    def set_curl(self, *, ok_after: int = 1, use_real: bool = False) -> None:
+        self.remove_bin("curl")
+        if use_real:
+            real_curl = shutil.which("curl")
+            assert real_curl is not None
+            (self.bin_dir / "curl").symlink_to(real_curl)
+            return
+
+        counter_file = self.state_dir / "curl-count"
+        if counter_file.exists():
+            counter_file.unlink()
+
+        _write_exec(
+            self.bin_dir / "curl",
+            f"""#!/usr/bin/env bash
+echo "curl $*" >> "{self.log_file}"
+count=0
+if [[ -f "{counter_file}" ]]; then
+  count="$(cat "{counter_file}")"
+fi
+count=$((count + 1))
+printf '%s' "$count" > "{counter_file}"
+if [[ "{ok_after}" -gt 0 && "$count" -ge "{ok_after}" ]]; then
+  printf '{{"ok": true}}\\n'
+  exit 0
+fi
+exit 7
+""",
+        )
+
+    def run(
+        self,
+        args: list[str] | None = None,
+        *,
+        piped: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        env = {
+            "HOME": str(self.home),
+            "USER": "testuser",
+            "PATH": str(self.bin_dir),
+            "WAYLAND_DISPLAY": "wayland-1",
+            "XDG_SESSION_TYPE": "wayland",
+            "VOICEBRIDGE_REPO_URL": str(self.origin),
+            "VOICEBRIDGE_HEALTH_TIMEOUT": "5",
+            "VOICEBRIDGE_HEALTH_INTERVAL": "0",
+        }
+        if extra_env:
+            for key, value in extra_env.items():
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value
+
+        cli_args = args or []
+        if piped:
+            cmd = ["bash", "-s", "--", *cli_args] if cli_args else ["bash"]
+            return subprocess.run(
+                cmd,
+                input=INSTALL_SCRIPT.read_text(encoding="utf-8"),
+                text=True,
+                capture_output=True,
+                env=env,
+                start_new_session=True,
+                timeout=30,
+            )
+
+        return subprocess.run(
+            ["bash", str(INSTALL_SCRIPT), *cli_args],
+            text=True,
+            capture_output=True,
+            env=env,
+            start_new_session=True,
+            timeout=30,
+        )
+
+    def calls(self) -> list[str]:
+        if not self.log_file.exists():
+            return []
+        return self.log_file.read_text(encoding="utf-8").splitlines()
+
+
+def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(ok_after=3)
+
+    res = h.run(piped=True)
+    assert res.returncode == 0, res.stderr
+
+    install_dir = h.home / ".local" / "share" / "voicebridge"
+    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    unit_file = h.home / ".config" / "systemd" / "user" / "voicebridge.service"
+
+    assert (install_dir / ".git").is_dir()
+    assert config_file.is_file()
+    assert stat.S_IMODE(config_file.stat().st_mode) == 0o600
+
+    cfg = load_config(config_file)
+    cfg.validate_for_server()
+    assert len(cfg.token) == 64
+    assert cfg.host == "127.0.0.1"
+    assert cfg.port == 8765
+
+    assert unit_file.read_text(encoding="utf-8") == (
+        REPO_ROOT / "laptop" / "systemd" / "voicebridge.service"
+    ).read_text(encoding="utf-8")
+
+    calls = h.calls()
+    assert any(c == f"uv venv --python 3.12 {install_dir / '.venv'}" for c in calls)
+    assert any(
+        c == f"uv pip install --python {install_dir / '.venv' / 'bin' / 'python'} -e {install_dir / 'laptop'}"
+        for c in calls
+    )
+    assert not any("[cuda]" in c for c in calls)
+    assert not any(c.startswith("sudo ") for c in calls)
+    assert "systemctl --user daemon-reload" in calls
+    assert "systemctl --user enable voicebridge.service" in calls
+    assert "systemctl --user restart voicebridge.service" in calls
+    assert "tailscale serve --bg http://127.0.0.1:8765" in calls
+
+    assert "https://test-laptop.example.ts.net" in res.stdout
+    assert cfg.token in res.stdout
+
+
+def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_nvidia(present=True)
+
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+
+    install_dir = h.home / ".local" / "share" / "voicebridge"
+    calls = h.calls()
+    assert any(
+        c == f"uv pip install --python {install_dir / '.venv' / 'bin' / 'python'} -e {install_dir / 'laptop[cuda]'}"
+        for c in calls
+    )
+
+
+def test_fresh_install_falls_back_to_python3_venv_without_uv_or_openssl(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    h.set_openssl(enabled=False)
+    h.set_paste_tool("wayland")
+
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+
+    install_dir = h.home / ".local" / "share" / "voicebridge"
+    calls = h.calls()
+    assert any(c == f"python3 -m venv {install_dir / '.venv'}" for c in calls)
+    assert any(c == f"venv-pip -m pip install -e {install_dir / 'laptop'}" for c in calls)
+
+    cfg = load_config(h.home / ".config" / "voicebridge" / "config.toml")
+    cfg.validate_for_server()
+    assert len(cfg.token) == 64
+
+
+def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    first = h.run()
+    assert first.returncode == 0, first.stderr
+
+    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    custom_content = (
+        "# User custom comment\n"
+        'token = "existing-user-secret-token"\n'
+        'host = "127.0.0.1"\n'
+        "port = 8777\n"
+    )
+    config_file.write_text(custom_content, encoding="utf-8")
+    config_file.chmod(0o600)
+
+    # Push a new commit in the local origin repo so upgrade pulls it.
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(["git", "-C", str(h.origin), "add", "VERSION"], check=True, env=git_env)
+    subprocess.run(["git", "-C", str(h.origin), "commit", "-m", "v2"], check=True, env=git_env, capture_output=True)
+
+    h.log_file.unlink()
+    second = h.run()
+    assert second.returncode == 0, second.stderr
+
+    install_dir = h.home / ".local" / "share" / "voicebridge"
+    assert (install_dir / "VERSION").read_text(encoding="utf-8").strip() == "2"
+    assert config_file.read_text(encoding="utf-8") == custom_content
+
+    calls = h.calls()
+    assert "tailscale serve --bg http://127.0.0.1:8777" in calls
+    assert any("http://127.0.0.1:8777/health" in c for c in calls)
+    assert "systemctl --user restart voicebridge.service" in calls
+    assert "existing-user-secret-token" in second.stdout
+
+
+def test_existing_config_with_empty_token_fails_without_modifying_file(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    config_dir = h.home / ".config" / "voicebridge"
+    config_dir.mkdir(parents=True)
+    config_file = config_dir / "config.toml"
+    original = 'token = ""\nhost = "127.0.0.1"\nport = 8765\n'
+    config_file.write_text(original, encoding="utf-8")
+
+    res = h.run()
+    assert res.returncode != 0
+    assert "token" in res.stderr.lower()
+    assert config_file.read_text(encoding="utf-8") == original
+
+
+def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="needs-operator")
+
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+
+    assert "operator permission" in res.stdout.lower()
+    assert "sudo tailscale set --operator=testuser" in res.stdout
+    calls = h.calls()
+    assert "sudo tailscale set --operator=testuser" in calls
+    assert "tailscale set --operator=testuser" in calls
+    assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
+
+
+def test_tailscale_operator_permission_noninteractive_without_sudo_prints_fix(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="needs-operator")
+    h.set_sudo(enabled=True, passwordless=False)
+
+    res = h.run()
+    assert res.returncode != 0
+    assert "sudo tailscale set --operator=testuser" in res.stderr
+
+
+def test_tailscale_https_not_enabled_prints_clear_fix(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="https-disabled")
+
+    res = h.run()
+    assert res.returncode != 0
+    assert "https://login.tailscale.com/admin/dns" in res.stderr
+    assert "HTTPS Certificates" in res.stderr
+
+
+def test_health_check_fails_fast_when_systemd_service_failed(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(ok_after=0)
+    h.set_systemctl(service_failed=True)
+
+    res = h.run()
+    assert res.returncode != 0
+    assert "journalctl --user -u voicebridge.service" in res.stderr
+
+
+@pytest.mark.parametrize(
+    ("setup_case", "expected_snippet"),
+    [
+        ("no-wayland", "Wayland"),
+        ("no-paste", "wl-clipboard"),
+        ("wl-copy-only", "wtype"),
+        ("wtype-only", "wl-copy"),
+        ("no-python-or-uv", "Python 3.11+ or uv"),
+        ("no-tailscale", "https://tailscale.com/download/linux"),
+        ("tailscale-logged-out", "sudo tailscale up"),
+        ("tailscale-daemon-down", "tailscaled"),
+        ("non-linux", "requires Linux"),
+    ],
+)
+def test_prerequisite_failures_print_clear_fix_and_do_not_install(
+    tmp_path: Path,
+    setup_case: str,
+    expected_snippet: str,
+) -> None:
+    h = InstallerHarness(tmp_path)
+    extra_env: dict[str, str] = {}
+
+    if setup_case == "no-wayland":
+        extra_env = {"WAYLAND_DISPLAY": "", "XDG_SESSION_TYPE": "x11"}
+    elif setup_case == "no-paste":
+        h.set_paste_tool("none")
+    elif setup_case == "wl-copy-only":
+        h.set_paste_tool("wl-copy-only")
+    elif setup_case == "wtype-only":
+        h.set_paste_tool("wtype-only")
+    elif setup_case == "no-python-or-uv":
+        h.set_uv(enabled=False)
+        h.set_python3(enabled=True, fake_old_version=True)
+    elif setup_case == "no-tailscale":
+        h.set_tailscale(enabled=False)
+    elif setup_case == "tailscale-logged-out":
+        h.set_tailscale(backend_state="NeedsLogin")
+    elif setup_case == "tailscale-daemon-down":
+        h.set_tailscale(status_rc=1)
+    elif setup_case == "non-linux":
+        h.remove_bin("uname")
+        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho Darwin\n")
+
+    res = h.run(extra_env=extra_env)
+    assert res.returncode != 0
+    assert expected_snippet in res.stderr
+    assert not (h.home / ".local" / "share" / "voicebridge").exists()
+    assert not (h.home / ".config" / "voicebridge").exists()
+
+
+def test_uninstall_removes_service_route_and_install_dir_but_keeps_config(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+
+    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    saved_config = config_file.read_text(encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run(["--uninstall"], piped=True)
+    assert res.returncode == 0, res.stderr
+
+    assert not (h.home / ".local" / "share" / "voicebridge").exists()
+    assert not (h.home / ".config" / "systemd" / "user" / "voicebridge.service").exists()
+    assert config_file.read_text(encoding="utf-8") == saved_config
+
+    calls = h.calls()
+    assert "systemctl --user disable --now voicebridge.service" in calls
+    assert "systemctl --user daemon-reload" in calls
+    assert "tailscale serve --https=443 off" in calls
+    assert "Kept config" in res.stdout
+
+
+def test_uninstall_leaves_unrelated_tailscale_serve_route_unchanged(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    h.set_tailscale(initial_serve_target="http://127.0.0.1:3000")
+    h.log_file.unlink()
+
+    res = h.run(["--uninstall"])
+    assert res.returncode == 0, res.stderr
+    assert not any(" off" in c for c in h.calls())
+
+
+def test_uninstall_purge_config_removes_config(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+
+    res = h.run(["--uninstall", "--purge-config"])
+    assert res.returncode == 0, res.stderr
+    assert not (h.home / ".config" / "voicebridge").exists()
+
+
+def test_purge_config_without_uninstall_rejected(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    res = h.run(["--purge-config"])
+    assert res.returncode != 0
+    assert "--uninstall" in res.stderr
+
+
+def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_python3(enabled=False)
+
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+    assert "https://test-laptop.example.ts.net" in res.stdout
+
+
+def test_health_check_timeout_prints_journalctl_hint(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(ok_after=0)
+
+    res = h.run(extra_env={"VOICEBRIDGE_HEALTH_TIMEOUT": "0"})
+    assert res.returncode != 0
+    assert "Timed out" in res.stderr
+    assert "journalctl --user -u voicebridge.service" in res.stderr
+
+
+def test_uninstall_does_not_match_port_prefix_collision(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    h.set_tailscale(initial_serve_target="http://127.0.0.1:87650")
+    h.log_file.unlink()
+
+    res = h.run(["--uninstall"])
+    assert res.returncode == 0, res.stderr
+    assert not any(" off" in c for c in h.calls())
+
+
+def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+
+    install_dir = h.home / ".local" / "share" / "voicebridge"
+    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    saved_config = config_file.read_text(encoding="utf-8")
+
+    # Create a divergent local commit so git pull --ff-only fails.
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    (install_dir / "LOCAL_CHANGE").write_text("local\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(install_dir), "add", "LOCAL_CHANGE"], check=True, env=git_env)
+    subprocess.run(
+        ["git", "-C", str(install_dir), "commit", "-m", "local"],
+        check=True,
+        env=git_env,
+        capture_output=True,
+    )
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(h.origin), "add", "VERSION"], check=True, env=git_env)
+    subprocess.run(
+        ["git", "-C", str(h.origin), "commit", "-m", "upstream"],
+        check=True,
+        env=git_env,
+        capture_output=True,
+    )
+
+    res = h.run()
+    assert res.returncode != 0
+    assert "fast-forward" in res.stderr
+    assert config_file.read_text(encoding="utf-8") == saved_config
+
+
+def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                body = b'{"ok": true}'
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(HTTPStatus.NOT_FOUND)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HealthHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        h = InstallerHarness(tmp_path)
+        h.set_curl(use_real=True)
+        config_dir = h.home / ".config" / "voicebridge"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.toml").write_text(
+            f'token = "real-curl-test-token"\nhost = "127.0.0.1"\nport = {port}\n',
+            encoding="utf-8",
+        )
+
+        res = h.run()
+        assert res.returncode == 0, res.stderr
+        assert "real-curl-test-token" in res.stdout
+        assert "https://test-laptop.example.ts.net" in res.stdout
+    finally:
+        server.shutdown()
+        server.server_close()
