@@ -125,6 +125,49 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(afterUpdate.pendingRecordingURL)
     }
 
+    func testLanguageDefaultsToAutoAndPersistsAcrossReloads() {
+        XCTAssertEqual(DictationLanguage.allCases, [.auto, .turkish, .english])
+        XCTAssertEqual(DictationLanguage.auto.displayName, "Auto")
+        XCTAssertEqual(DictationLanguage.turkish.displayName, "Turkish")
+        XCTAssertEqual(DictationLanguage.english.displayName, "English")
+        XCTAssertNil(DictationLanguage.auto.headerValue)
+        XCTAssertEqual(DictationLanguage.turkish.headerValue, "tr")
+        XCTAssertEqual(DictationLanguage.english.headerValue, "en")
+
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        XCTAssertEqual(store.language, .auto)
+
+        store.language = .turkish
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .turkish)
+
+        store.language = .english
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .english)
+
+        store.language = .auto
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .auto)
+
+        defaults.set("zz", forKey: "voicebridge.language")
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .auto)
+    }
+
+    func testPendingRecordingLanguagePersistsAndClearsWithPendingRecording() {
+        let recordings = URL(fileURLWithPath: "/containers/APP/Recordings", isDirectory: true)
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
+        XCTAssertEqual(store.pendingRecordingLanguage, .auto)
+
+        store.pendingRecordingURL = recordings.appendingPathComponent("dictation-1.m4a")
+        store.pendingRecordingLanguage = .turkish
+
+        let reloaded = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
+        XCTAssertEqual(reloaded.pendingRecordingLanguage, .turkish)
+        XCTAssertEqual(reloaded.language, .auto)
+
+        reloaded.pendingRecordingURL = nil
+        let afterClear = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
+        XCTAssertNil(afterClear.pendingRecordingURL)
+        XCTAssertEqual(afterClear.pendingRecordingLanguage, .auto)
+    }
+
     func testKeychainTokenStoreRoundTripsWithAfterFirstUnlockAccessibility() throws {
         let keychain = KeychainTokenStore(service: "VoiceBridgeTests.\(UUID().uuidString)", account: "token")
         defer { try? keychain.deleteToken() }

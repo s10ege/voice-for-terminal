@@ -1,11 +1,44 @@
 import Foundation
 
-/// Persists base URL and pending-recording file name in UserDefaults
+enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case turkish = "tr"
+    case english = "en"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto:
+            return "Auto"
+        case .turkish:
+            return "Turkish"
+        case .english:
+            return "English"
+        }
+    }
+
+    /// ISO 639-1 code sent in `X-VoiceBridge-Language`, or `nil` for Auto (omit header).
+    var headerValue: String? {
+        switch self {
+        case .auto:
+            return nil
+        case .turkish:
+            return "tr"
+        case .english:
+            return "en"
+        }
+    }
+}
+
+/// Persists base URL, language choice, and pending-recording file name and language in UserDefaults
 /// and the bearer token in Keychain (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voicebridge.baseURL"
         static let pendingRecordingFileName = "voicebridge.pendingRecordingFileName"
+        static let language = "voicebridge.language"
+        static let pendingRecordingLanguage = "voicebridge.pendingRecordingLanguage"
     }
 
     static let shared = SettingsStore()
@@ -40,6 +73,16 @@ final class SettingsStore: @unchecked Sendable {
         Self.normalizeBaseURL(baseURLString)
     }
 
+    var language: DictationLanguage {
+        get { storedLanguage(forKey: Keys.language) }
+        set { storeLanguage(newValue, forKey: Keys.language) }
+    }
+
+    var pendingRecordingLanguage: DictationLanguage {
+        get { storedLanguage(forKey: Keys.pendingRecordingLanguage) }
+        set { storeLanguage(newValue, forKey: Keys.pendingRecordingLanguage) }
+    }
+
     var pendingRecordingURL: URL? {
         get {
             guard let fileName = userDefaults.string(forKey: Keys.pendingRecordingFileName), !fileName.isEmpty else {
@@ -52,7 +95,25 @@ final class SettingsStore: @unchecked Sendable {
                 userDefaults.set(url.lastPathComponent, forKey: Keys.pendingRecordingFileName)
             } else {
                 userDefaults.removeObject(forKey: Keys.pendingRecordingFileName)
+                userDefaults.removeObject(forKey: Keys.pendingRecordingLanguage)
             }
+        }
+    }
+
+    private func storedLanguage(forKey key: String) -> DictationLanguage {
+        guard let raw = userDefaults.string(forKey: key),
+              let parsed = DictationLanguage(rawValue: raw)
+        else {
+            return .auto
+        }
+        return parsed
+    }
+
+    private func storeLanguage(_ language: DictationLanguage, forKey key: String) {
+        if language == .auto {
+            userDefaults.removeObject(forKey: key)
+        } else {
+            userDefaults.set(language.rawValue, forKey: key)
         }
     }
 

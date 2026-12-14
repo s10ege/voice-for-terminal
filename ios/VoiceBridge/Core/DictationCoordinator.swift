@@ -57,6 +57,7 @@ final class DictationCoordinator: ObservableObject {
     private let liveActivityManager: LiveActivityManaging
     private let isMicrophonePermissionGranted: @MainActor () -> Bool
     private let requestMicrophonePermission: @MainActor () async -> Bool
+    private var pendingRecordingLanguage: DictationLanguage = .auto
     private var currentStartedAt: Date?
     private var isStarting = false
     private var uploadTask: Task<String, Error>?
@@ -84,6 +85,7 @@ final class DictationCoordinator: ObservableObject {
         if let stored = settingsStore.pendingRecordingURL,
            FileManager.default.fileExists(atPath: stored.path) {
             self.pendingRecordingURL = stored
+            self.pendingRecordingLanguage = settingsStore.pendingRecordingLanguage
         } else {
             settingsStore.pendingRecordingURL = nil
             self.pendingRecordingURL = nil
@@ -242,7 +244,12 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
-        await uploadFile(fileURL, startedAt: startedAt, updateLiveActivity: true)
+        await uploadFile(
+            fileURL,
+            language: settingsStore.language,
+            startedAt: startedAt,
+            updateLiveActivity: true
+        )
     }
 
     func retryPendingRecording() async {
@@ -253,7 +260,12 @@ final class DictationCoordinator: ObservableObject {
         }
         beginUploadBackgroundTask()
         defer { endUploadBackgroundTask() }
-        await uploadFile(fileURL, startedAt: Date(), updateLiveActivity: false)
+        await uploadFile(
+            fileURL,
+            language: pendingRecordingLanguage,
+            startedAt: Date(),
+            updateLiveActivity: false
+        )
     }
 
     func discardPendingRecording() {
@@ -284,11 +296,17 @@ final class DictationCoordinator: ObservableObject {
         await stopAndUpload()
     }
 
-    private func uploadFile(_ fileURL: URL, startedAt: Date, updateLiveActivity: Bool) async {
+    private func uploadFile(
+        _ fileURL: URL,
+        language: DictationLanguage,
+        startedAt: Date,
+        updateLiveActivity: Bool
+    ) async {
         settingsStore.pendingRecordingURL = fileURL
+        settingsStore.pendingRecordingLanguage = language
 
         guard let baseURL = settingsStore.resolvedBaseURL else {
-            keepFailedRecording(fileURL)
+            keepFailedRecording(fileURL, language: language)
             let message = DictationClientError.invalidBaseURL.localizedDescription
             lastStatusMessage = message
             if updateLiveActivity {
@@ -301,7 +319,12 @@ final class DictationCoordinator: ObservableObject {
         isUploading = true
 
         let request = Task {
-            try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: token)
+            try await client.uploadRecording(
+                at: fileURL,
+                baseURL: baseURL,
+                token: token,
+                language: language
+            )
         }
         uploadTask = request
         defer { uploadTask = nil }
@@ -314,8 +337,10 @@ final class DictationCoordinator: ObservableObject {
             let transcript = try await request.value
             if pendingRecordingURL == fileURL {
                 pendingRecordingURL = nil
+                pendingRecordingLanguage = .auto
             }
             settingsStore.pendingRecordingURL = pendingRecordingURL
+            settingsStore.pendingRecordingLanguage = pendingRecordingLanguage
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
             // Clear before ending the Live Activity so the UI never shows "Sending" next to the result.
             isUploading = false
@@ -323,7 +348,7 @@ final class DictationCoordinator: ObservableObject {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
         } catch {
-            keepFailedRecording(fileURL)
+            keepFailedRecording(fileURL, language: language)
             let message = error.localizedDescription
             lastStatusMessage = message
             isUploading = false
@@ -333,17 +358,20 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    private func keepFailedRecording(_ fileURL: URL) {
+    private func keepFailedRecording(_ fileURL: URL, language: DictationLanguage) {
         if let previous = pendingRecordingURL, previous != fileURL {
             try? FileManager.default.removeItem(at: previous)
         }
         settingsStore.pendingRecordingURL = fileURL
+        settingsStore.pendingRecordingLanguage = language
         pendingRecordingURL = fileURL
+        pendingRecordingLanguage = language
     }
 
     private func clearPendingRecordingReference() {
         settingsStore.pendingRecordingURL = nil
         pendingRecordingURL = nil
+        pendingRecordingLanguage = .auto
     }
 
     private func beginUploadBackgroundTask() {

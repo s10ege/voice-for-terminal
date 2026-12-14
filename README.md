@@ -75,11 +75,11 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB) | `200 {"text": "<transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB). Optional header `X-VoiceBridge-Language: tr` or `X-VoiceBridge-Language: en` overrides config `language` for that recording; omit it to use the server config default | `200 {"text": "<transcript>"}` |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
-- `400` - Empty body, missing/invalid `Content-Length`, or undecodable audio payload.
+- `400` - Empty body, missing/invalid `Content-Length`, undecodable audio payload, or an `X-VoiceBridge-Language` header other than `tr` or `en`.
 - `413` - Request body exceeds the 25 MB limit.
 - `503` - Whisper model initialization or transcription failure.
 

@@ -7,20 +7,26 @@ from contextlib import contextmanager
 import http.client
 import json
 import threading
+from types import SimpleNamespace
 from typing import Callable
 
+import faster_whisper
+import pytest
+
 from voicebridge.paste import PasteError
-from voicebridge.server import MAX_BODY_BYTES, VoiceBridgeServer
-from voicebridge.transcribe import AudioDecodeError, TranscriptionError
+from voicebridge.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceBridgeServer
+from voicebridge.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
 
 
 class StubTranscriber:
     def __init__(self, handler: Callable[[bytes], str]) -> None:
         self._handler = handler
         self.received: list[bytes] = []
+        self.received_languages: list[str | None] = []
 
-    def transcribe(self, audio_bytes: bytes) -> str:
+    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
         self.received.append(audio_bytes)
+        self.received_languages.append(language)
         return self._handler(audio_bytes)
 
 
@@ -280,3 +286,201 @@ def test_dictate_rejects_chunked_body_without_content_length() -> None:
         assert "error" in payload
         assert stub.received == []
         assert pasted == []
+
+
+def test_dictate_without_language_header_passes_none() -> None:
+    with running_server(transcribe_fn=lambda _b: "merhaba") as (addr, stub, pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=b"m4a-payload",
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
+        )
+        assert status == 200
+        assert payload == {"text": "merhaba"}
+        assert stub.received_languages == [None]
+        assert pasted == ["merhaba"]
+
+
+@pytest.mark.parametrize(
+    ("header_name", "header_value", "expected_lang"),
+    [
+        (LANGUAGE_HEADER, "tr", "tr"),
+        (LANGUAGE_HEADER, "en", "en"),
+        ("x-voicebridge-language", "tr", "tr"),
+        (LANGUAGE_HEADER, " en ", "en"),
+    ],
+)
+def test_dictate_accepts_valid_language_header(
+    header_name: str, header_value: str, expected_lang: str
+) -> None:
+    with running_server(transcribe_fn=lambda _b: "hello") as (addr, stub, pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=b"m4a-payload",
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "audio/mp4",
+                header_name: header_value,
+            },
+        )
+        assert status == 200
+        assert payload == {"text": "hello"}
+        assert stub.received_languages == [expected_lang]
+        assert pasted == ["hello"]
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        "",
+        "   ",
+        "xx",
+        "auto",
+        "TR",
+        "En",
+        "de",
+        "yue",
+        "turkish",
+        "english",
+        "tr-TR",
+        "en_US",
+        "tr, en",
+        "türkçe".encode("utf-8"),
+    ],
+)
+def test_dictate_rejects_invalid_language_header_with_400_and_no_paste(
+    bad_value: str | bytes,
+) -> None:
+    with running_server(transcribe_fn=lambda _b: "should not paste") as (addr, stub, pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=b"m4a-payload",
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "audio/mp4",
+                LANGUAGE_HEADER: bad_value,
+            },
+        )
+        assert status == 400
+        assert "error" in payload
+        assert LANGUAGE_HEADER in str(payload["error"])
+        assert stub.received == []
+        assert stub.received_languages == []
+        assert pasted == []
+
+
+def test_dictate_rejects_duplicate_language_headers_with_400_and_no_paste() -> None:
+    with running_server(transcribe_fn=lambda _b: "should not paste") as (addr, stub, pasted):
+        body = b"m4a-payload"
+        conn = http.client.HTTPConnection(addr[0], addr[1], timeout=5)
+        try:
+            conn.putrequest("POST", "/dictate")
+            conn.putheader("Authorization", "Bearer test-secret")
+            conn.putheader("Content-Type", "audio/mp4")
+            conn.putheader("Content-Length", str(len(body)))
+            conn.putheader(LANGUAGE_HEADER, "tr")
+            conn.putheader(LANGUAGE_HEADER, "en")
+            conn.endheaders(body)
+            resp = conn.getresponse()
+            payload = json.loads(resp.read().decode("utf-8"))
+        finally:
+            conn.close()
+
+        assert resp.status == 400
+        assert "error" in payload
+        assert stub.received == []
+        assert pasted == []
+
+
+def test_dictate_language_header_overrides_transcriber_config_language(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from voicebridge.client import encode_pcm16_to_m4a
+
+    seen_languages: list[str | None] = []
+    pasted: list[str] = []
+
+    class FakeWhisperModel:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def transcribe(self, audio: object, **kwargs: object):
+            lang = kwargs.get("language")
+            seen_languages.append(lang if isinstance(lang, str) or lang is None else str(lang))
+            info = SimpleNamespace(duration=0.5, language=lang or "tr", language_probability=1.0)
+            return iter([SimpleNamespace(text=f"ok-{lang}")]), info
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
+    transcriber = WhisperTranscriber("large-v3-turbo", device="cpu", language="tr")
+
+    def stub_paster(text: str) -> str:
+        pasted.append(text)
+        return "stub"
+
+    server = VoiceBridgeServer(
+        ("127.0.0.1", 0),
+        token="test-secret",
+        transcriber=transcriber,
+        paste_enabled=True,
+        paster=stub_paster,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        addr = (str(host), int(port))
+        audio = encode_pcm16_to_m4a(b"\x00\x00" * 8000)
+
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=audio,
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "audio/mp4",
+                LANGUAGE_HEADER: "en",
+            },
+        )
+        assert status == 200
+        assert payload == {"text": "ok-en"}
+
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=audio,
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "audio/mp4",
+            },
+        )
+        assert status == 200
+        assert payload == {"text": "ok-tr"}
+
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=audio,
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "audio/mp4",
+                LANGUAGE_HEADER: "invalid-lang",
+            },
+        )
+        assert status == 400
+        assert "error" in payload
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert seen_languages == ["en", "tr"]
+    assert pasted == ["ok-en", "ok-tr"]

@@ -10,7 +10,7 @@ VoiceBridge does not collect, track, sell, or share personal data, analytics, te
 
 ## Local Data Stored on Your Device
 
-- **Receiver URL and Pending Recording Filename:** Stored locally on your iPhone in `UserDefaults`.
+- **Receiver URL, Language Choice, and Pending Recording Details:** Stored locally on your iPhone in `UserDefaults`. Pending recording details are the file name of a recording kept after a failed upload and the language chosen when it was recorded.
 - **Bearer Token:** Stored locally in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlock`) so Lock Screen dictation can authenticate while the device is locked.
 
 ## Permissions
