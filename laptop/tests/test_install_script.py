@@ -316,6 +316,8 @@ exec "$@"
         status_rc: int = 0,
         dns_name: str = "test-laptop.example.ts.net.",
         serve_mode: str = "ok",
+        serve_config: dict | None = None,
+        operator_serve_config: dict | None = None,
     ) -> None:
         """Configure stubbed tailscale behavior.
 
@@ -342,9 +344,10 @@ exec "$@"
         if self.serve_enabled_flag.exists():
             self.serve_enabled_flag.unlink()
 
-        serve_target_file = self.state_dir / "ts-serve-target"
-        if serve_target_file.exists():
-            serve_target_file.unlink()
+        self.serve_config_file = self.state_dir / "ts-serve-config.json"
+        self.serve_config_file.write_text(json.dumps(serve_config or {}), encoding="utf-8")
+        operator_config_file = self.state_dir / "ts-operator-config.json"
+        operator_config_file.write_text(json.dumps(operator_serve_config), encoding="utf-8")
 
         status_payload = json.dumps(
             {
@@ -374,6 +377,9 @@ case "$cmd" in
     for arg in "$@"; do
       if [[ "$arg" == --operator=* ]]; then
         touch "{op_flag}"
+        if [[ '{operator_serve_config is not None}' == True ]]; then
+          cp "{operator_config_file}" "{self.serve_config_file}"
+        fi
         exit 0
       fi
     done
@@ -382,13 +388,32 @@ case "$cmd" in
   serve)
     sub="${{1:-}}"
     if [[ "$sub" == "status" ]]; then
-      if [[ -f "{serve_target_file}" ]]; then
-        target="$(cat "{serve_target_file}")"
-        printf 'https://{host_no_dot} (tailnet only)\\n'
-        printf '|-- / proxy %s\\n' "$target"
-      else
-        printf 'No serve config\\n'
+      if [[ "{serve_mode}" == "status-error" ]]; then
+        echo 'failed to read serve config' >&2
+        exit 1
       fi
+      if [[ "${{2:-}}" == "--json" ]]; then
+        if [[ "{serve_mode}" == "status-invalid" ]]; then
+          echo 'invalid JSON'
+        else
+          cat "{self.serve_config_file}"
+        fi
+        exit 0
+      fi
+      "{sys.executable}" - "{self.serve_config_file}" <<'STATUS'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+for scope in [config, *config.get("Foreground", {{}}).values()]:
+    for host_port, web in scope.get("Web", {{}}).items():
+        host, port = host_port.rsplit(":", 1)
+        suffix = "" if port == "443" else f":{{port}}"
+        print(f"https://{{host}}{{suffix}} (tailnet only)")
+        for path, handler in web["Handlers"].items():
+            print(f"|-- {{path}} proxy {{handler.get('Proxy', '')}}")
+STATUS
       exit 0
     fi
 
@@ -424,7 +449,19 @@ ERR
     fi
 
     target="${{@: -1}}"
-    printf '%s' "$target" > "{serve_target_file}"
+    "{sys.executable}" - "{self.serve_config_file}" "$target" <<'SAVE'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+config.setdefault("TCP", {{}})["443"] = {{"HTTPS": True}}
+web = config.setdefault("Web", {{}}).setdefault("{host_no_dot}:443", {{"Handlers": {{}}}})
+web["Handlers"]["/"] = {{"Proxy": sys.argv[2]}}
+config.get("AllowFunnel", {{}}).pop("{host_no_dot}:443", None)
+with open(sys.argv[1], "w") as f:
+    json.dump(config, f)
+SAVE
     printf 'Available within your tailnet:\\n\\nhttps://{host_no_dot}/\\n|-- proxy %s\\n' "$target"
     ;;
   *)
@@ -601,10 +638,8 @@ def test_fresh_install_falls_back_to_python3_venv_without_uv(tmp_path: Path) -> 
 
 def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
-    first = h.run()
-    assert first.returncode == 0, first.stderr
-
     config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    config_file.parent.mkdir(parents=True)
     custom_content = (
         "# User custom comment\n"
         'token = "existing-user-secret-token"\n'
@@ -613,6 +648,8 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
     )
     config_file.write_text(custom_content, encoding="utf-8")
     config_file.chmod(0o600)
+    first = h.run()
+    assert first.returncode == 0, first.stderr
 
     # Push a new commit in the local origin repo so upgrade pulls it.
     (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
@@ -635,7 +672,7 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
     assert config_file.read_text(encoding="utf-8") == custom_content
 
     calls = h.calls()
-    assert "tailscale serve --bg http://127.0.0.1:8777" in calls
+    assert not any(c.startswith("tailscale serve --bg") for c in calls)
     assert any("http://127.0.0.1:8777/health" in c for c in calls)
     assert "systemctl --user restart voicebridge.service" in calls
     assert "Receiver URL: https://test-laptop.example.ts.net" in second.stdout
@@ -671,6 +708,153 @@ def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path)
     assert "sudo tailscale set --operator=testuser" in calls
     assert "tailscale set --operator=testuser" in calls
     assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
+    assert calls.count("tailscale serve status --json") == 2
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        {"Proxy": "http://127.0.0.1:3000"},
+        {"Proxy": "http://127.0.0.1:87650"},
+        {"Proxy": "http://127.0.0.1:8777"},
+        {"Path": "/srv/other-app"},
+        {"Text": "another application"},
+    ],
+)
+@pytest.mark.parametrize("foreground", [False, True])
+def test_tailscale_conflicting_root_is_preserved(
+    tmp_path: Path, handler: dict, foreground: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    config = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {"test-laptop.example.ts.net:443": {"Handlers": {"/": handler}}},
+    }
+    if foreground:
+        config = {"Foreground": {"session": config}}
+    h.set_tailscale(serve_config=config)
+
+    res = h.run(piped=True)
+
+    assert res.returncode != 0
+    assert "already" in res.stderr
+    assert "tailscale serve --bg --https=443 --set-path=/ http://127.0.0.1:8765" in res.stderr
+    assert json.loads(h.serve_config_file.read_text()) == config
+    assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+
+
+@pytest.mark.parametrize("foreground", [False, True])
+def test_tailscale_matching_root_is_left_untouched(tmp_path: Path, foreground: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    config = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {
+            "test-laptop.example.ts.net:443": {
+                "Handlers": {
+                    "/": {"Proxy": "http://127.0.0.1:8765"},
+                    "/other": {"Proxy": "http://127.0.0.1:3000"},
+                }
+            }
+        },
+        "AllowFunnel": {"test-laptop.example.ts.net:443": True},
+    }
+    if foreground:
+        config = {"Foreground": {"session": config}}
+    h.set_tailscale(serve_config=config)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+    assert json.loads(h.serve_config_file.read_text()) == config
+    assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+
+
+def test_tailscale_adds_root_without_changing_other_paths_or_ports(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    config = {
+        "TCP": {"443": {"HTTPS": True}, "8443": {"HTTPS": True}},
+        "Web": {
+            "test-laptop.example.ts.net:443": {
+                "Handlers": {"/other": {"Proxy": "http://127.0.0.1:8765"}}
+            },
+            "test-laptop.example.ts.net:8443": {
+                "Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}
+            },
+        },
+    }
+    h.set_tailscale(serve_config=config)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    config["Web"]["test-laptop.example.ts.net:443"]["Handlers"]["/"] = {
+        "Proxy": "http://127.0.0.1:8765"
+    }
+    assert json.loads(h.serve_config_file.read_text()) == config
+    assert h.calls().count("tailscale serve --bg http://127.0.0.1:8765") == 1
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_tailscale_rechecks_root_after_operator_grant(tmp_path: Path, matching: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    config = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {
+            "test-laptop.example.ts.net:443": {
+                "Handlers": {
+                    "/": {"Proxy": "http://127.0.0.1:8765" if matching else "http://127.0.0.1:3000"}
+                }
+            }
+        },
+    }
+    h.set_tailscale(serve_mode="needs-operator", operator_serve_config=config)
+
+    res = h.run()
+
+    assert (res.returncode == 0) is matching, res.stderr
+    assert json.loads(h.serve_config_file.read_text()) == config
+    assert h.calls().count("tailscale serve --bg http://127.0.0.1:8765") == 1
+    assert h.calls().count("tailscale serve status --json") == 2
+
+
+@pytest.mark.parametrize("mode", ["status-error", "status-invalid"])
+def test_tailscale_unreadable_config_prevents_route_changes(tmp_path: Path, mode: str) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode=mode)
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "serve status" in res.stderr
+    assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"TCP": {"443": {"HTTP": True}}},
+        {"TCP": {"443": {"TCPForward": "127.0.0.1:3000"}}},
+        {
+            "TCP": {"443": {"HTTPS": True}},
+            "Web": {
+                "test-laptop.example.ts.net:443": {
+                    "Handlers": {"/other": {"Proxy": "http://127.0.0.1:3000"}}
+                }
+            },
+            "AllowFunnel": {"test-laptop.example.ts.net:443": True},
+        },
+    ],
+)
+def test_tailscale_preserves_other_port_443_settings(tmp_path: Path, config: dict) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_config=config)
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert json.loads(h.serve_config_file.read_text()) == config
+    assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
 
 
 def test_tailscale_operator_permission_noninteractive_without_sudo_prints_fix(tmp_path: Path) -> None:

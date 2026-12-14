@@ -161,6 +161,7 @@ The installer automates the manual steps below:
 - Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
 - Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
+- Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
 
 To pair, open VoiceBridge on your iPhone, tap **Scan pairing code**, scan the terminal QR code, and confirm to save the server URL and bearer token. To pair another iPhone later, run:
 
@@ -178,13 +179,15 @@ To print the raw bearer token in plain text for manual entry, pass `--show-token
 
 ### Uninstall
 
-Stop and remove the systemd user service, turn off the receiver's `tailscale serve` route (on HTTPS port 443, as set up by the installer), and remove the install directory:
+Check `tailscale serve status` first. Only run the route-removal command below if HTTPS port 443's `/` handler still proxies to your receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+
+Stop and remove the systemd user service, remove the verified receiver route, and remove the install directory:
 
 ```bash
 systemctl --user disable --now voicebridge.service
 rm -f ~/.config/systemd/user/voicebridge.service
 systemctl --user daemon-reload
-tailscale serve --https=443 off
+tailscale serve --https=443 --set-path=/ off
 rm -rf ~/.local/share/voicebridge
 ```
 

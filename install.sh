@@ -392,27 +392,91 @@ tee_to_stderr() {
   done
 }
 
+check_tailscale_root() {
+  local python_bin="$1"
+  local local_url="$2"
+
+  "$python_bin" - "$local_url" <<'PY'
+import json
+import subprocess
+import sys
+
+target = sys.argv[1]
+try:
+    status = subprocess.run(
+        ["tailscale", "serve", "status", "--json"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True,
+    )
+    config = json.loads(status.stdout) or {}
+except (OSError, subprocess.SubprocessError, ValueError) as exc:
+    sys.exit(f"[voicebridge] ERROR: Cannot read tailscale serve status --json: {exc}")
+
+
+def refuse(reason):
+    sys.exit(
+        f"[voicebridge] ERROR: Tailscale port 443 already {reason}. No Serve configuration was changed. "
+        f"To replace it yourself, run: tailscale serve --bg --https=443 --set-path=/ {target}"
+    )
+
+
+scopes = [config, *config.get("Foreground", {}).values()]
+existing = False
+for scope in scopes:
+    listener = scope.get("TCP", {}).get("443")
+    if listener and not listener.get("HTTPS"):
+        sys.exit(
+            "[voicebridge] ERROR: Tailscale port 443 already has a different listener. "
+            "Inspect it with tailscale serve status before configuring VoiceBridge. "
+            "No Serve configuration was changed."
+        )
+    for host_port, web in scope.get("Web", {}).items():
+        if not host_port.endswith(":443"):
+            continue
+        handlers = web.get("Handlers", {})
+        if "/" in handlers:
+            if handlers["/"].get("Proxy") != target:
+                refuse("has a root handler for another application")
+            existing = True
+
+if not existing:
+    for scope in scopes:
+        if any(hp.endswith(":443") and enabled for hp, enabled in scope.get("AllowFunnel", {}).items()):
+            refuse("has Funnel enabled for other handlers")
+print("existing" if existing else "missing")
+PY
+}
+
 configure_tailscale_serve() {
   local local_url="$1"
+  local python_bin="$2"
   local serve_out=""
   local serve_rc=0
+  local root_state
+  local attempt
 
   info "Exposing $local_url over Tailscale HTTPS..."
 
-  set +e
-  serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee_to_stderr)"
-  serve_rc=$?
-  set -e
-
-  if [[ "$serve_rc" -ne 0 ]] && is_tailscale_operator_error "$serve_out"; then
-    if ! grant_tailscale_operator; then
+  for attempt in 1 2; do
+    if ! root_state="$(check_tailscale_root "$python_bin" "$local_url")"; then
       exit 1
     fi
+    if [[ "$root_state" == "existing" ]]; then
+      return 0
+    fi
+
     set +e
     serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee_to_stderr)"
     serve_rc=$?
     set -e
-  fi
+
+    if [[ "$attempt" -eq 1 && "$serve_rc" -ne 0 ]] && is_tailscale_operator_error "$serve_out"; then
+      if ! grant_tailscale_operator; then
+        exit 1
+      fi
+    else
+      break
+    fi
+  done
 
   if [[ "$serve_rc" -ne 0 ]]; then
     if is_tailscale_https_error "$serve_out"; then
@@ -483,7 +547,7 @@ run_install() {
 
   install_systemd_service "$install_dir" "$systemd_dir"
 
-  configure_tailscale_serve "$local_url"
+  configure_tailscale_serve "$local_url" "$venv_python"
 
   local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
   wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
