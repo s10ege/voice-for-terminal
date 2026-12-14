@@ -15,6 +15,7 @@ from voicebridge.notify import NotifyError, main, send_speak_now
     "click_url",
     [
         "",
+        "voicebridge://dictate",
         "shortcuts://run-shortcut?name=VoiceBridge",
         "shortcuts://run-shortcut?name=VoiceBridge&input=text&text=tr,en;x",
     ],

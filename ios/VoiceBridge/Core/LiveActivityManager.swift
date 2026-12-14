@@ -1,9 +1,19 @@
 import ActivityKit
 import Foundation
 
+@MainActor
+protocol LiveActivityManaging: AnyObject {
+    var areActivitiesEnabled: Bool { get }
+    func startListening(startedAt: Date) async throws
+    func updateUploading(startedAt: Date) async
+    func finishSent(startedAt: Date, preview: String) async
+    func finishFailed(startedAt: Date, message: String) async
+    func endImmediately() async
+}
+
 /// Manages the mandatory Live Activity required by `AudioRecordingIntent`.
 @MainActor
-final class LiveActivityManager {
+final class LiveActivityManager: LiveActivityManaging {
     private var currentActivity: Activity<DictationActivityAttributes>?
 
     var areActivitiesEnabled: Bool {

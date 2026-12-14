@@ -15,7 +15,17 @@ struct SettingsView: View {
     @State private var saveError: String?
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
-    @State private var dictationError: String?
+    @State private var navigationPath = NavigationPath()
+    @State private var isScanningPairingCode = false
+    @State private var scannedPairingCode: String?
+    @State private var pairingError: String?
+
+    private enum Destination: Hashable {
+        case setupGuide
+    }
+
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> VoiceBridge, or enter the URL and token below."
+    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter the URL and token below."
 
     private var isConfigured: Bool {
         SettingsStore.normalizeBaseURL(baseURLText) != nil
@@ -40,21 +50,37 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             Form {
                 Section {
+                    Button {
+                        Task { await scanPairingCode() }
+                    } label: {
+                        Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                    }
+                    .accessibilityIdentifier("scanPairingCodeButton")
+
+                    if let pairingError {
+                        Label(pairingError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("pairingErrorLabel")
+                    }
+
                     TextField("https://laptop.tailnet.ts.net", text: $baseURLText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onChange(of: baseURLText) { _, newValue in
                             settingsStore.baseURLString = newValue
+                            pairingError = nil
                         }
 
                     SecureField("Bearer token", text: $tokenText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onChange(of: tokenText) { _, newValue in
+                            pairingError = nil
                             do {
                                 try settingsStore.saveToken(newValue)
                                 saveError = nil
@@ -87,7 +113,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Laptop Receiver")
                 } footer: {
-                    Text("Use your Tailscale HTTPS URL from `tailscale serve`. The token is stored in the iOS Keychain so dictation works while locked.")
+                    Text("Scan the pairing code shown on your laptop, or enter your Tailscale HTTPS URL from `tailscale serve` and the bearer token. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
 
                 Section {
@@ -132,7 +158,7 @@ struct SettingsView: View {
                             .accessibilityIdentifier("dictationStatusLabel")
                     }
 
-                    if let dictationError {
+                    if let dictationError = coordinator.dictationErrorMessage {
                         Label(dictationError, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
                             .foregroundStyle(.red)
@@ -142,7 +168,7 @@ struct SettingsView: View {
                     Text("Dictation")
                 } footer: {
                     if !isConfigured {
-                        Text("Enter your laptop URL and bearer token above to dictate, or use Offline Mic Test below without a receiver.")
+                        Text("Scan your laptop's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a receiver.")
                     }
                 }
 
@@ -296,9 +322,7 @@ struct SettingsView: View {
                 }
 
                 Section("Setup & Help") {
-                    NavigationLink {
-                        SetupGuideView()
-                    } label: {
+                    NavigationLink(value: Destination.setupGuide) {
                         Label("Setup Guide", systemImage: "book")
                     }
                     .accessibilityIdentifier("setupGuideLink")
@@ -315,6 +339,12 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("VoiceBridge")
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .setupGuide:
+                    SetupGuideView()
+                }
+            }
             .onAppear {
                 baseURLText = settingsStore.baseURLString
                 tokenText = settingsStore.loadToken()
@@ -331,6 +361,69 @@ struct SettingsView: View {
                 if isRecording {
                     micTest.stopAll(deactivateAudioSession: false)
                 }
+            }
+        }
+        .onOpenURL { url in
+            navigationPath = NavigationPath()
+            if AppURLRoute.parse(url) == .dictate,
+               settingsStore.isConfigured,
+               !coordinator.isRecording,
+               !coordinator.isUploading
+            {
+                micTest.stopAll(deactivateAudioSession: false)
+            }
+            Task {
+                await coordinator.handleIncomingURL(url)
+                refreshPermissionState()
+            }
+        }
+        .sheet(isPresented: $isScanningPairingCode, onDismiss: handleScannedPairingCode) {
+            NavigationStack {
+                PairingScannerView { code in
+                    scannedPairingCode = code
+                    isScanningPairingCode = false
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .bottom) {
+                    Text("Point the camera at the pairing code on your laptop.")
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 24)
+                }
+                .navigationTitle("Scan Pairing Code")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            isScanningPairingCode = false
+                        }
+                    }
+                }
+            }
+        }
+        .alert(
+            "Pair with Laptop Receiver?",
+            isPresented: Binding(
+                get: { coordinator.pendingPairingRequest != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        coordinator.cancelPendingPairing()
+                    }
+                }
+            ),
+            presenting: coordinator.pendingPairingRequest
+        ) { request in
+            Button("Cancel", role: .cancel) {}
+            Button("Save & Test") {
+                Task { await confirmPairing(request) }
+            }
+        } message: { request in
+            if isConfigured || settingsStore.isConfigured {
+                Text("Save \(request.displayServerAddress) and replace your current laptop receiver settings? Your bearer token will be stored in the iOS Keychain.")
+            } else {
+                Text("Save \(request.displayServerAddress) as your laptop receiver? Your bearer token will be stored in the iOS Keychain.")
             }
         }
     }
@@ -364,20 +457,48 @@ struct SettingsView: View {
     }
 
     private func toggleDictation() async {
-        dictationError = nil
-        if !coordinator.isRecording,
-           coordinator.requiresMicrophonePermission,
-           AVAudioApplication.shared.recordPermission == .undetermined
-        {
-            _ = await AVAudioApplication.requestRecordPermission()
-            refreshPermissionState()
+        await coordinator.toggleDictationFromApp()
+        refreshPermissionState()
+    }
+
+    private func scanPairingCode() async {
+        pairingError = nil
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            break
+        case .notDetermined:
+            guard await AVCaptureDevice.requestAccess(for: .video) else {
+                pairingError = Self.cameraDeniedMessage
+                return
+            }
+        default:
+            pairingError = Self.cameraDeniedMessage
+            return
         }
+        guard PairingScannerView.isAvailable else {
+            pairingError = Self.scannerUnavailableMessage
+            return
+        }
+        isScanningPairingCode = true
+    }
+
+    private func handleScannedPairingCode() {
+        guard let code = scannedPairingCode else { return }
+        scannedPairingCode = nil
+        if !coordinator.stagePairingCode(code) {
+            pairingError = PairingRequest.invalidCodeMessage
+        }
+    }
+
+    private func confirmPairing(_ request: PairingRequest) async {
         do {
-            try await coordinator.toggleDictation()
-        } catch VoiceBridgeError.microphonePermissionRequired {
-            dictationError = OfflineMicTestController.microphonePermissionDeniedMessage
+            try coordinator.applyPairing(request)
+            baseURLText = request.baseURL.absoluteString
+            tokenText = settingsStore.loadToken()
+            saveError = nil
+            await testConnection()
         } catch {
-            dictationError = error.localizedDescription
+            saveError = error.localizedDescription
         }
     }
 

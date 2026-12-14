@@ -14,7 +14,10 @@ Lock-screen iPhone dictation client for [VoiceBridge](../README.md). Press the A
 The project is defined purely as text in [project.yml](project.yml) (no hand-edited `.xcodeproj` checked into git) and builds two targets plus unit and UI tests:
 
 - **`VoiceBridge` (App target):**
-  - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`, either from the Lock Screen / Control Center / Action Button or directly from the in-app **Dictation** section.
+  - Records mono 16 kHz AAC (`.m4a`) via `AVAudioRecorder`, either from the Lock Screen / Control Center / Action Button, via the `voicebridge://dictate` deep link, or directly from the in-app **Dictation** section.
+  - Handles the `voicebridge://dictate` custom URL scheme so tapping a laptop `ntfy` notification opens VoiceBridge and starts the same in-app dictation flow immediately (ignoring duplicate opens while recording, and showing a clear message for unknown paths or missing server configuration).
+  - Pairs with the laptop through an in-app QR scanner (**Scan Pairing Code**, VisionKit `DataScannerViewController`). Camera permission is requested only when you tap the button, and the camera is used only to read the pairing code. VoiceBridge shows the server host for confirmation, saves the URL and Keychain token only after you tap **Save & Test**, and then runs the `/health` connection test. The token is never logged or displayed. See [Pairing QR Code](#pairing-qr-code).
+  - Registers `ToggleDictationIntent` via `AppShortcutsProvider` (`VoiceBridgeShortcuts`) so **Start Dictation** appears automatically in Siri, Spotlight, the Shortcuts app, and the Action Button picker after install with no user setup.
   - Includes an **Offline Mic Test** (no receiver required) that records with the real microphone and `SilenceDetector`, displays live input level and duration, and plays the clip back locally.
   - Runs an energy-based silence detector (`SilenceDetector`) that auto-stops after ~2 seconds of silence once speech is detected.
   - Two limits apply on top of that: if no speech is detected within 8 seconds of the press, the recording is discarded with `No speech detected.` (so a stray press never sends silence, which Whisper can turn into invented text); a recording that reaches 120 seconds stops and is sent automatically.
@@ -26,9 +29,25 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
   - Provides `DictationControlWidget` (`ControlWidget`) for the Lock Screen, Control Center, and Action Button, backed by `ToggleDictationIntent` (`AudioRecordingIntent`, `LiveActivityIntent`, `authenticationPolicy = .alwaysAllowed`).
   - Renders the Lock Screen and Dynamic Island Live Activity (`DictationLiveActivity`).
 
+## Pairing QR Code
+
+The laptop's `voicebridge-pair` command shows a QR code whose text is plain JSON, not a URL, so no other app can register to receive the token:
+
+```json
+{"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"<token>"}
+```
+
+- `v` must be `1`.
+- `url` follows the same rules as manual entry: `https://` only (plain `http://` only for `localhost`), with no user name, password, query or fragment.
+- `token` must be non-empty.
+- Unknown extra keys are ignored.
+
+Anything else shows `That QR code is not a VoiceBridge pairing code.` and saves nothing.
+
 ## Honest iOS Limits
 
-- **One press on the iPhone is required.** iOS strictly blocks remote push notifications from starting the microphone, opening a dictation box, or running an `AudioRecordingIntent` on a locked iPhone. A laptop shortcut can optionally chime your phone, but the recording must be started from the phone: the Action Button or Lock Screen control, or, with `ntfy_click_url` set, tapping the notification to run the VoiceBridge Shortcut (see the [laptop shortcut setup](../README.md#5-optional-laptop-shortcut-ntfy-chime)).
+- **One press on the iPhone is required.** iOS strictly blocks remote push notifications from starting the microphone, opening a dictation box, or running an `AudioRecordingIntent` on a locked iPhone. A laptop shortcut can optionally chime your phone, but the recording must be started from the phone: the Action Button or Lock Screen control, or, with `ntfy_click_url = "voicebridge://dictate"`, tapping the notification to open VoiceBridge and start in-app dictation (see the [laptop shortcut setup](../README.md#5-optional-laptop-shortcut-ntfy-chime)).
+- **System triggers are chosen by the user once.** iOS does not provide an API or permission for an app to create Shortcuts, assign the Action Button or Back Tap, or add Lock Screen / Control Center controls on the user's behalf. VoiceBridge registers its Control and App Shortcut automatically on install, and the user makes the one-time placement choice in iOS Settings, Lock Screen customization, or Control Center.
 - **Live Activity buttons are inactive while locked.** Apple disables interactive buttons inside Lock Screen Live Activities until unlocked. Stopping recording therefore happens automatically after ~2 seconds of silence, or by pressing the same Action Button / Lock Screen control a second time.
 - **First-time microphone permission requires opening the app once.** iOS cannot display the microphone permission prompt while locked.
 
@@ -42,7 +61,7 @@ Every iOS workflow run, including PRs, uploads a **VoiceBridge-unsigned** artifa
 4. With a free Apple Account, refresh **both SideStore and VoiceBridge within 7 days**, before they expire. SideStore's local VPN must be active for installation and refresh. **Pause Tailscale while installing or refreshing**, since its VPN can conflict with SideStore's local VPN; afterwards turn the SideStore VPN off and reconnect Tailscale before dictating. See SideStore's [FAQ](https://docs.sidestore.io/docs/faq) for current free-account limits.
 5. Continue with [First-Time App & Lock Screen Configuration](#first-time-app--lock-screen-configuration) below and test on the real iPhone. CI compilation does not prove sideload signing or locked-device recording.
 
-On `v*` tag pushes, CI publishes the IPA and an [AltStore Classic-compatible source](https://faq.altstore.io/developers/make-a-source) as GitHub Release assets. The source's download URL is pinned to that tag, and its version, build number, minimum iOS version, microphone permission and IPA size come from the built app. Add the release's `source.json` asset URL to SideStore/AltStore sources, or use `https://github.com/<owner>/<repo>/releases/latest/download/source.json` to follow the latest release (replace the placeholders). Branch/PR artifacts are for manual IPA installation; their source URLs are previews and do not point to published assets. No release is published by a PR run.
+On `v*` tag pushes, CI publishes the IPA and an [AltStore Classic-compatible source](https://faq.altstore.io/developers/make-a-source) as GitHub Release assets. The source's download URL is pinned to that tag, and its version, build number, minimum iOS version, microphone and camera permissions and IPA size come from the built app. Add the release's `source.json` asset URL to SideStore/AltStore sources, or use `https://github.com/<owner>/<repo>/releases/latest/download/source.json` to follow the latest release (replace the placeholders). Branch/PR artifacts are for manual IPA installation; their source URLs are previews and do not point to published assets. No release is published by a PR run.
 
 ## Apple Developer & App Store Connect Setup (No Local Mac Needed)
 
@@ -127,9 +146,9 @@ CI imports the `.p12` into an unlocked temporary keychain before archiving so au
 ## First-Time App & Lock Screen Configuration
 
 1. Open **VoiceBridge** once on your iPhone:
-   - Enter your laptop receiver URL (`https://<laptop>.<tailnet>.ts.net`).
-   - Enter your bearer token (saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`).
-   - Tap **Test Connection** and verify it reports `Connected (/health ok)`.
+   - Run `voicebridge-pair` on your laptop to show the [pairing QR code](#pairing-qr-code).
+   - Tap **Scan Pairing Code**, allow camera access, and point the camera at the code. Check the server host, then tap **Save & Test** and verify it reports `Connected (/health ok)`.
+   - If you cannot scan, enter your laptop receiver URL (`https://<laptop>.<tailnet>.ts.net`) and bearer token manually, then tap **Test Connection**. The token is saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`.
    - Tap **Allow** next to **Microphone**.
    - Confirm **Live Activities** shows `Enabled` (if not, enable it in iOS **Settings** -> **Apps** -> **VoiceBridge** -> **Live Activities**).
 2. Ensure iOS allows Lock Screen access in **Settings** -> **Face ID & Passcode** -> **Allow Access When Locked**:
@@ -142,7 +161,7 @@ CI imports the `.p12` into an unlocked temporary keychain before archiving so au
    - Touch and hold the Lock Screen -> **Customize** -> **Lock Screen**.
    - Tap `-` on one of the two bottom corner controls (flashlight or camera), tap `+`, search for **VoiceBridge**, and add **Dictate**.
    - Tap **Done**.
-5. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center. You can also try assigning **Start or Stop Dictation** to **Back Tap** via Apple Shortcuts (**Settings** -> **Accessibility** -> **Touch** -> **Back Tap**); this path has not been verified on a device yet, so use the Lock Screen or Control Center control if it does not start dictation. The same steps are available inside the app under **Setup Guide**, alongside links to the [Privacy Policy](../docs/privacy.md) and [Support](../docs/support.md).
+5. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center. **Start Dictation** is also registered automatically as an App Shortcut for Siri, Spotlight, and the Action Button picker right after install, and tapping a laptop `ntfy` notification configured with `ntfy_click_url = "voicebridge://dictate"` opens VoiceBridge straight into recording. The one-time iOS placement steps are available inside the app under **Setup Guide**, alongside links to the [Privacy Policy](../docs/privacy.md) and [Support](../docs/support.md).
 
 ## Local Development (macOS)
 
@@ -162,13 +181,15 @@ The GitHub Actions workflow ([.github/workflows/ios.yml](../.github/workflows/io
 - **Proven by CI unit tests:**
   - `SilenceDetectorTests`: energy threshold, ~2s post-speech silence auto-stop, speech resetting the silence clock, the default 8 s no-speech timeout and 120 s maximum length, reset behavior.
   - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, raw body, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), no automatic resend after a timeout or `503`, file deletion on success, file retention on failure.
-  - `SettingsStoreTests`: base URL normalization (https only, plain http only for `localhost`) and `UserDefaults` persistence, `isConfigured` gating, the pending recording reference surviving an app-update data-container move, and a real Keychain save/load round trip that reads back `kSecAttrAccessibleAfterFirstUnlock`.
+  - `SettingsStoreTests`: base URL normalization (https only, plain http only for `localhost`, no user name, password, query or fragment) and `UserDefaults` persistence, `isConfigured` gating, the pending recording reference surviving an app-update data-container move, and a real Keychain save/load round trip that reads back `kSecAttrAccessibleAfterFirstUnlock`.
   - `OfflineMicTestControllerTests` (with mocked recorder and player): level metering and duration formatting, no recording when microphone permission is denied, silence and 120 s auto-stop keeping the clip, the no-speech timeout discarding it, playback and discard, removal of the previous clip on a new recording and of clips left by an earlier launch, and the Live Activity flagging only the `Sent` transcript preview as privacy-sensitive.
+  - `AppURLRoutingTests`: `voicebridge://dictate` URL parsing and `Info.plist` scheme registration, `AppShortcutsProvider` registration, starting a single recording on `voicebridge://dictate`, ignoring duplicate opens while recording or starting, safe error messages for unknown paths (including `voicebridge://pair` links, which change no settings), missing server configuration, or denied microphone permission, and silence auto-stop uploading with Live Activity updates and failure retention.
+  - `PairingRequestTests`: pairing QR payload parsing (valid `v: 1` payloads, wrong version, missing or empty fields, plain HTTP rejection for non-localhost hosts, disguised hosts, unknown extra keys ignored, non-JSON text rejected), host-only confirmation display, token redaction, and the coordinator's pairing gate (staging a scanned code or cancelling the confirmation writes no settings; applying the confirmed request after the alert closes saves the URL and token).
 - **Proven by the `simulator-demo` job** (manual **Run workflow** and pushes to `main` only): it starts `voicebridge-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `simulator-demo-video` artifact; the separate `unsigned-ipa` job checks the Release build without the Debug-only sample-clip code on PRs too.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 
-1. **Settings & health check:** Enter your Tailscale HTTPS URL and token, tap **Test Connection**, confirm `Connected (/health ok)` with no ATS/TLS errors, and grant Microphone permission.
+1. **Settings & health check:** Scan the `voicebridge-pair` QR code (or enter your Tailscale HTTPS URL and token and tap **Test Connection**), confirm `Connected (/health ok)` with no ATS/TLS errors, and grant Microphone permission.
 2. **Locked Action Button / Lock Screen control start:** Lock the iPhone (Face ID away from face), press the Action Button or Lock Screen **Dictate** control, and confirm the orange mic dot and `Listening` Live Activity with ticking timer appear without unlocking or opening the app.
 3. **Auto-stop on silence & upload:** Speak a mixed Turkish + English prompt, pause for ~2 seconds, and confirm recording stops automatically, Live Activity transitions `Sending` -> `Sent` with transcript preview, text pastes into your laptop window, and the Live Activity auto-dismisses.
 4. **Manual second-press stop:** Start recording while locked, speak, and press the Action Button / Lock Screen control a second time mid-sentence to verify immediate stop and upload.

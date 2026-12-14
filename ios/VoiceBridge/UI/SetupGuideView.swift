@@ -4,6 +4,16 @@ struct SetupGuideView: View {
     var body: some View {
         List {
             Section {
+                GuideStepRow(number: 1, text: "On your laptop, run voicebridge-pair to show the pairing QR code.")
+                GuideStepRow(number: 2, text: "In VoiceBridge, tap Scan Pairing Code and point the camera at the code.")
+                GuideStepRow(number: 3, text: "Check the server address, then tap Save & Test.")
+            } header: {
+                Label("Pair with Your Laptop", systemImage: "qrcode.viewfinder")
+            } footer: {
+                Text("Can't scan? Enter your laptop's https:// URL and bearer token manually under Laptop Receiver.")
+            }
+
+            Section {
                 GuideStepRow(number: 1, text: "Touch and hold your Lock Screen, tap Customize, then select Lock Screen.")
                 GuideStepRow(number: 2, text: "Tap - on a bottom corner control to free a slot, then tap +.")
                 GuideStepRow(number: 3, text: "Search for VoiceBridge, choose Dictate, and tap Done.")
@@ -27,16 +37,6 @@ struct SetupGuideView: View {
                 Label("Action Button", systemImage: "button.vertical.left.press")
             } footer: {
                 Text("Available on iPhones with an Action Button (iPhone 15 Pro and newer).")
-            }
-
-            Section {
-                GuideStepRow(number: 1, text: "Open the Apple Shortcuts app, tap +, search for VoiceBridge, and add Start or Stop Dictation.")
-                GuideStepRow(number: 2, text: "Open iOS Settings -> Accessibility -> Touch -> Back Tap.")
-                GuideStepRow(number: 3, text: "Choose Double Tap or Triple Tap and select your VoiceBridge shortcut.")
-            } header: {
-                Label("Back Tap", systemImage: "hand.tap")
-            } footer: {
-                Text("An option to try on iPhones without an Action Button. This path has not been verified on a device yet; if it does not start dictation, use the Lock Screen or Control Center control instead.")
             }
 
             Section {
