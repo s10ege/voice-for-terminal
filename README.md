@@ -160,8 +160,10 @@ The installer automates the manual steps below:
 - Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
 - Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
-- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
+- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts the configured receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
 - Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
+
+`voicebridge-pair` reads `tailscale serve status --json`, including foreground routes. It requires an HTTPS `/` handler whose proxy exactly matches the configured receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers prevent pairing on that HTTPS origin, even if they point to the same receiver. Inspect those handlers before changing them; pairing emits no QR code or token unless it finds a qualifying route.
 
 To pair, open VoiceBridge on your iPhone, tap **Scan pairing code**, scan the terminal QR code, and confirm to save the server URL and bearer token. To pair another iPhone later, run:
 
@@ -179,7 +181,7 @@ To print the raw bearer token in plain text for manual entry, pass `--show-token
 
 ### Uninstall
 
-Check `tailscale serve status` first. Only run the route-removal command below if HTTPS port 443's `/` handler still proxies to your receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+Check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
 Stop and remove the systemd user service, remove the verified receiver route, and remove the install directory:
 
@@ -255,7 +257,7 @@ Front the localhost receiver with `tailscale serve` so iOS App Transport Securit
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Pair your iPhone by running `~/.local/share/voicebridge/.venv/bin/voicebridge-pair`, then in VoiceBridge on the iPhone tap **Scan pairing code**, scan the terminal QR code, and confirm. Or enter the base URL and bearer token manually in the iPhone app settings and tap Test Connection (`GET /health`).
+Pair your iPhone using the command and route requirements in [Quick Install](#quick-install). Or check the resulting HTTPS URL with `tailscale serve status --json`, enter that base URL and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 
@@ -268,7 +270,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now voicebridge.service
 ```
 
-Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland).
+Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland). After importing the environment into the current session, run `systemctl --user restart voicebridge.service` so the running receiver inherits it.
 
 ### 5. Optional Laptop Shortcut (`ntfy` Chime)
 
