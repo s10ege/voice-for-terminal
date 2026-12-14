@@ -41,7 +41,7 @@ final class DictationCoordinator: ObservableObject {
         return DictationCoordinator()
     }
 
-    nonisolated static let unsupportedLinkMessage = "Unsupported link. Use voicebridge://dictate to start dictation."
+    nonisolated static let unsupportedLinkMessage = "Unsupported link. Use voicebridge://dictate or a pairing QR code."
     nonisolated static let inAppNotConfiguredMessage = "Enter your laptop URL and bearer token above to dictate."
 
     @Published private(set) var isRecording: Bool = false
@@ -49,6 +49,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var pendingRecordingURL: URL?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
+    @Published private(set) var pendingPairingRequest: PairingRequest?
 
     var requiresMicrophonePermission: Bool {
         recorder.requiresMicrophonePermission
@@ -151,10 +152,43 @@ final class DictationCoordinator: ObservableObject {
         switch route {
         case .dictate:
             await startDictationFromApp()
+        case .pair(let request):
+            dictationErrorMessage = nil
+            pendingPairingRequest = request
+        case .invalidPair(let message):
+            dictationErrorMessage = message
         case .unsupported:
             dictationErrorMessage = Self.unsupportedLinkMessage
         }
         return route
+    }
+
+    func cancelPendingPairing() {
+        pendingPairingRequest = nil
+    }
+
+    @discardableResult
+    func confirmPendingPairing() throws -> URL? {
+        guard let request = pendingPairingRequest else { return nil }
+        return try applyPairing(request)
+    }
+
+    @discardableResult
+    func applyPairing(_ request: PairingRequest) throws -> URL {
+        guard let normalized = SettingsStore.normalizeBaseURL(request.baseURL.absoluteString) else {
+            throw DictationClientError.invalidBaseURL
+        }
+        let trimmedToken = request.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else {
+            throw DictationClientError.missingToken
+        }
+        try settingsStore.saveToken(trimmedToken)
+        settingsStore.baseURLString = normalized.absoluteString
+        if pendingPairingRequest == request {
+            pendingPairingRequest = nil
+        }
+        dictationErrorMessage = nil
+        return normalized
     }
 
     func startRecording() async throws {

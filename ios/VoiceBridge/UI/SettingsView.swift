@@ -355,6 +355,31 @@ struct SettingsView: View {
                 refreshPermissionState()
             }
         }
+        .alert(
+            "Pair with Laptop Receiver?",
+            isPresented: Binding(
+                get: { coordinator.pendingPairingRequest != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        coordinator.cancelPendingPairing()
+                    }
+                }
+            ),
+            presenting: coordinator.pendingPairingRequest
+        ) { request in
+            Button("Cancel", role: .cancel) {
+                coordinator.cancelPendingPairing()
+            }
+            Button("Save & Test") {
+                Task { await confirmPairing(request) }
+            }
+        } message: { request in
+            if isConfigured || settingsStore.isConfigured {
+                Text("Save \(request.displayServerAddress) and replace your current laptop receiver settings? Your bearer token will be stored in the iOS Keychain.")
+            } else {
+                Text("Save \(request.displayServerAddress) as your laptop receiver? Your bearer token will be stored in the iOS Keychain.")
+            }
+        }
     }
 
     @ViewBuilder
@@ -388,6 +413,18 @@ struct SettingsView: View {
     private func toggleDictation() async {
         await coordinator.toggleDictationFromApp()
         refreshPermissionState()
+    }
+
+    private func confirmPairing(_ request: PairingRequest) async {
+        do {
+            let savedURL = try coordinator.applyPairing(request)
+            baseURLText = savedURL.absoluteString
+            tokenText = settingsStore.loadToken()
+            saveError = nil
+            await testConnection()
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 
     private func testConnection() async {
