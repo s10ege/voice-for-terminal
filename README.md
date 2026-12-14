@@ -67,7 +67,7 @@ flowchart LR
 ### Repository Layout
 
 - [`install.sh`](install.sh) - One-line installer and upgrader for the Linux laptop receiver.
-- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, terminal QR pairing helper (`voicebridge-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -157,7 +157,7 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh 
 
 The installer automates the manual steps below:
 
-- Checks prerequisites (Linux, Wayland session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
+- Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
 - Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
 - Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
