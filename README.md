@@ -2,7 +2,7 @@
 
 Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over Tailscale.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~2 seconds, and watch clean UTF-8 text paste directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch clean UTF-8 text paste directly into your terminal (e.g. Claude Code) without pressing Enter.
 
 ![VoiceBridge iOS Simulator dictation demo](docs/simulator-demo.gif)
 
@@ -21,7 +21,7 @@ The natural first idea for phone-to-laptop dictation is "press a laptop hotkey -
 VoiceBridge works *within* iOS's documented lock-screen capabilities instead of fighting them:
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
-2. **One-press flow with silence auto-stop:** Recording stops automatically after ~2 seconds of silence (or on a second press), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
+2. **One-press flow with silence auto-stop:** Recording stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
 3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url` set, tapping it opens an iOS Shortcut that records and sends the dictation.
 4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
@@ -239,7 +239,7 @@ bind = SUPER SHIFT, V, exec, ~/.local/share/voicebridge/.venv/bin/voicebridge-no
 
 ## Run the demo on the laptop
 
-Try the full dictation flow directly on the laptop without an iPhone app installed yet. `voicebridge-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~2 s trailing silence auto-stop, 8 s no-speech cancel, 120 s cap) and `POST`s 16 kHz mono AAC (`.m4a`) to the local receiver's `/dictate` endpoint with your bearer token.
+Try the full dictation flow directly on the laptop without an iPhone app installed yet. `voicebridge-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s 16 kHz mono AAC (`.m4a`) to the local receiver's `/dictate` endpoint with your bearer token.
 
 1. **Install or update:**
    - **Already installed** (`~/.local/share/voicebridge` exists): pull the latest code and reinstall so the `voicebridge-demo` command is created:
@@ -264,7 +264,7 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 4. **What to expect:**
    - If the receiver is not already healthy on `GET /health`, `voicebridge-demo` starts `voicebridge.server` for you and waits for Whisper to finish loading (if a receiver is already running, it reuses it).
-   - When prompted, press **Enter** to start listening (switch focus to another window if you want the text pasted there), speak, and pause for ~2 seconds. Recording stops automatically, transcribes locally, pastes into the focused window without pressing Enter (unless `--no-paste` is set), prints the transcript and latency, and prompts for the next utterance.
+   - When prompted, press **Enter** to start listening (switch focus to another window if you want the text pasted there), speak, and pause for ~10 seconds. Recording stops automatically, transcribes locally, pastes into the focused window without pressing Enter (unless `--no-paste` is set), prints the transcript and latency, and prompts for the next utterance.
    - While the demo terminal is focused (for example with `--no-paste`), press **Enter** while recording to stop that turn early and send what was recorded (like the phone's second press). When another window is focused for pasting, Enter goes to that window instead, so rely on the silence threshold below.
    - If you do not speak for 8 seconds, the turn cancels without uploading and returns to the prompt.
    - If recording never stops on its own (noisy mic or GPU fan), raise the silence threshold, for example `voicebridge-demo --silence-threshold-db -35`.

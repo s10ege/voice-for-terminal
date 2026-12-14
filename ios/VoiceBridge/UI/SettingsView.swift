@@ -321,11 +321,12 @@ struct SettingsView: View {
                 refreshPermissionState()
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active {
-                    refreshPermissionState()
-                } else if newPhase == .background {
-                    micTest.stopAll()
-                }
+                Self.handleScenePhaseChange(
+                    newPhase,
+                    isDictationRecording: coordinator.isRecording,
+                    micTest: micTest,
+                    refreshPermissions: { refreshPermissionState() }
+                )
             }
             .onChange(of: coordinator.isRecording) { _, isRecording in
                 if isRecording {
@@ -350,6 +351,26 @@ struct SettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.red)
                 .accessibilityIdentifier("connectionStatusLabel")
+        }
+    }
+
+    @MainActor
+    static func handleScenePhaseChange(
+        _ phase: ScenePhase,
+        isDictationRecording: Bool,
+        micTest: OfflineMicTestController,
+        refreshPermissions: () -> Void
+    ) {
+        switch phase {
+        case .active:
+            refreshPermissions()
+        case .inactive:
+            break
+        case .background:
+            // Never deactivate the shared AVAudioSession while dictation is recording in the background.
+            micTest.stopAll(deactivateAudioSession: !isDictationRecording)
+        @unknown default:
+            break
         }
     }
 

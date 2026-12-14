@@ -34,7 +34,7 @@ struct DebugLaunchConfiguration: Equatable {
         self.sampleClipURL = URL(fileURLWithPath: clipPath)
         self.requestTimeout = environment[Self.requestTimeoutEnvKey]
             .flatMap(Double.init)
-            .flatMap { ($0 >= 5.0 && $0 <= 120.0) ? $0 : nil }
+            .flatMap { ($0 >= 5.0 && $0 <= DictationClient.maxDictateTimeout) ? $0 : nil }
     }
 
     func applySettings(to store: SettingsStore) {

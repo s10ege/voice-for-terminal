@@ -96,7 +96,8 @@ If you name the Shortcut something other than `VoiceBridge`, URL-encode the name
 | Setup | Built-in Shortcuts app, free, ~2 minutes | Requires Apple Developer / TestFlight or sideloading |
 | Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap once supported) | Yes (Lock Screen & Control Center controls) |
 | Recording while locked | Prompts to unlock | Zero-unlock via `AudioRecordingIntent` |
-| Auto-stop on silence | No (tap to finish recording) | Yes (~2 s trailing silence auto-stop) |
+| Long dictations (Auto-Lock) | Stops when Auto-Lock turns the screen off | Keeps the screen awake and continues if locked |
+| Auto-stop on silence | No (tap to finish recording) | Yes (~10 s trailing silence auto-stop, 5-minute cap) |
 | Live Activity & retry queue | No | Yes |
 
 ## Troubleshooting
@@ -108,6 +109,7 @@ If you name the Shortcut something other than `VoiceBridge`, URL-encode the name
 - **`{"error": "undecodable audio"}`, `{"error": "empty body"}`, or another `Content-Length` error:** Confirm **Request Body** in **Get Contents of URL** is set to **File** and points to **Recorded Audio** (not `JSON` or `Form`).
 - **`{"error": "transcription failed"}`:** The laptop could not transcribe the recording; check the receiver log with `journalctl --user -u voicebridge.service`.
 - **Connection fails or times out:** Confirm Tailscale is connected on the iPhone and `tailscale serve status` on the laptop shows your HTTPS URL forwarding to `http://127.0.0.1:8765`.
+- **Recording stops when the screen turns off:** The Shortcut's **Record Audio** action ends when iOS Auto-Lock turns the screen off. For long dictations, raise Auto-Lock (**Settings** -> **Display & Brightness** -> **Auto-Lock**) or use the native VoiceBridge iOS app.
 
 ## Note for Maintainers Publishing the iCloud Link
 

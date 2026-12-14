@@ -1,7 +1,30 @@
+import AVFoundation
 import Foundation
 
 protocol HTTPTransport: Sendable {
+    var supportsBackgroundUploads: Bool { get }
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
+    func upload(
+        for request: URLRequest,
+        fromFile fileURL: URL,
+        metadata: BackgroundUploadMetadata?
+    ) async throws -> (Data, URLResponse)
+}
+
+extension HTTPTransport {
+    var supportsBackgroundUploads: Bool { false }
+
+    func upload(
+        for request: URLRequest,
+        fromFile fileURL: URL,
+        metadata: BackgroundUploadMetadata?
+    ) async throws -> (Data, URLResponse) {
+        var requestWithBody = request
+        if requestWithBody.httpBody == nil {
+            requestWithBody.httpBody = try Data(contentsOf: fileURL)
+        }
+        return try await data(for: requestWithBody)
+    }
 }
 
 struct URLSessionTransport: HTTPTransport {
@@ -57,7 +80,10 @@ enum DictationClientError: Error, Equatable, LocalizedError {
 
 struct DictationClient: Sendable {
     static let maxBodyBytes = 25 * 1024 * 1024
-    static let defaultDictateTimeout: TimeInterval = 20
+    static let defaultDictateTimeout: TimeInterval = 30
+    static let maxDictateTimeout: TimeInterval = 600
+    static let dictateTimeoutPerAudioSecond: TimeInterval = 2.0
+    private static let fallbackEstimatedBytesPerSecond: Double = 4_000.0
 
     private struct HealthResponse: Decodable {
         let ok: Bool
@@ -68,14 +94,54 @@ struct DictationClient: Sendable {
     }
 
     private let transport: HTTPTransport
-    private let dictateTimeout: TimeInterval
+    private let dictateTimeoutOverride: TimeInterval?
+
+    var supportsBackgroundUploads: Bool {
+        transport.supportsBackgroundUploads
+    }
 
     init(
         transport: HTTPTransport = URLSessionTransport(),
-        dictateTimeout: TimeInterval = defaultDictateTimeout
+        dictateTimeout: TimeInterval? = nil
     ) {
         self.transport = transport
-        self.dictateTimeout = dictateTimeout
+        self.dictateTimeoutOverride = dictateTimeout
+    }
+
+    /// Scales the HTTP response timeout to the audio clip length so short clips fail promptly
+    /// while 5-minute clips have room to transcribe on both GPU and CPU receivers.
+    static func dictateTimeout(forAudioDuration duration: TimeInterval?) -> TimeInterval {
+        guard let duration, duration.isFinite, duration > 0 else {
+            return defaultDictateTimeout
+        }
+        let scaled = defaultDictateTimeout + duration * dictateTimeoutPerAudioSecond
+        return min(maxDictateTimeout, max(defaultDictateTimeout, scaled))
+    }
+
+    static func audioDuration(at fileURL: URL) -> TimeInterval? {
+        guard let player = try? AVAudioPlayer(contentsOf: fileURL),
+              player.duration.isFinite,
+              player.duration > 0
+        else {
+            return nil
+        }
+        return player.duration
+    }
+
+    func resolvedDictateTimeout(audioDuration: TimeInterval?, fileSize: Int? = nil) -> TimeInterval {
+        if let dictateTimeoutOverride {
+            return dictateTimeoutOverride
+        }
+        if let audioDuration, audioDuration.isFinite, audioDuration > 0 {
+            return Self.dictateTimeout(forAudioDuration: audioDuration)
+        }
+        if let fileSize, fileSize > 0 {
+            let estimatedDuration = Double(fileSize) / Self.fallbackEstimatedBytesPerSecond
+            if estimatedDuration >= 1.0 {
+                return Self.dictateTimeout(forAudioDuration: estimatedDuration)
+            }
+        }
+        return Self.defaultDictateTimeout
     }
 
     static func makeHealthRequest(baseURL: URL) -> URLRequest {
@@ -85,29 +151,44 @@ struct DictationClient: Sendable {
         return request
     }
 
-    static func makeDictateRequest(
+    static func makeDictateUploadRequest(
         baseURL: URL,
         token: String,
-        audioData: Data,
+        fileSize: Int,
         timeoutInterval: TimeInterval = defaultDictateTimeout
     ) throws -> URLRequest {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
             throw DictationClientError.missingToken
         }
-        guard !audioData.isEmpty else {
+        guard fileSize > 0 else {
             throw DictationClientError.emptyRecording
         }
-        guard audioData.count <= maxBodyBytes else {
-            throw DictationClientError.recordingTooLarge(byteCount: audioData.count)
+        guard fileSize <= maxBodyBytes else {
+            throw DictationClientError.recordingTooLarge(byteCount: fileSize)
         }
 
         var request = URLRequest(url: baseURL.appendingPathComponent("dictate"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
-        request.httpBody = audioData
         request.timeoutInterval = timeoutInterval
+        return request
+    }
+
+    static func makeDictateRequest(
+        baseURL: URL,
+        token: String,
+        audioData: Data,
+        timeoutInterval: TimeInterval = defaultDictateTimeout
+    ) throws -> URLRequest {
+        var request = try makeDictateUploadRequest(
+            baseURL: baseURL,
+            token: token,
+            fileSize: audioData.count,
+            timeoutInterval: timeoutInterval
+        )
+        request.httpBody = audioData
         return request
     }
 
@@ -155,12 +236,18 @@ struct DictationClient: Sendable {
         try Self.mapHealthResponse(data: data, response: response)
     }
 
-    func uploadAudioData(_ data: Data, baseURL: URL, token: String) async throws -> String {
+    func uploadAudioData(
+        _ data: Data,
+        baseURL: URL,
+        token: String,
+        audioDuration: TimeInterval? = nil
+    ) async throws -> String {
+        let timeout = resolvedDictateTimeout(audioDuration: audioDuration, fileSize: data.count)
         let request = try Self.makeDictateRequest(
             baseURL: baseURL,
             token: token,
             audioData: data,
-            timeoutInterval: dictateTimeout
+            timeoutInterval: timeout
         )
         let (responseData, response): (Data, URLResponse)
         do {
@@ -177,16 +264,39 @@ struct DictationClient: Sendable {
         at fileURL: URL,
         baseURL: URL,
         token: String,
+        audioDuration: TimeInterval? = nil,
+        backgroundMetadata: BackgroundUploadMetadata? = nil,
         fileManager: FileManager = .default
     ) async throws -> String {
-        let audioData: Data
+        let fileSize: Int
         do {
-            audioData = try Data(contentsOf: fileURL)
+            let attributes = try fileManager.attributesOfItem(atPath: fileURL.path)
+            fileSize = (attributes[.size] as? NSNumber)?.intValue ?? 0
         } catch {
             throw DictationClientError.emptyRecording
         }
 
-        let transcript = try await uploadAudioData(audioData, baseURL: baseURL, token: token)
+        let measuredDuration = audioDuration ?? Self.audioDuration(at: fileURL)
+        let timeout = resolvedDictateTimeout(audioDuration: measuredDuration, fileSize: fileSize)
+        let request = try Self.makeDictateUploadRequest(
+            baseURL: baseURL,
+            token: token,
+            fileSize: fileSize,
+            timeoutInterval: timeout
+        )
+
+        let (responseData, response): (Data, URLResponse)
+        do {
+            (responseData, response) = try await transport.upload(
+                for: request,
+                fromFile: fileURL,
+                metadata: backgroundMetadata
+            )
+        } catch {
+            throw DictationClientError.networkError(error.localizedDescription)
+        }
+
+        let transcript = try Self.mapDictateResponse(data: responseData, response: response)
         try? fileManager.removeItem(at: fileURL)
         return transcript
     }

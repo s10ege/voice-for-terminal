@@ -1,9 +1,19 @@
 import ActivityKit
 import Foundation
 
+@MainActor
+protocol LiveActivityManaging: AnyObject {
+    var areActivitiesEnabled: Bool { get }
+    func startListening(startedAt: Date) async throws
+    func updateUploading(startedAt: Date) async
+    func finishSent(startedAt: Date, preview: String) async
+    func finishFailed(startedAt: Date, message: String) async
+    func endImmediately() async
+}
+
 /// Manages the mandatory Live Activity required by `AudioRecordingIntent`.
 @MainActor
-final class LiveActivityManager {
+final class LiveActivityManager: LiveActivityManaging {
     private var currentActivity: Activity<DictationActivityAttributes>?
 
     var areActivitiesEnabled: Bool {
@@ -29,7 +39,7 @@ final class LiveActivityManager {
     }
 
     func updateUploading(startedAt: Date) async {
-        guard let activity = currentActivity else { return }
+        guard let activity = activeActivity() else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .uploading(startedAt: startedAt),
             staleDate: nil
@@ -38,7 +48,7 @@ final class LiveActivityManager {
     }
 
     func finishSent(startedAt: Date, preview: String) async {
-        guard let activity = currentActivity else { return }
+        guard let activity = activeActivity() else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .sent(startedAt: startedAt, preview: preview),
             staleDate: nil
@@ -52,7 +62,7 @@ final class LiveActivityManager {
     }
 
     func finishFailed(startedAt: Date, message: String) async {
-        guard let activity = currentActivity else { return }
+        guard let activity = activeActivity() else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .failed(startedAt: startedAt, message: message),
             staleDate: nil
@@ -66,8 +76,12 @@ final class LiveActivityManager {
     }
 
     func endImmediately() async {
-        guard let activity = currentActivity else { return }
-        await activity.end(nil, dismissalPolicy: .immediate)
+        guard let activity = activeActivity() else { return }
         currentActivity = nil
+        await activity.end(nil, dismissalPolicy: .immediate)
+    }
+
+    private func activeActivity() -> Activity<DictationActivityAttributes>? {
+        currentActivity ?? Activity<DictationActivityAttributes>.activities.first
     }
 }

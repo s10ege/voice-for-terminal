@@ -31,9 +31,12 @@ AAC_FRAME_SAMPLES = 1024
 AAC_BIT_RATE = 32_000
 
 DEFAULT_SILENCE_THRESHOLD_DB = -45.0
-DEFAULT_SILENCE_DURATION = 2.0
+DEFAULT_SILENCE_DURATION = 10.0
 DEFAULT_NO_SPEECH_TIMEOUT = 8.0
-DEFAULT_MAX_DURATION = 120.0
+DEFAULT_MAX_DURATION = 300.0
+DEFAULT_DICTATE_TIMEOUT = 30.0
+MAX_DICTATE_TIMEOUT = 600.0
+DICTATE_TIMEOUT_PER_AUDIO_SECOND = 2.0
 DEFAULT_CHUNK_DURATION = 0.1
 _FLOOR_DB = -160.0
 _TIME_EPSILON = 1e-9
@@ -66,9 +69,9 @@ class SilenceDetector:
 
     Defaults match `SilenceDetector.swift`:
     - `silence_threshold_db = -45.0` dBFS
-    - `silence_duration = 2.0` s trailing silence after speech
+    - `silence_duration = 10.0` s trailing silence after speech
     - `initial_no_speech_timeout = 8.0` s cancel if no speech is detected
-    - `max_duration = 120.0` s hard recording cap
+    - `max_duration = 300.0` s hard recording cap (5 minutes)
     """
 
     def __init__(
@@ -493,13 +496,21 @@ def is_receiver_healthy(
     return True
 
 
+def dictate_timeout_for_duration(duration_seconds: float | None) -> float:
+    """Scale `/dictate` HTTP timeout to clip duration, matching `DictationClient.swift`."""
+    if duration_seconds is None or not math.isfinite(duration_seconds) or duration_seconds <= 0:
+        return DEFAULT_DICTATE_TIMEOUT
+    scaled = DEFAULT_DICTATE_TIMEOUT + duration_seconds * DICTATE_TIMEOUT_PER_AUDIO_SECOND
+    return min(MAX_DICTATE_TIMEOUT, max(DEFAULT_DICTATE_TIMEOUT, scaled))
+
+
 def post_dictate(
     base_url: str,
     token: str,
     audio_bytes: bytes,
     *,
     content_type: str = "audio/mp4",
-    timeout: float = 60.0,
+    timeout: float = MAX_DICTATE_TIMEOUT,
     opener: Callable[..., object] = urllib_request.urlopen,
 ) -> str:
     """POST audio bytes to `/dictate` matching `DictationClient.swift` and return the transcript."""

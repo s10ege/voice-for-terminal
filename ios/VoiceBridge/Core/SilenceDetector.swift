@@ -14,6 +14,9 @@ struct SilenceDetector: Sendable {
     }
 
     static let defaultSilenceThresholdDB: Float = -45.0
+    static let defaultSilenceDuration: TimeInterval = 10.0
+    static let defaultInitialNoSpeechTimeout: TimeInterval = 8.0
+    static let defaultMaxDuration: TimeInterval = 300.0
 
     let silenceThresholdDB: Float
     let silenceDuration: TimeInterval
@@ -26,9 +29,9 @@ struct SilenceDetector: Sendable {
 
     init(
         silenceThresholdDB: Float = SilenceDetector.defaultSilenceThresholdDB,
-        silenceDuration: TimeInterval = 2.0,
-        initialNoSpeechTimeout: TimeInterval = 8.0,
-        maxDuration: TimeInterval = 120.0
+        silenceDuration: TimeInterval = SilenceDetector.defaultSilenceDuration,
+        initialNoSpeechTimeout: TimeInterval = SilenceDetector.defaultInitialNoSpeechTimeout,
+        maxDuration: TimeInterval = SilenceDetector.defaultMaxDuration
     ) {
         self.silenceThresholdDB = silenceThresholdDB
         self.silenceDuration = silenceDuration

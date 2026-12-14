@@ -12,7 +12,7 @@ final class SettingsStore: @unchecked Sendable {
 
     private let userDefaults: UserDefaults
     private let tokenStore: TokenStoring
-    private let recordingsDirectory: URL
+    let recordingsDirectory: URL
 
     init(
         userDefaults: UserDefaults = .standard,

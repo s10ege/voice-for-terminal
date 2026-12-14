@@ -338,7 +338,7 @@ final class OfflineMicTestController: ObservableObject {
         case .maxDurationReached:
             let url = recorder.stopRecording()
             recordedClipURL = url
-            statusMessage = url != nil ? "Reached 2-minute limit. Tap Play to listen." : nil
+            statusMessage = url != nil ? "Reached 5-minute limit. Tap Play to listen." : nil
         }
     }
 

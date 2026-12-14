@@ -195,6 +195,67 @@ final class DictationClientTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
     }
 
+    func testDictateTimeoutScalesWithAudioDurationAndCapsAtTenMinutes() {
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: nil), 30, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: 0), 30, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: -5), 30, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: .nan), 30, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: 5), 40, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: 60), 150, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: 300), 600, accuracy: 0.001)
+        XCTAssertEqual(DictationClient.dictateTimeout(forAudioDuration: 900), 600, accuracy: 0.001)
+    }
+
+    func testUploadRecordingScalesTimeoutForFiveMinuteClipAndRetryFileSize() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let transport = MockHTTPTransport(handlers: [
+            { _ in (Data(#"{"text":"long clip"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+        ])
+        let client = DictationClient(transport: transport)
+
+        let text = try await client.uploadRecording(
+            at: fileURL,
+            baseURL: baseURL,
+            token: "tok",
+            audioDuration: 300
+        )
+
+        XCTAssertEqual(text, "long clip")
+        XCTAssertEqual(transport.recordedRequests.count, 1)
+        XCTAssertEqual(transport.recordedRequests[0].timeoutInterval, 600, accuracy: 0.001)
+
+        // When audioDuration is nil (e.g. retrying a saved clip whose metadata cannot be read),
+        // file size still expands the timeout beyond the 30s base.
+        let largeRetryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("voicebridge-retry-\(UUID().uuidString).m4a")
+        try Data(count: 1_200_000).write(to: largeRetryURL)
+        defer { try? FileManager.default.removeItem(at: largeRetryURL) }
+
+        let retryTransport = MockHTTPTransport(handlers: [
+            { _ in (Data(#"{"text":"retried"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+        ])
+        let retryClient = DictationClient(transport: retryTransport)
+
+        _ = try await retryClient.uploadRecording(at: largeRetryURL, baseURL: baseURL, token: "tok")
+        XCTAssertEqual(retryTransport.recordedRequests[0].timeoutInterval, 600, accuracy: 0.001)
+    }
+
+    func testMakeDictateUploadRequestLeavesHTTPBodyNilForBackgroundUploads() throws {
+        let request = try DictationClient.makeDictateUploadRequest(
+            baseURL: baseURL,
+            token: "tok",
+            fileSize: 1_500_000,
+            timeoutInterval: 600
+        )
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
+        XCTAssertEqual(request.timeoutInterval, 600, accuracy: 0.001)
+        XCTAssertNil(request.httpBody)
+    }
+
     private func makeHTTPResponse(path: String, statusCode: Int) -> HTTPURLResponse {
         HTTPURLResponse(
             url: baseURL.appendingPathComponent(path),
