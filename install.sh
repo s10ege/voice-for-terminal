@@ -487,7 +487,6 @@ if not token.strip():
 
 print(host)
 print(port)
-print(token)
 PY
 }
 
@@ -664,11 +663,9 @@ run_install() {
 
   local host=""
   local port=""
-  local token=""
   {
     IFS= read -r host
     IFS= read -r port
-    IFS= read -r token
   } <<<"$cfg_lines"
 
   local local_url
@@ -684,15 +681,23 @@ run_install() {
   printf '\n'
   printf 'VoiceBridge laptop receiver is ready.\n'
   printf '\n'
-  printf 'Enter these in the VoiceBridge iPhone app:\n'
+
+  local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
+  local -a pair_args=(--config "$config_file")
   if [[ -n "$https_url" ]]; then
-    printf '  Receiver URL : %s\n' "$https_url"
-  else
-    printf '  Receiver URL : (run "tailscale serve status" to view your https:// URL)\n'
+    pair_args+=(--url "$https_url")
   fi
-  printf '  Bearer token : %s\n' "$token"
+
+  if [[ -x "$pair_bin" ]]; then
+    "$pair_bin" "${pair_args[@]}" </dev/null
+  else
+    "$venv_python" -m voicebridge.pair "${pair_args[@]}" </dev/null
+  fi
+
   printf '\n'
   printf 'Config file : %s\n' "$config_file"
+  printf 'Pair again  : %s\n' "$pair_bin"
+  printf 'Manual token: %s --show-token\n' "$pair_bin"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
   printf 'Uninstall   : curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash -s -- --uninstall\n'

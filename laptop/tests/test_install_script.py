@@ -172,6 +172,7 @@ exit 1
         self.remove_bin("uv")
         if not enabled:
             return
+        laptop_dir = REPO_ROOT / "laptop"
         _write_exec(
             self.bin_dir / "uv",
             f"""#!/usr/bin/env bash
@@ -184,6 +185,25 @@ case "${{1:-}}" in
     ln -sf "{sys.executable}" "$venv_dir/bin/python"
     ;;
   pip)
+    py_path=""
+    prev=""
+    for arg in "$@"; do
+      if [[ "$prev" == "--python" ]]; then
+        py_path="$arg"
+        break
+      fi
+      prev="$arg"
+    done
+    if [[ -n "$py_path" ]]; then
+      bin_dir="$(dirname "$py_path")"
+      cat > "$bin_dir/voicebridge-pair" <<'PAIR'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "voicebridge-pair $*" >> "{self.log_file}"
+PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voicebridge.pair "$@"
+PAIR
+      chmod +x "$bin_dir/voicebridge-pair"
+    fi
     ;;
   *)
     exit 1
@@ -202,6 +222,7 @@ esac
                 "#!/usr/bin/env bash\nexit 1\n",
             )
             return
+        laptop_dir = REPO_ROOT / "laptop"
         _write_exec(
             self.bin_dir / "python3",
             f"""#!/usr/bin/env bash
@@ -215,6 +236,14 @@ if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "venv" ]]; then
 set -euo pipefail
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
   echo "venv-pip $*" >> "{self.log_file}"
+  bin_dir="$(dirname "$0")"
+  cat > "$bin_dir/voicebridge-pair" <<'PAIR'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "voicebridge-pair $*" >> "{self.log_file}"
+PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voicebridge.pair "$@"
+PAIR
+  chmod +x "$bin_dir/voicebridge-pair"
   exit 0
 fi
 exec "{sys.executable}" "$@"
@@ -508,8 +537,12 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert "systemctl --user restart voicebridge.service" in calls
     assert "tailscale serve --bg http://127.0.0.1:8765" in calls
 
-    assert "https://test-laptop.example.ts.net" in res.stdout
-    assert cfg.token in res.stdout
+    assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+    assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
+    assert cfg.token not in res.stdout
+    assert cfg.token not in res.stderr
+    assert "--show-token" in res.stdout
+    assert any(c.startswith("voicebridge-pair ") for c in calls)
 
 
 def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
@@ -585,7 +618,10 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
     assert "tailscale serve --bg http://127.0.0.1:8777" in calls
     assert any("http://127.0.0.1:8777/health" in c for c in calls)
     assert "systemctl --user restart voicebridge.service" in calls
-    assert "existing-user-secret-token" in second.stdout
+    assert "Receiver URL: https://test-laptop.example.ts.net" in second.stdout
+    assert any(ch in second.stdout for ch in ("▀", "▄", "█"))
+    assert "existing-user-secret-token" not in second.stdout
+    assert "existing-user-secret-token" not in second.stderr
 
 
 def test_existing_config_with_empty_token_fails_without_modifying_file(tmp_path: Path) -> None:
@@ -849,8 +885,9 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
 
         res = h.run()
         assert res.returncode == 0, res.stderr
-        assert "real-curl-test-token" in res.stdout
-        assert "https://test-laptop.example.ts.net" in res.stdout
+        assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+        assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
+        assert "real-curl-test-token" not in res.stdout
     finally:
         server.shutdown()
         server.server_close()

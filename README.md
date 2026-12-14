@@ -160,7 +160,19 @@ The installer automates the manual steps below:
 - Checks prerequisites (Linux, Wayland session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
 - Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
-- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and prints the HTTPS URL and bearer token to enter in the iPhone app.
+- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
+
+Scan the QR code with your iPhone's normal **Camera** app to open VoiceBridge and prefill the server URL and bearer token (confirm before saving). To pair another iPhone later, run:
+
+```bash
+~/.local/share/voicebridge/.venv/bin/voicebridge-pair
+```
+
+To print the raw bearer token in plain text for manual entry, pass `--show-token`:
+
+```bash
+~/.local/share/voicebridge/.venv/bin/voicebridge-pair --show-token
+```
 
 **Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voicebridge/config.toml`.
 
@@ -230,7 +242,7 @@ Front the localhost receiver with `tailscale serve` so iOS App Transport Securit
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Enter that base URL and your bearer token in the iPhone app settings, and tap Test Connection (`GET /health`).
+Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Pair your iPhone by running `~/.local/share/voicebridge/.venv/bin/voicebridge-pair` and scanning the terminal QR code with the iPhone Camera app, or enter the base URL and bearer token manually in the iPhone app settings and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 
