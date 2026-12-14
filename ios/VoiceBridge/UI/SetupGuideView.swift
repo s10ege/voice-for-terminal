@@ -30,16 +30,6 @@ struct SetupGuideView: View {
             }
 
             Section {
-                GuideStepRow(number: 1, text: "Open the Apple Shortcuts app, tap +, search for VoiceBridge, and add Start or Stop Dictation.")
-                GuideStepRow(number: 2, text: "Open iOS Settings -> Accessibility -> Touch -> Back Tap.")
-                GuideStepRow(number: 3, text: "Choose Double Tap or Triple Tap and select your VoiceBridge shortcut.")
-            } header: {
-                Label("Back Tap", systemImage: "hand.tap")
-            } footer: {
-                Text("An option to try on iPhones without an Action Button. This path has not been verified on a device yet; if it does not start dictation, use the Lock Screen or Control Center control instead.")
-            }
-
-            Section {
                 Text("To start dictation without unlocking, open iOS Settings -> Face ID & Passcode -> Allow Access When Locked and enable Control Center, Lock Screen Widgets, and Live Activities.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)

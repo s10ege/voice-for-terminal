@@ -41,10 +41,14 @@ final class DictationCoordinator: ObservableObject {
         return DictationCoordinator()
     }
 
+    nonisolated static let unsupportedLinkMessage = "Unsupported link. Use voicebridge://dictate to start dictation."
+    nonisolated static let inAppNotConfiguredMessage = "Enter your laptop URL and bearer token above to dictate."
+
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isUploading: Bool = false
     @Published private(set) var pendingRecordingURL: URL?
     @Published private(set) var lastStatusMessage: String?
+    @Published private(set) var dictationErrorMessage: String?
 
     var requiresMicrophonePermission: Bool {
         recorder.requiresMicrophonePermission
@@ -53,7 +57,9 @@ final class DictationCoordinator: ObservableObject {
     private let settingsStore: SettingsStore
     private let client: DictationClient
     private let recorder: AudioRecording
-    private let liveActivityManager: LiveActivityManager
+    private let liveActivityManager: LiveActivityManaging
+    private let isMicrophonePermissionGranted: @MainActor () -> Bool
+    private let requestMicrophonePermission: @MainActor () async -> Bool
     private var currentStartedAt: Date?
     private var isStarting = false
     private var uploadTask: Task<String, Error>?
@@ -64,12 +70,19 @@ final class DictationCoordinator: ObservableObject {
         settingsStore: SettingsStore = .shared,
         client: DictationClient = DictationClient(),
         recorder: AudioRecording? = nil,
-        liveActivityManager: LiveActivityManager? = nil
+        liveActivityManager: LiveActivityManaging? = nil,
+        isMicrophonePermissionGranted: (@MainActor () -> Bool)? = nil,
+        requestMicrophonePermission: (@MainActor () async -> Bool)? = nil,
+        observeAudioInterruptions: Bool = true
     ) {
         self.settingsStore = settingsStore
         self.client = client
         self.recorder = recorder ?? AudioRecorder()
         self.liveActivityManager = liveActivityManager ?? LiveActivityManager()
+        self.isMicrophonePermissionGranted = isMicrophonePermissionGranted ?? {
+            AVAudioApplication.shared.recordPermission == .granted
+        }
+        self.requestMicrophonePermission = requestMicrophonePermission ?? Self.defaultRequestMicrophonePermission
 
         if let stored = settingsStore.pendingRecordingURL,
            FileManager.default.fileExists(atPath: stored.path) {
@@ -79,20 +92,22 @@ final class DictationCoordinator: ObservableObject {
             self.pendingRecordingURL = nil
         }
 
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: AVAudioSession.sharedInstance(),
-            queue: .main
-        ) { [weak self] notification in
-            guard let info = notification.userInfo,
-                  let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: typeValue),
-                  type == .began
-            else {
-                return
-            }
-            Task { @MainActor [weak self] in
-                await self?.stopAndUpload()
+        if observeAudioInterruptions {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] notification in
+                guard let info = notification.userInfo,
+                      let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeValue),
+                      type == .began
+                else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    await self?.stopAndUpload()
+                }
             }
         }
     }
@@ -111,26 +126,67 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    func startRecording() async throws {
+    func toggleDictationFromApp() async {
+        dictationErrorMessage = nil
+        if isRecording {
+            await stopAndUpload()
+            return
+        }
+        await startDictationFromApp()
+    }
+
+    func startDictationFromApp() async {
         guard !isStarting, !isRecording, !isUploading else { return }
+        dictationErrorMessage = nil
+        do {
+            try await startRecording(requestPermissionIfNeeded: true)
+        } catch {
+            dictationErrorMessage = Self.inAppErrorMessage(for: error)
+        }
+    }
+
+    @discardableResult
+    func handleIncomingURL(_ url: URL) async -> AppURLRoute {
+        let route = AppURLRoute.parse(url)
+        switch route {
+        case .dictate:
+            await startDictationFromApp()
+        case .unsupported:
+            dictationErrorMessage = Self.unsupportedLinkMessage
+        }
+        return route
+    }
+
+    func startRecording() async throws {
+        try await startRecording(requestPermissionIfNeeded: false)
+    }
+
+    private func startRecording(requestPermissionIfNeeded: Bool) async throws {
+        guard !isStarting, !isRecording, !isUploading else { return }
+
+        guard settingsStore.isConfigured else {
+            throw VoiceBridgeError.notConfigured
+        }
 
         // Gate before touching AVAudioSession: AudioRecordingIntent requires Live Activities.
         guard liveActivityManager.areActivitiesEnabled else {
             throw VoiceBridgeError.liveActivitiesDisabled
         }
 
+        isStarting = true
+        defer { isStarting = false }
+
         if recorder.requiresMicrophonePermission {
-            guard AVAudioApplication.shared.recordPermission == .granted else {
+            let granted: Bool
+            if requestPermissionIfNeeded {
+                granted = await requestMicrophonePermission()
+            } else {
+                granted = isMicrophonePermissionGranted()
+            }
+            guard granted else {
                 throw VoiceBridgeError.microphonePermissionRequired
             }
         }
-
-        guard settingsStore.isConfigured else {
-            throw VoiceBridgeError.notConfigured
-        }
-
-        isStarting = true
-        defer { isStarting = false }
 
         let startedAt = Date()
         try await liveActivityManager.startListening(startedAt: startedAt)
@@ -144,6 +200,7 @@ final class DictationCoordinator: ObservableObject {
             isRecording = true
             currentStartedAt = startedAt
             lastStatusMessage = nil
+            dictationErrorMessage = nil
         } catch {
             recorder.cancelRecording()
             await liveActivityManager.finishFailed(
@@ -288,6 +345,30 @@ final class DictationCoordinator: ObservableObject {
         if uploadBackgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(uploadBackgroundTaskID)
             uploadBackgroundTaskID = .invalid
+        }
+    }
+
+    private static func inAppErrorMessage(for error: Error) -> String {
+        switch error {
+        case VoiceBridgeError.microphonePermissionRequired:
+            return OfflineMicTestController.microphonePermissionDeniedMessage
+        case VoiceBridgeError.notConfigured:
+            return Self.inAppNotConfiguredMessage
+        default:
+            return error.localizedDescription
+        }
+    }
+
+    private static func defaultRequestMicrophonePermission() async -> Bool {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            return true
+        case .undetermined:
+            return await AVAudioApplication.requestRecordPermission()
+        case .denied:
+            return false
+        @unknown default:
+            return false
         }
     }
 }

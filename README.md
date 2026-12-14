@@ -22,7 +22,7 @@ VoiceBridge works *within* iOS's documented lock-screen capabilities instead of 
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Recording stops automatically after ~2 seconds of silence (or on a second press), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url` set, tapping it opens an iOS Shortcut that records and sends the dictation.
+3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voicebridge://dictate"`, tapping it opens the VoiceBridge app and starts in-app dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -35,13 +35,14 @@ flowchart LR
         HK["Hyprland Keybind"] --> NTFY["voicebridge-notify (ntfy)"]
     end
 
-    subgraph iPhone["Locked iPhone (No Unlock / No App Open)"]
-        AB["Action Button / Lock Screen Control"] --> INT["AudioRecordingIntent + LiveActivity"]
+    subgraph iPhone["iPhone (VoiceBridge App)"]
+        AB["Action Button / Lock Screen Control / App Shortcut"] --> INT["AudioRecordingIntent + LiveActivity"]
+        DL["Tap ntfy Link (voicebridge://dictate)"] --> REC
         INT --> REC["AVAudioRecorder (16 kHz mono AAC .m4a + silence stop)"]
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
-    NTFY -. "Optional tap link (ntfy_click_url)" .-> SC["iOS Shortcut 'VoiceBridge' (Record Audio + POST)"]
+    NTFY -. "Optional tap link (ntfy_click_url)" .-> DL
 
     subgraph Tailnet["Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -55,7 +56,6 @@ flowchart LR
     end
 
     REC -- "POST /dictate (Bearer token, audio/mp4)" --> TS
-    SC -- "POST /dictate (Bearer token)" --> TS
     TS --> SRV
     SRV --> WH
     WH --> SRV
@@ -67,7 +67,7 @@ flowchart LR
 ### Repository Layout
 
 - [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
 ### Shared HTTP Contract
@@ -190,7 +190,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
-- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"shortcuts://run-shortcut?name=VoiceBridge"`. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
+- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voicebridge://dictate"` to open the VoiceBridge iOS app and start recording. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
 ### 3. Expose Over Tailscale HTTPS
 
@@ -217,10 +217,10 @@ Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE
 
 ### 5. Optional Laptop Shortcut (`ntfy` Chime)
 
-A laptop keybind can chime your iPhone when you are ready to talk. Configure a tap link to open an iOS Shortcut and start recording, including on iPhones without an Action Button. The notification itself does not start the microphone.
+A laptop keybind can chime your iPhone when you are ready to talk. Configure `ntfy_click_url = "voicebridge://dictate"` so tapping the notification or its **Record** button opens the VoiceBridge iOS app and starts in-app dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voicebridge/config.toml`.
-2. To record by tapping the notification or its **Record** button, create an iOS Shortcut named **VoiceBridge**: **Record Audio**, then **Get Contents of URL** with your receiver's `/dictate` URL, Method **POST**, Request Body **File** (the Recorded Audio), and header `Authorization: Bearer <token>`, then **Show Result**. Set `ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"` in the config. If unset, the notification remains a cue to start recording manually.
+2. Set `ntfy_click_url = "voicebridge://dictate"` in `~/.config/voicebridge/config.toml` so tapping the notification or its **Record** button opens VoiceBridge and starts recording immediately. If unset, the notification remains a cue to start recording manually. (If you do not install the app and use the iOS Shortcut fallback instead, see [`docs/ios-shortcut.md`](docs/ios-shortcut.md).)
 3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
@@ -274,18 +274,18 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 ## iPhone Setup
 
-### Instant Free Client: iOS Shortcut
-
-Want to dictate from your iPhone right away with no Apple Developer account, TestFlight, or app build? Use Apple's built-in **Shortcuts** app as a VoiceBridge client. It works on any iPhone (including models without an Action Button) via Back Tap or Lock Screen / Control Center, and by tapping the laptop's `ntfy` notification once `voicebridge-notify` supports `ntfy_click_url`. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
-
 ### Native iOS App
 
-The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight. See [`ios/README.md`](ios/README.md) for:
+The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voicebridge://dictate` for notification taps and an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
 - Pairing the iPhone with `https://<laptop>.<tailnet>.ts.net` and your bearer token
-- Assigning VoiceBridge to the **Action Button** or a **Lock Screen Control**
+- Assigning VoiceBridge to the **Action Button**, **Lock Screen**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so recording works without unlocking
+
+### No-App Fallback: iOS Shortcut
+
+If you do not install the VoiceBridge iOS app, you can use Apple's built-in **Shortcuts** app as a fallback client talking directly to the same `POST /dictate` endpoint. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
 
 ---
 

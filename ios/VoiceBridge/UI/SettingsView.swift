@@ -15,7 +15,11 @@ struct SettingsView: View {
     @State private var saveError: String?
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
-    @State private var dictationError: String?
+    @State private var navigationPath = NavigationPath()
+
+    private enum Destination: Hashable {
+        case setupGuide
+    }
 
     private var isConfigured: Bool {
         SettingsStore.normalizeBaseURL(baseURLText) != nil
@@ -40,7 +44,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             Form {
                 Section {
                     TextField("https://laptop.tailnet.ts.net", text: $baseURLText)
@@ -132,7 +136,7 @@ struct SettingsView: View {
                             .accessibilityIdentifier("dictationStatusLabel")
                     }
 
-                    if let dictationError {
+                    if let dictationError = coordinator.dictationErrorMessage {
                         Label(dictationError, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
                             .foregroundStyle(.red)
@@ -296,9 +300,7 @@ struct SettingsView: View {
                 }
 
                 Section("Setup & Help") {
-                    NavigationLink {
-                        SetupGuideView()
-                    } label: {
+                    NavigationLink(value: Destination.setupGuide) {
                         Label("Setup Guide", systemImage: "book")
                     }
                     .accessibilityIdentifier("setupGuideLink")
@@ -315,6 +317,12 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("VoiceBridge")
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .setupGuide:
+                    SetupGuideView()
+                }
+            }
             .onAppear {
                 baseURLText = settingsStore.baseURLString
                 tokenText = settingsStore.loadToken()
@@ -331,6 +339,20 @@ struct SettingsView: View {
                 if isRecording {
                     micTest.stopAll(deactivateAudioSession: false)
                 }
+            }
+        }
+        .onOpenURL { url in
+            navigationPath = NavigationPath()
+            if AppURLRoute.parse(url) == .dictate,
+               settingsStore.isConfigured,
+               !coordinator.isRecording,
+               !coordinator.isUploading
+            {
+                micTest.stopAll(deactivateAudioSession: false)
+            }
+            Task {
+                await coordinator.handleIncomingURL(url)
+                refreshPermissionState()
             }
         }
     }
@@ -364,21 +386,8 @@ struct SettingsView: View {
     }
 
     private func toggleDictation() async {
-        dictationError = nil
-        if !coordinator.isRecording,
-           coordinator.requiresMicrophonePermission,
-           AVAudioApplication.shared.recordPermission == .undetermined
-        {
-            _ = await AVAudioApplication.requestRecordPermission()
-            refreshPermissionState()
-        }
-        do {
-            try await coordinator.toggleDictation()
-        } catch VoiceBridgeError.microphonePermissionRequired {
-            dictationError = OfflineMicTestController.microphonePermissionDeniedMessage
-        } catch {
-            dictationError = error.localizedDescription
-        }
+        await coordinator.toggleDictationFromApp()
+        refreshPermissionState()
     }
 
     private func testConnection() async {
