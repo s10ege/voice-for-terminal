@@ -128,7 +128,7 @@ final class PairingRequestTests: XCTestCase {
     }
 
     @MainActor
-    func testScannedCodeSavesNothingUntilConfirmed() throws {
+    func testStagedPairingCodeSavesNothingUntilConfirmed() throws {
         let store = SettingsStore(
             userDefaults: defaults,
             tokenStore: InMemoryPairingTokenStore(),
@@ -137,24 +137,30 @@ final class PairingRequestTests: XCTestCase {
         store.baseURLString = "https://old-laptop.tailnet.ts.net"
         try store.saveToken("old-token")
         let coordinator = DictationCoordinator(settingsStore: store, observeAudioInterruptions: false)
-
-        XCTAssertNil(PairingRequest.parse("not a pairing code"))
-        XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://old-laptop.tailnet.ts.net")
-        XCTAssertEqual(store.loadToken(), "old-token")
-
         let code = #"{"v":1,"url":"https://new-laptop.tailnet.ts.net","token":"new-token"}"#
+        let expected = PairingRequest(baseURL: URL(string: "https://new-laptop.tailnet.ts.net")!, token: "new-token")
 
-        // Scan, then dismiss the confirmation with Cancel.
-        let cancelled = try XCTUnwrap(PairingRequest.parse(code))
-        XCTAssertEqual(cancelled.displayServerAddress, "new-laptop.tailnet.ts.net")
+        XCTAssertFalse(coordinator.stagePairingCode("not a pairing code"))
+        XCTAssertNil(coordinator.pendingPairingRequest)
         XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://old-laptop.tailnet.ts.net")
         XCTAssertEqual(store.loadToken(), "old-token")
 
-        // Scan again, then confirm with Save & Test.
-        let confirmed = try XCTUnwrap(PairingRequest.parse(code))
+        XCTAssertTrue(coordinator.stagePairingCode(code))
+        XCTAssertEqual(coordinator.pendingPairingRequest, expected)
+        XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://old-laptop.tailnet.ts.net")
         XCTAssertEqual(store.loadToken(), "old-token")
+
+        coordinator.cancelPendingPairing()
+        XCTAssertNil(coordinator.pendingPairingRequest)
+        XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://old-laptop.tailnet.ts.net")
+        XCTAssertEqual(store.loadToken(), "old-token")
+
+        XCTAssertTrue(coordinator.stagePairingCode(code))
+        let confirmed = try XCTUnwrap(coordinator.pendingPairingRequest)
+        coordinator.cancelPendingPairing()
         let savedURL = try coordinator.applyPairing(confirmed)
 
+        XCTAssertNil(coordinator.pendingPairingRequest)
         XCTAssertEqual(savedURL.absoluteString, "https://new-laptop.tailnet.ts.net")
         XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://new-laptop.tailnet.ts.net")
         XCTAssertEqual(store.loadToken(), "new-token")

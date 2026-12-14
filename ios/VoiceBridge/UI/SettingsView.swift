@@ -18,7 +18,6 @@ struct SettingsView: View {
     @State private var navigationPath = NavigationPath()
     @State private var isScanningPairingCode = false
     @State private var scannedPairingCode: String?
-    @State private var pendingPairing: PairingRequest?
     @State private var pairingError: String?
 
     private enum Destination: Hashable {
@@ -405,14 +404,14 @@ struct SettingsView: View {
         .alert(
             "Pair with Laptop Receiver?",
             isPresented: Binding(
-                get: { pendingPairing != nil },
+                get: { coordinator.pendingPairingRequest != nil },
                 set: { isPresented in
                     if !isPresented {
-                        pendingPairing = nil
+                        coordinator.cancelPendingPairing()
                     }
                 }
             ),
-            presenting: pendingPairing
+            presenting: coordinator.pendingPairingRequest
         ) { request in
             Button("Cancel", role: .cancel) {}
             Button("Save & Test") {
@@ -484,11 +483,9 @@ struct SettingsView: View {
     private func handleScannedPairingCode() {
         guard let code = scannedPairingCode else { return }
         scannedPairingCode = nil
-        guard let request = PairingRequest.parse(code) else {
+        if !coordinator.stagePairingCode(code) {
             pairingError = PairingRequest.invalidCodeMessage
-            return
         }
-        pendingPairing = request
     }
 
     private func confirmPairing(_ request: PairingRequest) async {

@@ -49,6 +49,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var pendingRecordingURL: URL?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
+    @Published private(set) var pendingPairingRequest: PairingRequest?
 
     var requiresMicrophonePermission: Bool {
         recorder.requiresMicrophonePermission
@@ -155,6 +156,18 @@ final class DictationCoordinator: ObservableObject {
             dictationErrorMessage = Self.unsupportedLinkMessage
         }
         return route
+    }
+
+    func stagePairingCode(_ scannedCode: String) -> Bool {
+        guard let request = PairingRequest.parse(scannedCode) else {
+            return false
+        }
+        pendingPairingRequest = request
+        return true
+    }
+
+    func cancelPendingPairing() {
+        pendingPairingRequest = nil
     }
 
     @discardableResult
