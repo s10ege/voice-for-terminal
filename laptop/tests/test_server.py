@@ -308,9 +308,8 @@ def test_dictate_without_language_header_passes_none() -> None:
     [
         (LANGUAGE_HEADER, "tr", "tr"),
         (LANGUAGE_HEADER, "en", "en"),
-        ("x-voicebridge-language", "TR", "tr"),
+        ("x-voicebridge-language", "tr", "tr"),
         (LANGUAGE_HEADER, " en ", "en"),
-        (LANGUAGE_HEADER, "de", "de"),
     ],
 )
 def test_dictate_accepts_valid_language_header(
@@ -341,6 +340,10 @@ def test_dictate_accepts_valid_language_header(
         "   ",
         "xx",
         "auto",
+        "TR",
+        "En",
+        "de",
+        "yue",
         "turkish",
         "english",
         "tr-TR",

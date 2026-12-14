@@ -195,7 +195,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testRetryPendingRecordingAfterRelaunchUsesPersistedLanguageSetting() async throws {
+    func testRetryPendingRecordingAfterRelaunchUsesRecordedLanguage() async throws {
         let store = makeSettingsStore(language: .turkish)
         let failResponse = makeHTTPResponse(statusCode: 503)
         let firstTransport = CoordinatorMockHTTPTransport(handlers: [
@@ -218,6 +218,7 @@ final class DictationCoordinatorTests: XCTestCase {
             tokenStore: CoordinatorInMemoryTokenStore(token: "test-token"),
             recordingsDirectory: tempDir
         )
+        reloadedStore.language = .english
         let okResponse = makeHTTPResponse(statusCode: 200)
         let retryTransport = CoordinatorMockHTTPTransport(handlers: [
             { _ in (Data(#"{"text":"merhaba"}"#.utf8), okResponse) },
@@ -241,16 +242,16 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testRetryPendingRecordingReflectsUpdatedLanguageSetting() async throws {
+    func testRetryPendingRecordingUsesRecordedLanguageAfterPickerChanges() async throws {
         let store = makeSettingsStore(language: .turkish)
         let failResponse = makeHTTPResponse(statusCode: 503)
         let okResponse = makeHTTPResponse(statusCode: 200)
         let transport = CoordinatorMockHTTPTransport(handlers: [
             { _ in (Data(), failResponse) },
             { _ in (Data(), failResponse) },
-            { _ in (Data(#"{"text":"done"}"#.utf8), okResponse) },
+            { _ in (Data(#"{"text":"merhaba"}"#.utf8), okResponse) },
         ])
-        let clipURL = tempDir.appendingPathComponent("retry-updated.m4a")
+        let clipURL = tempDir.appendingPathComponent("retry-recorded-language.m4a")
         let coordinator = DictationCoordinator(
             settingsStore: store,
             client: DictationClient(transport: transport),
@@ -269,13 +270,99 @@ final class DictationCoordinatorTests: XCTestCase {
         await coordinator.retryPendingRecording()
         XCTAssertEqual(
             transport.recordedRequests[1].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
-            "en"
+            "tr"
         )
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, clipURL.path)
 
         store.language = .auto
         await coordinator.retryPendingRecording()
+        XCTAssertEqual(
+            transport.recordedRequests[2].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+        XCTAssertNil(coordinator.pendingRecordingURL)
+        XCTAssertEqual(coordinator.lastStatusMessage, "Sent: merhaba")
+    }
+
+    @MainActor
+    func testSuccessfulNewRecordingKeepsOlderPendingRecordingLanguage() async throws {
+        let store = makeSettingsStore(language: .turkish)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(), failResponse) },
+            { _ in (Data(#"{"text":"hello"}"#.utf8), okResponse) },
+            { _ in (Data(#"{"text":"merhaba"}"#.utf8), okResponse) },
+        ])
+        let olderClipURL = tempDir.appendingPathComponent("older.m4a")
+        let newerClipURL = tempDir.appendingPathComponent("newer.m4a")
+        let recorder = CoordinatorMockRecorder(fileURL: olderClipURL)
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: recorder,
+            liveActivityManager: MockLiveActivityManager()
+        )
+
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, olderClipURL.path)
+
+        store.language = .english
+        recorder.nextFileURL = newerClipURL
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(
+            transport.recordedRequests[1].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "en"
+        )
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, olderClipURL.path)
+
+        let relaunchedCoordinator = DictationCoordinator(
+            settingsStore: SettingsStore(
+                userDefaults: defaults,
+                tokenStore: CoordinatorInMemoryTokenStore(token: "test-token"),
+                recordingsDirectory: tempDir
+            ),
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorMockRecorder(fileURL: olderClipURL),
+            liveActivityManager: MockLiveActivityManager()
+        )
+        XCTAssertEqual(relaunchedCoordinator.pendingRecordingURL?.path, olderClipURL.path)
+        await relaunchedCoordinator.retryPendingRecording()
+
+        XCTAssertEqual(transport.recordedRequests.count, 3)
+        XCTAssertEqual(
+            transport.recordedRequests[2].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+        XCTAssertNil(relaunchedCoordinator.pendingRecordingURL)
+    }
+
+    @MainActor
+    func testRetryPendingRecordingSavedWithoutLanguageSendsNoHeader() async throws {
+        let store = makeSettingsStore(language: .english)
+        let clipURL = tempDir.appendingPathComponent("saved-before-language.m4a")
+        try Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]).write(to: clipURL)
+        store.pendingRecordingURL = clipURL
+
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(#"{"text":"hello"}"#.utf8), okResponse) },
+        ])
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorMockRecorder(fileURL: clipURL),
+            liveActivityManager: MockLiveActivityManager()
+        )
+
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, clipURL.path)
+        await coordinator.retryPendingRecording()
+
+        XCTAssertEqual(transport.recordedRequests.count, 1)
         XCTAssertNil(
-            transport.recordedRequests[2].value(forHTTPHeaderField: "X-VoiceBridge-Language")
+            transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language")
         )
         XCTAssertNil(coordinator.pendingRecordingURL)
     }

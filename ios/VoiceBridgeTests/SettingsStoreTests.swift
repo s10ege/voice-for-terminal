@@ -150,6 +150,24 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .auto)
     }
 
+    func testPendingRecordingLanguagePersistsAndClearsWithPendingRecording() {
+        let recordings = URL(fileURLWithPath: "/containers/APP/Recordings", isDirectory: true)
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
+        XCTAssertEqual(store.pendingRecordingLanguage, .auto)
+
+        store.pendingRecordingURL = recordings.appendingPathComponent("dictation-1.m4a")
+        store.pendingRecordingLanguage = .turkish
+
+        let reloaded = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
+        XCTAssertEqual(reloaded.pendingRecordingLanguage, .turkish)
+        XCTAssertEqual(reloaded.language, .auto)
+
+        reloaded.pendingRecordingURL = nil
+        let afterClear = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
+        XCTAssertNil(afterClear.pendingRecordingURL)
+        XCTAssertEqual(afterClear.pendingRecordingLanguage, .auto)
+    }
+
     func testKeychainTokenStoreRoundTripsWithAfterFirstUnlockAccessibility() throws {
         let keychain = KeychainTokenStore(service: "VoiceBridgeTests.\(UUID().uuidString)", account: "token")
         defer { try? keychain.deleteToken() }

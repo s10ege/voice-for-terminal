@@ -31,13 +31,14 @@ enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Persists base URL, language choice, and pending-recording file name in UserDefaults
+/// Persists base URL, language choice, and pending-recording file name and language in UserDefaults
 /// and the bearer token in Keychain (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voicebridge.baseURL"
         static let pendingRecordingFileName = "voicebridge.pendingRecordingFileName"
         static let language = "voicebridge.language"
+        static let pendingRecordingLanguage = "voicebridge.pendingRecordingLanguage"
     }
 
     static let shared = SettingsStore()
@@ -73,21 +74,13 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     var language: DictationLanguage {
-        get {
-            guard let raw = userDefaults.string(forKey: Keys.language),
-                  let parsed = DictationLanguage(rawValue: raw)
-            else {
-                return .auto
-            }
-            return parsed
-        }
-        set {
-            if newValue == .auto {
-                userDefaults.removeObject(forKey: Keys.language)
-            } else {
-                userDefaults.set(newValue.rawValue, forKey: Keys.language)
-            }
-        }
+        get { storedLanguage(forKey: Keys.language) }
+        set { storeLanguage(newValue, forKey: Keys.language) }
+    }
+
+    var pendingRecordingLanguage: DictationLanguage {
+        get { storedLanguage(forKey: Keys.pendingRecordingLanguage) }
+        set { storeLanguage(newValue, forKey: Keys.pendingRecordingLanguage) }
     }
 
     var pendingRecordingURL: URL? {
@@ -102,7 +95,25 @@ final class SettingsStore: @unchecked Sendable {
                 userDefaults.set(url.lastPathComponent, forKey: Keys.pendingRecordingFileName)
             } else {
                 userDefaults.removeObject(forKey: Keys.pendingRecordingFileName)
+                userDefaults.removeObject(forKey: Keys.pendingRecordingLanguage)
             }
+        }
+    }
+
+    private func storedLanguage(forKey key: String) -> DictationLanguage {
+        guard let raw = userDefaults.string(forKey: key),
+              let parsed = DictationLanguage(rawValue: raw)
+        else {
+            return .auto
+        }
+        return parsed
+    }
+
+    private func storeLanguage(_ language: DictationLanguage, forKey key: String) {
+        if language == .auto {
+            userDefaults.removeObject(forKey: key)
+        } else {
+            userDefaults.set(language.rawValue, forKey: key)
         }
     }
 

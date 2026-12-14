@@ -8,18 +8,10 @@ from types import SimpleNamespace
 
 import av
 import faster_whisper
-from faster_whisper import tokenizer as faster_whisper_tokenizer
 import numpy as np
 import pytest
 
-from voicebridge.transcribe import (
-    WHISPER_LANGUAGES,
-    AudioDecodeError,
-    UnsupportedLanguageError,
-    WhisperTranscriber,
-    decode_audio_bytes,
-    normalize_language_code,
-)
+from voicebridge.transcribe import AudioDecodeError, WhisperTranscriber, decode_audio_bytes
 
 
 AAC_FRAME_SAMPLES = 1024
@@ -71,46 +63,6 @@ def test_decode_aac_keeps_length_and_continuity(source_rate: int) -> None:
     assert _longest_exact_zero_run(audio) < 16
 
 
-def test_whisper_languages_matches_faster_whisper() -> None:
-    assert WHISPER_LANGUAGES == frozenset(faster_whisper_tokenizer._LANGUAGE_CODES)
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("tr", "tr"),
-        ("en", "en"),
-        ("TR", "tr"),
-        (" en ", "en"),
-        ("de", "de"),
-        ("yue", "yue"),
-    ],
-)
-def test_normalize_language_code_accepts_supported_codes(raw: str, expected: str) -> None:
-    assert normalize_language_code(raw) == expected
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "",
-        "   ",
-        "auto",
-        "xx",
-        "turkish",
-        "tr-TR",
-        "en_US",
-        "tr, en",
-        "tr\n",
-        "İ",
-        "türkçe",
-    ],
-)
-def test_normalize_language_code_rejects_invalid_values(raw: str) -> None:
-    with pytest.raises(UnsupportedLanguageError):
-        normalize_language_code(raw)
-
-
 def test_whisper_transcriber_language_override_preserves_config_and_logs(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -146,7 +98,3 @@ def test_whisper_transcriber_language_override_preserves_config_and_logs(
     assert auto_transcriber.transcribe(audio) == "merhaba"
     assert auto_transcriber.transcribe(audio, language="tr") == "merhaba"
     assert seen_languages == ["tr", "en", "tr", None, "tr"]
-
-    with pytest.raises(UnsupportedLanguageError):
-        auto_transcriber.transcribe(audio, language="xx")
-    assert len(seen_languages) == 5
