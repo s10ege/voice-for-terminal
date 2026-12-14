@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# VoiceBridge Linux laptop receiver installer, upgrader, and uninstaller.
+# VoiceBridge Linux laptop receiver installer and upgrader.
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash
-#   curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash -s -- --uninstall
 
 set -euo pipefail
 
 DEFAULT_REPO_URL="https://github.com/s10ege/voicebridge.git"
 SERVICE_NAME="voicebridge.service"
 TMP_CONFIG=""
-TAILSCALE_HTTPS_URL=""
 
 cleanup() {
   if [[ -n "$TMP_CONFIG" && -e "$TMP_CONFIG" ]]; then
@@ -39,17 +37,10 @@ Usage:
   install.sh [OPTIONS]
 
 Options:
-  --uninstall      Stop and remove the systemd user service, Tailscale Serve
-                   route, and ~/.local/share/voicebridge. Keeps config.toml.
-  --purge-config   With --uninstall, also remove ~/.config/voicebridge/config.toml.
   -h, --help       Show this help message.
 
 Environment overrides:
   VOICEBRIDGE_REPO_URL         Git repository URL (default: https://github.com/s10ege/voicebridge.git)
-  VOICEBRIDGE_BRANCH           Optional git branch to clone
-  VOICEBRIDGE_INSTALL_DIR      Install directory (default: ~/.local/share/voicebridge)
-  VOICEBRIDGE_CONFIG_DIR       Config directory (default: ~/.config/voicebridge)
-  VOICEBRIDGE_SYSTEMD_DIR      systemd user unit dir (default: ~/.config/systemd/user)
   VOICEBRIDGE_HEALTH_TIMEOUT   Seconds to wait for /health (default: 300)
   VOICEBRIDGE_HEALTH_INTERVAL  Seconds between /health checks (default: 2)
 EOF
@@ -152,77 +143,19 @@ line_matches_target() {
   [[ " $line " == *" $target "* || " $line " == *" $target/"* ]]
 }
 
-extract_serve_https_url() {
-  local serve_text="$1"
-  local target_url="$2"
-  local current_url=""
-  local first_url=""
+serve_route_exists() {
+  local target_url="$1"
+  local serve_status_out=""
   local line
-  local candidate
 
+  serve_status_out="$(tailscale serve status </dev/null 2>/dev/null || true)"
   while IFS= read -r line; do
-    if [[ "$line" =~ (https://[^[:space:]]+) ]]; then
-      candidate="${BASH_REMATCH[1]%/}"
-      current_url="$candidate"
-      if [[ -z "$first_url" ]]; then
-        first_url="$candidate"
-      fi
-    fi
-    if [[ -n "$current_url" ]] && line_matches_target "$line" "$target_url"; then
-      printf '%s\n' "$current_url"
+    if line_matches_target "$line" "$target_url"; then
       return 0
     fi
-  done <<<"$serve_text"
-
-  if [[ -n "$first_url" ]]; then
-    printf '%s\n' "$first_url"
-    return 0
-  fi
+  done <<<"$serve_status_out"
 
   return 1
-}
-
-extract_serve_port_for_target() {
-  local serve_text="$1"
-  local target_url="$2"
-  local current_url=""
-  local line
-  local hostport
-
-  while IFS= read -r line; do
-    if [[ "$line" =~ (https://[^[:space:]]+) ]]; then
-      current_url="${BASH_REMATCH[1]%/}"
-    fi
-    if [[ -n "$current_url" ]] && line_matches_target "$line" "$target_url"; then
-      hostport="${current_url#https://}"
-      hostport="${hostport%%/*}"
-      if [[ "$hostport" == *:* ]]; then
-        printf '%s\n' "${hostport##*:}"
-      else
-        printf '443\n'
-      fi
-      return 0
-    fi
-  done <<<"$serve_text"
-
-  return 1
-}
-
-extract_dns_name_from_status_json() {
-  local python_bin="$1"
-  local status_json="$2"
-  "$python_bin" -c '
-import json, sys
-try:
-    data = json.load(sys.stdin)
-except Exception:
-    sys.exit(1)
-dns = (data.get("Self") or {}).get("DNSName") or ""
-dns = dns.strip().rstrip(".")
-if not dns:
-    sys.exit(1)
-print(f"https://{dns}")
-' <<<"$status_json" 2>/dev/null
 }
 
 check_install_prerequisites() {
@@ -323,8 +256,7 @@ check_install_prerequisites() {
 
 sync_repository() {
   local repo_url="$1"
-  local branch="$2"
-  local install_dir="$3"
+  local install_dir="$2"
 
   if [[ -d "$install_dir/.git" ]]; then
     info "Upgrading existing VoiceBridge checkout in $install_dir..."
@@ -344,11 +276,7 @@ sync_repository() {
 
   info "Cloning VoiceBridge into $install_dir..."
   mkdir -p "$(dirname "$install_dir")"
-  if [[ -n "$branch" ]]; then
-    git clone --branch "$branch" "$repo_url" "$install_dir" </dev/null
-  else
-    git clone "$repo_url" "$install_dir" </dev/null
-  fi
+  git clone "$repo_url" "$install_dir" </dev/null
 }
 
 install_python_package() {
@@ -490,44 +418,6 @@ print(port)
 PY
 }
 
-read_host_port_best_effort() {
-  local config_file="$1"
-  local install_dir="$2"
-  local py_bin=""
-
-  if [[ ! -f "$config_file" ]]; then
-    printf '127.0.0.1\n8765\n'
-    return 0
-  fi
-
-  if python_is_311_plus "$install_dir/.venv/bin/python"; then
-    py_bin="$install_dir/.venv/bin/python"
-  elif command -v python3 >/dev/null 2>&1 && python_is_311_plus "$(command -v python3)"; then
-    py_bin="$(command -v python3)"
-  fi
-
-  if [[ -n "$py_bin" ]]; then
-    "$py_bin" - "$config_file" <<'PY' 2>/dev/null || printf '127.0.0.1\n8765\n'
-import sys
-import tomllib
-
-with open(sys.argv[1], "rb") as f:
-    data = tomllib.load(f)
-host = data.get("host", "127.0.0.1")
-port = data.get("port", 8765)
-if not isinstance(host, str) or not host:
-    host = "127.0.0.1"
-if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
-    port = 8765
-print(host)
-print(port)
-PY
-    return 0
-  fi
-
-  printf '127.0.0.1\n8765\n'
-}
-
 install_systemd_service() {
   local install_dir="$1"
   local systemd_dir="$2"
@@ -557,17 +447,14 @@ install_systemd_service() {
 
 configure_tailscale_serve() {
   local local_url="$1"
-  local venv_python="$2"
   local serve_out=""
   local serve_rc=0
-  local serve_status_out=""
-  local ts_status_json=""
-  local https_url=""
+  local enable_hint="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 
   info "Exposing $local_url over Tailscale HTTPS..."
 
   set +e
-  serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1)"
+  serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee /dev/stderr)"
   serve_rc=$?
   set -e
 
@@ -576,32 +463,21 @@ configure_tailscale_serve() {
       exit 1
     fi
     set +e
-    serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1)"
+    serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee /dev/stderr)"
     serve_rc=$?
     set -e
   fi
 
   if [[ "$serve_rc" -ne 0 ]]; then
     if is_tailscale_https_error "$serve_out"; then
-      printf '%s\n' "$serve_out" >&2
-      die "Tailscale HTTPS certificates (or Serve) are not enabled on your tailnet. Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if a link appeared above), then re-run this installer."
+      die "Tailscale HTTPS certificates (or Serve) are not enabled on your tailnet. $enable_hint"
     fi
-    printf '%s\n' "$serve_out" >&2
     die "tailscale serve failed (exit $serve_rc)."
   fi
 
-  TAILSCALE_HTTPS_URL=""
-  serve_status_out="$(tailscale serve status </dev/null 2>/dev/null || true)"
-  if https_url="$(extract_serve_https_url "$serve_status_out" "$local_url")"; then
-    :
-  elif https_url="$(extract_serve_https_url "$serve_out" "$local_url")"; then
-    :
-  else
-    ts_status_json="$(tailscale status --json </dev/null 2>/dev/null || true)"
-    https_url="$(extract_dns_name_from_status_json "$venv_python" "$ts_status_json" || true)"
+  if ! serve_route_exists "$local_url"; then
+    die "tailscale serve did not create an HTTPS route for $local_url. $enable_hint"
   fi
-
-  TAILSCALE_HTTPS_URL="$https_url"
 }
 
 wait_for_health() {
@@ -611,6 +487,7 @@ wait_for_health() {
   local health_url="${local_url}/health"
   local deadline
   local health_body=""
+  local n_restarts=""
 
   if ! [[ "$timeout_sec" =~ ^[0-9]+$ ]]; then
     die "VOICEBRIDGE_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
@@ -626,8 +503,9 @@ wait_for_health() {
       return 0
     fi
 
-    if systemctl --user is-failed --quiet "$SERVICE_NAME" </dev/null 2>/dev/null; then
-      die "$SERVICE_NAME entered the failed state before becoming healthy. Inspect logs with: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
+    n_restarts="$(systemctl --user show -p NRestarts --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    if [[ "$n_restarts" =~ ^[1-9][0-9]*$ ]] || systemctl --user is-failed --quiet "$SERVICE_NAME" </dev/null 2>/dev/null; then
+      die "$SERVICE_NAME crashed before becoming healthy. Inspect logs with: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
     fi
 
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
@@ -640,10 +518,9 @@ wait_for_health() {
 
 run_install() {
   local repo_url="${VOICEBRIDGE_REPO_URL:-$DEFAULT_REPO_URL}"
-  local branch="${VOICEBRIDGE_BRANCH:-}"
-  local install_dir="${VOICEBRIDGE_INSTALL_DIR:-$HOME/.local/share/voicebridge}"
-  local config_dir="${VOICEBRIDGE_CONFIG_DIR:-$HOME/.config/voicebridge}"
-  local systemd_dir="${VOICEBRIDGE_SYSTEMD_DIR:-$HOME/.config/systemd/user}"
+  local install_dir="$HOME/.local/share/voicebridge"
+  local config_dir="$HOME/.config/voicebridge"
+  local systemd_dir="$HOME/.config/systemd/user"
   local health_timeout="${VOICEBRIDGE_HEALTH_TIMEOUT:-300}"
   local health_interval="${VOICEBRIDGE_HEALTH_INTERVAL:-2}"
   local venv_python="$install_dir/.venv/bin/python"
@@ -652,7 +529,7 @@ run_install() {
   check_platform_and_user
   check_install_prerequisites
 
-  sync_repository "$repo_url" "$branch" "$install_dir"
+  sync_repository "$repo_url" "$install_dir"
   install_python_package "$install_dir"
   ensure_config "$install_dir" "$config_dir" "$venv_python"
 
@@ -673,8 +550,7 @@ run_install() {
 
   install_systemd_service "$install_dir" "$systemd_dir"
 
-  configure_tailscale_serve "$local_url" "$venv_python"
-  local https_url="$TAILSCALE_HTTPS_URL"
+  configure_tailscale_serve "$local_url"
 
   wait_for_health "$local_url" "$health_timeout" "$health_interval"
 
@@ -683,15 +559,11 @@ run_install() {
   printf '\n'
 
   local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
-  local -a pair_args=(--config "$config_file")
-  if [[ -n "$https_url" ]]; then
-    pair_args+=(--url "$https_url")
-  fi
 
   if [[ -x "$pair_bin" ]]; then
-    "$pair_bin" "${pair_args[@]}" </dev/null
+    "$pair_bin" --config "$config_file" </dev/null
   else
-    "$venv_python" -m voicebridge.pair "${pair_args[@]}" </dev/null
+    "$venv_python" -m voicebridge.pair --config "$config_file" </dev/null
   fi
 
   printf '\n'
@@ -700,108 +572,12 @@ run_install() {
   printf 'Manual token: %s --show-token\n' "$pair_bin"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
-  printf 'Uninstall   : curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash -s -- --uninstall\n'
-}
-
-run_uninstall() {
-  local purge_config="$1"
-  local install_dir="${VOICEBRIDGE_INSTALL_DIR:-$HOME/.local/share/voicebridge}"
-  local config_dir="${VOICEBRIDGE_CONFIG_DIR:-$HOME/.config/voicebridge}"
-  local systemd_dir="${VOICEBRIDGE_SYSTEMD_DIR:-$HOME/.config/systemd/user}"
-  local config_file="$config_dir/config.toml"
-  local unit_file="$systemd_dir/$SERVICE_NAME"
-
-  check_platform_and_user
-
-  local hp_lines
-  hp_lines="$(read_host_port_best_effort "$config_file" "$install_dir")"
-  local host="127.0.0.1"
-  local port="8765"
-  {
-    IFS= read -r host
-    IFS= read -r port
-  } <<<"$hp_lines"
-  local local_url
-  local_url="$(format_local_url "$host" "$port")"
-
-  if command -v systemctl >/dev/null 2>&1; then
-    info "Stopping and disabling $SERVICE_NAME..."
-    systemctl --user disable --now "$SERVICE_NAME" </dev/null >/dev/null 2>&1 || true
-    if [[ -f "$unit_file" ]]; then
-      rm -f "$unit_file"
-      info "Removed $unit_file."
-    fi
-    systemctl --user daemon-reload </dev/null >/dev/null 2>&1 || true
-  elif [[ -f "$unit_file" ]]; then
-    rm -f "$unit_file"
-    info "Removed $unit_file."
-  fi
-
-  if command -v tailscale >/dev/null 2>&1; then
-    local serve_status_out=""
-    local serve_port=""
-    serve_status_out="$(tailscale serve status </dev/null 2>/dev/null || true)"
-    if serve_port="$(extract_serve_port_for_target "$serve_status_out" "$local_url")"; then
-      info "Removing Tailscale Serve route on HTTPS port $serve_port ($local_url)..."
-      local off_out=""
-      local off_rc=0
-      set +e
-      off_out="$(tailscale serve --https="$serve_port" off </dev/null 2>&1)"
-      off_rc=$?
-      set -e
-
-      if [[ "$off_rc" -ne 0 ]] && is_tailscale_operator_error "$off_out"; then
-        if grant_tailscale_operator; then
-          set +e
-          off_out="$(tailscale serve --https="$serve_port" off </dev/null 2>&1)"
-          off_rc=$?
-          set -e
-        fi
-      fi
-
-      if [[ "$off_rc" -ne 0 ]]; then
-        warn "Could not remove Tailscale Serve route automatically: ${off_out%%$'\n'*}"
-        warn "Remove it manually with: tailscale serve --https=$serve_port off"
-      fi
-    else
-      info "No Tailscale Serve route for $local_url found; leaving Tailscale Serve unchanged."
-    fi
-  fi
-
-  if [[ -n "$install_dir" && "$install_dir" != "/" && "$install_dir" != "$HOME" && -d "$install_dir" ]]; then
-    rm -rf "$install_dir"
-    info "Removed $install_dir."
-  fi
-
-  if [[ "$purge_config" -eq 1 ]]; then
-    if [[ -f "$config_file" ]]; then
-      rm -f "$config_file"
-      info "Removed $config_file."
-    fi
-    if [[ -d "$config_dir" ]]; then
-      rmdir "$config_dir" 2>/dev/null || true
-    fi
-  else
-    if [[ -f "$config_file" ]]; then
-      info "Kept config at $config_file (re-run with --uninstall --purge-config to remove it)."
-    fi
-  fi
-
-  info "VoiceBridge laptop receiver uninstalled."
+  printf 'Uninstall   : https://github.com/s10ege/voicebridge#uninstall\n'
 }
 
 main() {
-  local mode="install"
-  local purge_config=0
-
   while [[ "$#" -gt 0 ]]; do
     case "$1" in
-      --uninstall)
-        mode="uninstall"
-        ;;
-      --purge-config)
-        purge_config=1
-        ;;
       -h|--help)
         usage
         exit 0
@@ -815,15 +591,7 @@ main() {
     shift
   done
 
-  if [[ "$purge_config" -eq 1 && "$mode" != "uninstall" ]]; then
-    die "--purge-config can only be used together with --uninstall."
-  fi
-
-  if [[ "$mode" == "uninstall" ]]; then
-    run_uninstall "$purge_config"
-  else
-    run_install
-  fi
+  run_install
 }
 
 main "$@"

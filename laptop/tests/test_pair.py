@@ -1,4 +1,4 @@
-"""Tests for VoiceBridge QR pairing URI contract, Tailscale discovery, and CLI."""
+"""Tests for VoiceBridge QR pairing payload contract, Tailscale discovery, and CLI."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import io
 import json
 from pathlib import Path
 import subprocess
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import segno
@@ -14,28 +13,19 @@ import segno
 from voicebridge import pair
 
 
-def test_build_pairing_uri_matches_exact_contract_example() -> None:
-    uri = pair.build_pairing_uri("https://laptop.example.ts.net", "abc123")
-    assert uri == "voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net&token=abc123"
+def test_build_pairing_payload_matches_exact_contract_example() -> None:
+    payload = pair.build_pairing_payload("https://laptop.example.ts.net", "abc123")
+    assert payload == '{"v":1,"url":"https://laptop.example.ts.net","token":"abc123"}'
 
 
-def test_build_pairing_uri_normalizes_url_and_percent_encodes_special_token_chars() -> None:
-    token = "tok+en/with=special&chars?and space#1"
-    uri = pair.build_pairing_uri("  HTTPS://laptop.example.ts.net:8443/  ", token)
+def test_build_pairing_payload_normalizes_url_and_round_trips_special_token_chars() -> None:
+    token = 'tok+en/with=special&chars?and space#1 "quoted" back\\slash'
+    payload = pair.build_pairing_payload("  HTTPS://laptop.example.ts.net:8443/  ", token)
 
-    assert uri.startswith("voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net%3A8443&token=")
-    # Spaces must be percent-encoded as %20, never '+' (matches Swift URLComponents).
-    assert "%20" in uri
-    assert "+" not in uri.split("token=", 1)[1]
-
-    parsed = urlsplit(uri)
-    assert parsed.scheme == "voicebridge"
-    assert parsed.netloc == "pair"
-    params = parse_qs(parsed.query, strict_parsing=True)
-    assert params == {
-        "url": ["https://laptop.example.ts.net:8443"],
-        "token": [token],
-    }
+    decoded = json.loads(payload)
+    assert decoded == {"v": 1, "url": "https://laptop.example.ts.net:8443", "token": token}
+    assert type(decoded["v"]) is int
+    assert "\n" not in payload
 
 
 @pytest.mark.parametrize(
@@ -51,15 +41,15 @@ def test_build_pairing_uri_normalizes_url_and_percent_encodes_special_token_char
         "https://laptop.example.ts.net#frag",
     ],
 )
-def test_build_pairing_uri_rejects_invalid_or_non_https_urls(bad_url: str) -> None:
+def test_build_pairing_payload_rejects_invalid_or_non_https_urls(bad_url: str) -> None:
     with pytest.raises(pair.PairError):
-        pair.build_pairing_uri(bad_url, "abc123")
+        pair.build_pairing_payload(bad_url, "abc123")
 
 
 @pytest.mark.parametrize("bad_token", ["", "   ", "abc\ndef", "abc\rdef"])
-def test_build_pairing_uri_rejects_empty_or_multiline_token(bad_token: str) -> None:
+def test_build_pairing_payload_rejects_empty_or_multiline_token(bad_token: str) -> None:
     with pytest.raises(pair.PairError):
-        pair.build_pairing_uri("https://laptop.example.ts.net", bad_token)
+        pair.build_pairing_payload("https://laptop.example.ts.net", bad_token)
 
 
 def test_extract_serve_https_url_handles_multi_route_and_avoids_port_prefix_collision() -> None:
@@ -101,40 +91,39 @@ def test_discover_tailscale_https_url_prefers_serve_status() -> None:
     assert calls == [["/usr/bin/tailscale", "serve", "status"]]
 
 
-def test_discover_tailscale_https_url_falls_back_to_status_json() -> None:
+@pytest.mark.parametrize(
+    ("serve_rc", "serve_stdout"),
+    [
+        (0, "No serve config\n"),
+        (0, "https://laptop.example.ts.net (tailnet only)\n|-- / proxy http://127.0.0.1:8765\n"),
+        (1, ""),
+    ],
+)
+def test_discover_tailscale_https_url_fails_without_serve_route_for_configured_port(
+    serve_rc: int, serve_stdout: str
+) -> None:
+    calls: list[list[str]] = []
+
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        if cmd[1] == "serve":
-            return subprocess.CompletedProcess(cmd, 0, stdout="No serve config\n", stderr="")
-        payload = json.dumps(
-            {
-                "BackendState": "Running",
-                "Self": {"DNSName": "fallback-laptop.example.ts.net."},
-            }
-        )
+        calls.append(cmd)
+        if cmd[1:] == ["serve", "status"]:
+            return subprocess.CompletedProcess(cmd, serve_rc, stdout=serve_stdout, stderr="")
+        payload = json.dumps({"BackendState": "Running", "Self": {"DNSName": "laptop.example.ts.net."}})
         return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
 
-    url = pair.discover_tailscale_https_url(
-        which=lambda name: "/usr/bin/tailscale" if name == "tailscale" else None,
-        run=fake_run,
-    )
-    assert url == "https://fallback-laptop.example.ts.net"
+    with pytest.raises(pair.PairError, match=r"tailscale serve --bg http://127\.0\.0\.1:8777"):
+        pair.discover_tailscale_https_url(
+            host="127.0.0.1",
+            port=8777,
+            which=lambda _name: "/usr/bin/tailscale",
+            run=fake_run,
+        )
+    assert calls == [["/usr/bin/tailscale", "serve", "status"]]
 
 
-def test_discover_tailscale_https_url_errors_when_not_running_or_missing() -> None:
+def test_discover_tailscale_https_url_errors_when_tailscale_missing() -> None:
     with pytest.raises(pair.PairError, match="Tailscale CLI"):
         pair.discover_tailscale_https_url(which=lambda _name: None)
-
-    def stopped_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        if cmd[1] == "serve":
-            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="stopped")
-        payload = json.dumps({"BackendState": "NeedsLogin", "Self": {"DNSName": "x.ts.net."}})
-        return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
-
-    with pytest.raises(pair.PairError, match="Could not determine"):
-        pair.discover_tailscale_https_url(
-            which=lambda _name: "/usr/bin/tailscale",
-            run=stopped_run,
-        )
 
 
 def test_cli_prints_qr_and_url_without_raw_token_by_default(
@@ -163,16 +152,20 @@ def test_cli_prints_qr_and_url_without_raw_token_by_default(
     )
 
     assert rc == 0, err.getvalue()
-    assert encoded_payloads == [
-        f"voicebridge://pair?url=https%3A%2F%2Flaptop.example.ts.net&token={secret_token}"
-    ]
+    assert len(encoded_payloads) == 1
+    assert json.loads(encoded_payloads[0]) == {
+        "v": 1,
+        "url": "https://laptop.example.ts.net",
+        "token": secret_token,
+    }
 
     output = out.getvalue()
+    assert '"Scan pairing code"' in output
+    assert "Camera" not in output
     assert "Receiver URL: https://laptop.example.ts.net" in output
     assert "--show-token" in output
     assert any(ch in output for ch in ("▀", "▄", "█"))
     assert secret_token not in output
-    assert "voicebridge://pair" not in output
     assert secret_token not in err.getvalue()
 
 

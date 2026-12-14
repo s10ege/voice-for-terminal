@@ -46,10 +46,13 @@ CORE_BINARIES = (
     "sh",
     "sleep",
     "tail",
+    "tee",
     "touch",
     "tr",
     "uname",
 )
+
+ENABLE_SERVE_LINK = "https://login.tailscale.com/f/serve?node=nTestNode123"
 
 
 def _write_exec(path: Path, content: str) -> Path:
@@ -261,14 +264,20 @@ exec "{sys.executable}" "$@"
         enabled: bool = True,
         user_bus_ok: bool = True,
         wayland_in_env: bool = True,
-        service_failed: bool = False,
+        crash_looping: bool = False,
     ) -> None:
+        """Configure stubbed systemctl behavior.
+
+        crash_looping models voicebridge.service with Restart=on-failure and
+        RestartSec=3 crashing on start: systemd keeps restarting it (NRestarts
+        grows) and it never reaches the failed state.
+        """
         self.remove_bin("systemctl")
         if not enabled:
             return
         show_env_rc = 0 if user_bus_ok else 1
         show_env_out = "WAYLAND_DISPLAY=wayland-1" if wayland_in_env else "PATH=/usr/bin"
-        failed_rc = 0 if service_failed else 1
+        n_restarts = 2 if crash_looping else 0
         _write_exec(
             self.bin_dir / "systemctl",
             f"""#!/usr/bin/env bash
@@ -282,7 +291,11 @@ for arg in "$@"; do
       exit {show_env_rc}
       ;;
     is-failed)
-      exit {failed_rc}
+      exit 1
+      ;;
+    NRestarts)
+      printf '%s\\n' "{n_restarts}"
+      exit 0
       ;;
   esac
 done
@@ -314,7 +327,6 @@ exec "$@"
         status_rc: int = 0,
         dns_name: str = "test-laptop.example.ts.net.",
         serve_mode: str = "ok",
-        initial_serve_target: str | None = None,
     ) -> None:
         """Configure stubbed tailscale behavior.
 
@@ -322,6 +334,12 @@ exec "$@"
           - "ok": tailscale serve --bg succeeds immediately
           - "needs-operator": fails until `tailscale set --operator=...` runs
           - "https-disabled": fails with HTTPS certificates not enabled error
+          - "enable-link-exit0": like real Tailscale when Serve is not enabled and
+            it does not wait: prints the enable link to stdout and exits 0
+            without creating a route
+          - "enable-link-wait": like real Tailscale when Serve is not enabled and
+            it waits: prints the enable link to stdout, then blocks until the
+            user enables Serve (the `serve_enabled_flag` file appears)
         """
         self.remove_bin("tailscale")
         if not enabled:
@@ -331,10 +349,12 @@ exec "$@"
         if op_flag.exists():
             op_flag.unlink()
 
+        self.serve_enabled_flag = self.state_dir / "ts-serve-enabled"
+        if self.serve_enabled_flag.exists():
+            self.serve_enabled_flag.unlink()
+
         serve_target_file = self.state_dir / "ts-serve-target"
-        if initial_serve_target is not None:
-            serve_target_file.write_text(initial_serve_target, encoding="utf-8")
-        elif serve_target_file.exists():
+        if serve_target_file.exists():
             serve_target_file.unlink()
 
         status_payload = json.dumps(
@@ -383,11 +403,6 @@ case "$cmd" in
       exit 0
     fi
 
-    if [[ "$*" == *" off" ]]; then
-      rm -f "{serve_target_file}"
-      exit 0
-    fi
-
     if [[ "{serve_mode}" == "needs-operator" && ! -f "{op_flag}" ]]; then
       cat >&2 <<'ERR'
 Access denied: serve config denied
@@ -404,6 +419,19 @@ HTTPS is not enabled on your tailnet.
 Enable HTTPS certificates in the Tailscale admin console: https://login.tailscale.com/admin/dns
 ERR
       exit 1
+    fi
+
+    if [[ "{serve_mode}" == enable-link-* ]]; then
+      printf 'Serve is not enabled on your tailnet.\\nTo enable, visit:\\n\\n         {ENABLE_SERVE_LINK}\\n\\n'
+      if [[ "{serve_mode}" == "enable-link-exit0" ]]; then
+        exit 0
+      fi
+      printf 'Waiting for Serve to be enabled...\\n'
+      for ((i = 0; i < 100; i++)); do
+        [[ -f "{self.serve_enabled_flag}" ]] && break
+        sleep 0.1
+      done
+      [[ -f "{self.serve_enabled_flag}" ]] || exit 1
     fi
 
     target="${{@: -1}}"
@@ -447,13 +475,7 @@ exit 7
 """,
         )
 
-    def run(
-        self,
-        args: list[str] | None = None,
-        *,
-        piped: bool = False,
-        extra_env: dict[str, str] | None = None,
-    ) -> subprocess.CompletedProcess[str]:
+    def env(self, extra_env: dict[str, str] | None = None) -> dict[str, str]:
         env = {
             "HOME": str(self.home),
             "USER": "testuser",
@@ -470,12 +492,18 @@ exit 7
                     env.pop(key, None)
                 else:
                     env[key] = value
+        return env
 
-        cli_args = args or []
+    def run(
+        self,
+        *,
+        piped: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        env = self.env(extra_env)
         if piped:
-            cmd = ["bash", "-s", "--", *cli_args] if cli_args else ["bash"]
             return subprocess.run(
-                cmd,
+                ["bash"],
                 input=INSTALL_SCRIPT.read_text(encoding="utf-8"),
                 text=True,
                 capture_output=True,
@@ -485,7 +513,7 @@ exit 7
             )
 
         return subprocess.run(
-            ["bash", str(INSTALL_SCRIPT), *cli_args],
+            ["bash", str(INSTALL_SCRIPT)],
             text=True,
             capture_output=True,
             env=env,
@@ -542,7 +570,7 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert cfg.token not in res.stdout
     assert cfg.token not in res.stderr
     assert "--show-token" in res.stdout
-    assert any(c.startswith("voicebridge-pair ") for c in calls)
+    assert f"voicebridge-pair --config {config_file}" in calls
 
 
 def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
@@ -673,14 +701,57 @@ def test_tailscale_https_not_enabled_prints_clear_fix(tmp_path: Path) -> None:
     assert "HTTPS Certificates" in res.stderr
 
 
-def test_health_check_fails_fast_when_systemd_service_failed(tmp_path: Path) -> None:
+def test_tailscale_serve_exit0_without_route_shows_enable_link_and_fails(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
-    h.set_curl(ok_after=0)
-    h.set_systemctl(service_failed=True)
+    h.set_tailscale(serve_mode="enable-link-exit0")
 
     res = h.run()
     assert res.returncode != 0
-    assert "journalctl --user -u voicebridge.service" in res.stderr
+    assert ENABLE_SERVE_LINK in res.stderr
+    assert "did not create an HTTPS route for http://127.0.0.1:8765" in res.stderr
+    assert "https://login.tailscale.com/admin/dns" in res.stderr
+    assert "VoiceBridge laptop receiver is ready." not in res.stdout
+    assert not any(c.startswith("voicebridge-pair ") for c in h.calls())
+
+
+def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="enable-link-wait")
+
+    proc = subprocess.Popen(
+        ["bash", str(INSTALL_SCRIPT)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=h.env(),
+        start_new_session=True,
+    )
+    assert proc.stderr is not None
+    seen_before_enable: list[str] = []
+    for line in proc.stderr:
+        seen_before_enable.append(line)
+        if ENABLE_SERVE_LINK in line:
+            # The user follows the link while `tailscale serve` is still waiting.
+            h.serve_enabled_flag.touch()
+            break
+    stdout, rest_stderr = proc.communicate(timeout=30)
+
+    assert any(ENABLE_SERVE_LINK in line for line in seen_before_enable), rest_stderr
+    assert proc.returncode == 0, rest_stderr
+    assert "Receiver URL: https://test-laptop.example.ts.net" in stdout
+
+
+def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(ok_after=0)
+    h.set_systemctl(crash_looping=True)
+
+    res = h.run(extra_env={"VOICEBRIDGE_HEALTH_TIMEOUT": "20"})
+    assert res.returncode != 0
+    assert "crashed before becoming healthy" in res.stderr
+    assert "journalctl --user -u voicebridge.service -n 50" in res.stderr
+    assert "Timed out" not in res.stderr
 
 
 @pytest.mark.parametrize(
@@ -733,55 +804,6 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     assert not (h.home / ".config" / "voicebridge").exists()
 
 
-def test_uninstall_removes_service_route_and_install_dir_but_keeps_config(tmp_path: Path) -> None:
-    h = InstallerHarness(tmp_path)
-    assert h.run().returncode == 0
-
-    config_file = h.home / ".config" / "voicebridge" / "config.toml"
-    saved_config = config_file.read_text(encoding="utf-8")
-    h.log_file.unlink()
-
-    res = h.run(["--uninstall"], piped=True)
-    assert res.returncode == 0, res.stderr
-
-    assert not (h.home / ".local" / "share" / "voicebridge").exists()
-    assert not (h.home / ".config" / "systemd" / "user" / "voicebridge.service").exists()
-    assert config_file.read_text(encoding="utf-8") == saved_config
-
-    calls = h.calls()
-    assert "systemctl --user disable --now voicebridge.service" in calls
-    assert "systemctl --user daemon-reload" in calls
-    assert "tailscale serve --https=443 off" in calls
-    assert "Kept config" in res.stdout
-
-
-def test_uninstall_leaves_unrelated_tailscale_serve_route_unchanged(tmp_path: Path) -> None:
-    h = InstallerHarness(tmp_path)
-    assert h.run().returncode == 0
-    h.set_tailscale(initial_serve_target="http://127.0.0.1:3000")
-    h.log_file.unlink()
-
-    res = h.run(["--uninstall"])
-    assert res.returncode == 0, res.stderr
-    assert not any(" off" in c for c in h.calls())
-
-
-def test_uninstall_purge_config_removes_config(tmp_path: Path) -> None:
-    h = InstallerHarness(tmp_path)
-    assert h.run().returncode == 0
-
-    res = h.run(["--uninstall", "--purge-config"])
-    assert res.returncode == 0, res.stderr
-    assert not (h.home / ".config" / "voicebridge").exists()
-
-
-def test_purge_config_without_uninstall_rejected(tmp_path: Path) -> None:
-    h = InstallerHarness(tmp_path)
-    res = h.run(["--purge-config"])
-    assert res.returncode != 0
-    assert "--uninstall" in res.stderr
-
-
 def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     h.set_python3(enabled=False)
@@ -799,17 +821,6 @@ def test_health_check_timeout_prints_journalctl_hint(tmp_path: Path) -> None:
     assert res.returncode != 0
     assert "Timed out" in res.stderr
     assert "journalctl --user -u voicebridge.service" in res.stderr
-
-
-def test_uninstall_does_not_match_port_prefix_collision(tmp_path: Path) -> None:
-    h = InstallerHarness(tmp_path)
-    assert h.run().returncode == 0
-    h.set_tailscale(initial_serve_target="http://127.0.0.1:87650")
-    h.log_file.unlink()
-
-    res = h.run(["--uninstall"])
-    assert res.returncode == 0, res.stderr
-    assert not any(" off" in c for c in h.calls())
 
 
 def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> None:

@@ -66,7 +66,7 @@ flowchart LR
 
 ### Repository Layout
 
-- [`install.sh`](install.sh) - One-line installer, upgrader, and uninstaller for the Linux laptop receiver.
+- [`install.sh`](install.sh) - One-line installer and upgrader for the Linux laptop receiver.
 - [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
@@ -162,7 +162,7 @@ The installer automates the manual steps below:
 - Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
 - Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts it with `tailscale serve --bg http://127.0.0.1:8765` (prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
 
-Scan the QR code with your iPhone's normal **Camera** app to open VoiceBridge and prefill the server URL and bearer token (confirm before saving). To pair another iPhone later, run:
+To pair, open VoiceBridge on your iPhone, tap **Scan pairing code**, scan the terminal QR code, and confirm to save the server URL and bearer token. To pair another iPhone later, run:
 
 ```bash
 ~/.local/share/voicebridge/.venv/bin/voicebridge-pair
@@ -176,13 +176,23 @@ To print the raw bearer token in plain text for manual entry, pass `--show-token
 
 **Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voicebridge/config.toml`.
 
-**Uninstall:**
+### Uninstall
+
+Stop and remove the systemd user service, turn off the receiver's `tailscale serve` route (on HTTPS port 443, as set up by the installer), and remove the install directory:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash -s -- --uninstall
+systemctl --user disable --now voicebridge.service
+rm -f ~/.config/systemd/user/voicebridge.service
+systemctl --user daemon-reload
+tailscale serve --https=443 off
+rm -rf ~/.local/share/voicebridge
 ```
 
-This stops and removes `voicebridge.service`, removes VoiceBridge's `tailscale serve` route, and removes `~/.local/share/voicebridge`, while keeping `~/.config/voicebridge/config.toml`. Pass `--uninstall --purge-config` to also remove `config.toml`.
+Optionally, also remove your config and bearer token:
+
+```bash
+rm -rf ~/.config/voicebridge
+```
 
 ### Prerequisites
 
@@ -242,7 +252,7 @@ Front the localhost receiver with `tailscale serve` so iOS App Transport Securit
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Pair your iPhone by running `~/.local/share/voicebridge/.venv/bin/voicebridge-pair` and scanning the terminal QR code with the iPhone Camera app, or enter the base URL and bearer token manually in the iPhone app settings and tap Test Connection (`GET /health`).
+Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Pair your iPhone by running `~/.local/share/voicebridge/.venv/bin/voicebridge-pair`, then in VoiceBridge on the iPhone tap **Scan pairing code**, scan the terminal QR code, and confirm. Or enter the base URL and bearer token manually in the iPhone app settings and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 

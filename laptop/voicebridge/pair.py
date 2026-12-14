@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from typing import Callable, TextIO
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import segno
 
@@ -47,11 +47,11 @@ def normalize_https_base_url(raw_url: str) -> str:
     return f"https://{parsed.netloc}{path}"
 
 
-def build_pairing_uri(base_url: str, token: str) -> str:
-    """Build the shared VoiceBridge QR pairing URI.
+def build_pairing_payload(base_url: str, token: str) -> str:
+    """Build the shared VoiceBridge QR pairing payload.
 
-    Contract:
-      voicebridge://pair?url=<percent-encoded https base URL>&token=<percent-encoded bearer token>
+    Contract (compact JSON text, scanned by the app's in-app "Scan pairing code" scanner):
+      {"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"<bearer token>"}
     """
     normalized_url = normalize_https_base_url(base_url)
     if not token.strip():
@@ -59,9 +59,7 @@ def build_pairing_uri(base_url: str, token: str) -> str:
     if "\r" in token or "\n" in token:
         raise PairError("Bearer token must not contain newline characters.")
 
-    encoded_url = quote(normalized_url, safe="")
-    encoded_token = quote(token, safe="")
-    return f"voicebridge://pair?url={encoded_url}&token={encoded_token}"
+    return json.dumps({"v": 1, "url": normalized_url, "token": token}, separators=(",", ":"))
 
 
 def _format_local_target(host: str, port: int) -> str:
@@ -88,25 +86,6 @@ def extract_serve_https_url(serve_status_text: str, target_url: str) -> str | No
         if current_url and _line_matches_target(line, target_url):
             return current_url
     return None
-
-
-def extract_status_json_https_url(status_json_text: str) -> str | None:
-    """Extract https://<Self.DNSName> from `tailscale status --json` when Running."""
-    try:
-        data = json.loads(status_json_text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    if data.get("BackendState") != "Running":
-        return None
-    self_info = data.get("Self")
-    if not isinstance(self_info, dict):
-        return None
-    dns_name = str(self_info.get("DNSName") or "").strip().rstrip(".")
-    if not dns_name:
-        return None
-    return f"https://{dns_name}"
 
 
 def discover_tailscale_https_url(
@@ -141,22 +120,6 @@ def discover_tailscale_https_url(
         if matched:
             return normalize_https_base_url(matched)
 
-    try:
-        status_proc = run(
-            [tailscale_bin, "status", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise PairError(f"Failed to run `tailscale status --json`: {exc}") from exc
-
-    if status_proc.returncode == 0:
-        dns_url = extract_status_json_https_url(status_proc.stdout)
-        if dns_url:
-            return normalize_https_base_url(dns_url)
-
     raise PairError(
         "Could not determine this laptop's Tailscale HTTPS URL. "
         f"Ensure Tailscale is signed in and running (`tailscale serve --bg {target_url}`), "
@@ -175,7 +138,10 @@ def render_terminal_qr(payload: str) -> str:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="voicebridge-pair",
-        description="Display a VoiceBridge pairing QR code in the terminal for the iPhone Camera app.",
+        description=(
+            "Display a VoiceBridge pairing QR code in the terminal. "
+            'Scan it from the VoiceBridge iPhone app with "Scan pairing code".'
+        ),
     )
     parser.add_argument(
         "--config",
@@ -212,13 +178,16 @@ def main(
             if args.url
             else discover_url(host=config.host, port=config.port)
         )
-        pairing_uri = build_pairing_uri(base_url, config.token)
-        qr_text = render_terminal_qr(pairing_uri)
+        pairing_payload = build_pairing_payload(base_url, config.token)
+        qr_text = render_terminal_qr(pairing_payload)
     except (ConfigError, PairError) as exc:
         print(f"Error: {exc}", file=err)
         return 1
 
-    print("Scan this QR code with your iPhone Camera app to pair VoiceBridge:", file=out)
+    print(
+        'To pair, open VoiceBridge on your iPhone, tap "Scan pairing code", scan this QR code, and confirm:',
+        file=out,
+    )
     print(file=out)
     print(qr_text, end="", file=out)
     if not qr_text.endswith("\n"):
