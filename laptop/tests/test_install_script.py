@@ -737,6 +737,33 @@ def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Pa
     assert "Receiver URL: https://test-laptop.example.ts.net" in stdout
 
 
+def test_install_log_redirected_to_file_keeps_earlier_output(tmp_path: Path) -> None:
+    # `curl ... | bash > install.log 2>&1`: the log must keep everything the
+    # installer printed before the `tailscale serve` step, not just what follows.
+    h = InstallerHarness(tmp_path)
+    log_path = tmp_path / "install.log"
+
+    with log_path.open("w", encoding="utf-8") as log:
+        res = subprocess.run(
+            ["bash", str(INSTALL_SCRIPT)],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=h.env(),
+            start_new_session=True,
+            timeout=30,
+        )
+
+    data = log_path.read_bytes()
+    assert res.returncode == 0, data.decode("utf-8", "replace")
+    assert b"\0" not in data
+    text = data.decode("utf-8")
+    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    assert f"Created {config_file} (mode 600)" in text
+    assert "Available within your tailnet:" in text
+    assert "VoiceBridge laptop receiver is ready." in text
+
+
 def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     h.set_curl(ok_after=0)

@@ -382,6 +382,16 @@ install_systemd_service() {
   fi
 }
 
+# Like `tee /dev/stderr`, but writes through the inherited stderr: tee reopens
+# /dev/stderr with O_TRUNC, which wipes a redirected install log.
+tee_to_stderr() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    printf '%s\n' "$line" >&2
+    printf '%s\n' "$line"
+  done
+}
+
 configure_tailscale_serve() {
   local local_url="$1"
   local serve_out=""
@@ -390,7 +400,7 @@ configure_tailscale_serve() {
   info "Exposing $local_url over Tailscale HTTPS..."
 
   set +e
-  serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee /dev/stderr)"
+  serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee_to_stderr)"
   serve_rc=$?
   set -e
 
@@ -399,7 +409,7 @@ configure_tailscale_serve() {
       exit 1
     fi
     set +e
-    serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee /dev/stderr)"
+    serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee_to_stderr)"
     serve_rc=$?
     set -e
   fi
