@@ -2,9 +2,14 @@ import Foundation
 
 /// Receiver URL and bearer token read from the laptop's pairing QR code, whose text is
 /// `{"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"<token>"}`.
-struct PairingRequest: Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+struct PairingRequest: CustomStringConvertible, CustomDebugStringConvertible {
     let baseURL: URL
     let token: String
+
+    private init(baseURL: URL, token: String) {
+        self.baseURL = baseURL
+        self.token = token
+    }
 
     static let invalidCodeMessage = "That QR code is not a VoiceBridge pairing code."
 

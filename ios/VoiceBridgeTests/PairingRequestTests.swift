@@ -34,24 +34,33 @@ final class PairingRequestTests: XCTestCase {
     }
 
     func testParseAcceptsVersionOnePayload() {
-        XCTAssertEqual(
-            PairingRequest.parse(#"{"v":1,"url":"https://laptop.example.ts.net","token":"abc123"}"#),
-            PairingRequest(baseURL: URL(string: "https://laptop.example.ts.net")!, token: "abc123")
+        assertParses(
+            #"{"v":1,"url":"https://laptop.example.ts.net","token":"abc123"}"#,
+            baseURL: "https://laptop.example.ts.net",
+            token: "abc123"
         )
-        XCTAssertEqual(
-            PairingRequest.parse(#"{"token":"tok+123=&x?#","url":"https://laptop.example.ts.net:8443/","v":1}"#),
-            PairingRequest(baseURL: URL(string: "https://laptop.example.ts.net:8443")!, token: "tok+123=&x?#")
+        assertParses(
+            #"{"token":"tok+123=&x?#","url":"https://laptop.example.ts.net:8443/","v":1}"#,
+            baseURL: "https://laptop.example.ts.net:8443",
+            token: "tok+123=&x?#"
         )
-        XCTAssertEqual(
-            PairingRequest.parse(#"{"v":1,"url":"http://localhost:8765","token":"local-token"}"#),
-            PairingRequest(baseURL: URL(string: "http://localhost:8765")!, token: "local-token")
+        assertParses(
+            #"{"v":1,"url":"http://localhost:8765","token":"local-token"}"#,
+            baseURL: "http://localhost:8765",
+            token: "local-token"
+        )
+        assertParses(
+            #"{"v":1,"url":" https://laptop.example.ts.net ","token":"  abc123\n"}"#,
+            baseURL: "https://laptop.example.ts.net",
+            token: "abc123"
         )
     }
 
     func testParseIgnoresUnknownExtraKeys() {
-        XCTAssertEqual(
-            PairingRequest.parse(#"{"v":1,"url":"https://laptop.example.ts.net","token":"abc123","name":"omarchy","extra":{"n":2}}"#),
-            PairingRequest(baseURL: URL(string: "https://laptop.example.ts.net")!, token: "abc123")
+        assertParses(
+            #"{"v":1,"url":"https://laptop.example.ts.net","token":"abc123","name":"omarchy","extra":{"n":2}}"#,
+            baseURL: "https://laptop.example.ts.net",
+            token: "abc123"
         )
     }
 
@@ -112,16 +121,15 @@ final class PairingRequestTests: XCTestCase {
         }
     }
 
-    func testDisplayShowsHostAndPortAndRedactsToken() {
-        let request = PairingRequest(
-            baseURL: URL(string: "https://laptop.example.ts.net:8443/receiver")!,
-            token: "super-secret-token"
-        )
+    func testDisplayShowsHostAndPortAndRedactsToken() throws {
+        let request = try XCTUnwrap(PairingRequest.parse(
+            #"{"v":1,"url":"https://laptop.example.ts.net:8443/receiver","token":"super-secret-token"}"#
+        ))
         XCTAssertEqual(request.displayServerAddress, "laptop.example.ts.net:8443")
-        XCTAssertEqual(
-            PairingRequest(baseURL: URL(string: "https://laptop.example.ts.net")!, token: "t").displayServerAddress,
-            "laptop.example.ts.net"
-        )
+        let plain = try XCTUnwrap(PairingRequest.parse(
+            #"{"v":1,"url":"https://laptop.example.ts.net","token":"t"}"#
+        ))
+        XCTAssertEqual(plain.displayServerAddress, "laptop.example.ts.net")
         XCTAssertFalse(request.description.contains("super-secret-token"))
         XCTAssertFalse(request.debugDescription.contains("super-secret-token"))
         XCTAssertFalse("\(request)".contains("super-secret-token"))
@@ -138,7 +146,6 @@ final class PairingRequestTests: XCTestCase {
         try store.saveToken("old-token")
         let coordinator = DictationCoordinator(settingsStore: store, observeAudioInterruptions: false)
         let code = #"{"v":1,"url":"https://new-laptop.tailnet.ts.net","token":"new-token"}"#
-        let expected = PairingRequest(baseURL: URL(string: "https://new-laptop.tailnet.ts.net")!, token: "new-token")
 
         XCTAssertFalse(coordinator.stagePairingCode("not a pairing code"))
         XCTAssertNil(coordinator.pendingPairingRequest)
@@ -146,7 +153,8 @@ final class PairingRequestTests: XCTestCase {
         XCTAssertEqual(store.loadToken(), "old-token")
 
         XCTAssertTrue(coordinator.stagePairingCode(code))
-        XCTAssertEqual(coordinator.pendingPairingRequest, expected)
+        XCTAssertEqual(coordinator.pendingPairingRequest?.baseURL.absoluteString, "https://new-laptop.tailnet.ts.net")
+        XCTAssertEqual(coordinator.pendingPairingRequest?.token, "new-token")
         XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://old-laptop.tailnet.ts.net")
         XCTAssertEqual(store.loadToken(), "old-token")
 
@@ -158,12 +166,23 @@ final class PairingRequestTests: XCTestCase {
         XCTAssertTrue(coordinator.stagePairingCode(code))
         let confirmed = try XCTUnwrap(coordinator.pendingPairingRequest)
         coordinator.cancelPendingPairing()
-        let savedURL = try coordinator.applyPairing(confirmed)
+        try coordinator.applyPairing(confirmed)
 
         XCTAssertNil(coordinator.pendingPairingRequest)
-        XCTAssertEqual(savedURL.absoluteString, "https://new-laptop.tailnet.ts.net")
         XCTAssertEqual(store.resolvedBaseURL?.absoluteString, "https://new-laptop.tailnet.ts.net")
         XCTAssertEqual(store.loadToken(), "new-token")
         XCTAssertTrue(store.isConfigured)
+    }
+
+    private func assertParses(
+        _ code: String,
+        baseURL: String,
+        token: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let request = PairingRequest.parse(code)
+        XCTAssertEqual(request?.baseURL.absoluteString, baseURL, file: file, line: line)
+        XCTAssertEqual(request?.token, token, file: file, line: line)
     }
 }

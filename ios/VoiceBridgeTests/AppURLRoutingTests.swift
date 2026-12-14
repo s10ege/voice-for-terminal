@@ -2,6 +2,8 @@ import AppIntents
 import XCTest
 @testable import VoiceBridge
 
+private let dictateURL = URL(string: "voicebridge://dictate")!
+
 private final class InMemoryURLTestTokenStore: TokenStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var storedToken: String?
@@ -196,14 +198,14 @@ final class AppURLRoutingTests: XCTestCase {
             observeAudioInterruptions: false
         )
 
-        let firstRoute = await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        let firstRoute = await coordinator.handleIncomingURL(dictateURL)
         XCTAssertEqual(firstRoute, .dictate)
         XCTAssertTrue(coordinator.isRecording)
         XCTAssertEqual(recorder.startCount, 1)
         XCTAssertEqual(liveActivity.startListeningCount, 1)
         XCTAssertNil(coordinator.dictationErrorMessage)
 
-        let secondRoute = await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        let secondRoute = await coordinator.handleIncomingURL(dictateURL)
         XCTAssertEqual(secondRoute, .dictate)
         XCTAssertTrue(coordinator.isRecording)
         XCTAssertEqual(recorder.startCount, 1)
@@ -243,11 +245,11 @@ final class AppURLRoutingTests: XCTestCase {
         )
 
         let firstTask = Task {
-            await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+            await coordinator.handleIncomingURL(dictateURL)
         }
         await fulfillment(of: [permissionStarted], timeout: 2.0)
 
-        let secondRoute = await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        let secondRoute = await coordinator.handleIncomingURL(dictateURL)
         XCTAssertEqual(secondRoute, .dictate)
         XCTAssertEqual(permissionCalls, 1)
 
@@ -286,7 +288,7 @@ final class AppURLRoutingTests: XCTestCase {
             observeAudioInterruptions: false
         )
 
-        let route = await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        let route = await coordinator.handleIncomingURL(dictateURL)
         XCTAssertEqual(route, .dictate)
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertEqual(recorder.startCount, 0)
@@ -320,7 +322,7 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertEqual(recorder.startCount, 0)
         XCTAssertEqual(coordinator.dictationErrorMessage, DictationCoordinator.unsupportedLinkMessage)
 
-        await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        await coordinator.handleIncomingURL(dictateURL)
         XCTAssertTrue(coordinator.isRecording)
         XCTAssertNil(coordinator.dictationErrorMessage)
 
@@ -378,7 +380,7 @@ final class AppURLRoutingTests: XCTestCase {
             observeAudioInterruptions: false
         )
 
-        await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        await coordinator.handleIncomingURL(dictateURL)
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertEqual(recorder.startCount, 0)
         XCTAssertEqual(liveActivity.startListeningCount, 0)
@@ -419,7 +421,7 @@ final class AppURLRoutingTests: XCTestCase {
             observeAudioInterruptions: false
         )
 
-        await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        await coordinator.handleIncomingURL(dictateURL)
         XCTAssertTrue(coordinator.isRecording)
 
         recorder.emitAutoStop(.silenceAfterSpeech)
@@ -465,7 +467,7 @@ final class AppURLRoutingTests: XCTestCase {
             observeAudioInterruptions: false
         )
 
-        await coordinator.handleIncomingURL(AppURLRoute.dictateURL)
+        await coordinator.handleIncomingURL(dictateURL)
         XCTAssertTrue(coordinator.isRecording)
 
         recorder.emitAutoStop(.silenceAfterSpeech)

@@ -73,12 +73,14 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                         .onChange(of: baseURLText) { _, newValue in
                             settingsStore.baseURLString = newValue
+                            pairingError = nil
                         }
 
                     SecureField("Bearer token", text: $tokenText)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onChange(of: tokenText) { _, newValue in
+                            pairingError = nil
                             do {
                                 try settingsStore.saveToken(newValue)
                                 saveError = nil
@@ -490,8 +492,8 @@ struct SettingsView: View {
 
     private func confirmPairing(_ request: PairingRequest) async {
         do {
-            let savedURL = try coordinator.applyPairing(request)
-            baseURLText = savedURL.absoluteString
+            try coordinator.applyPairing(request)
+            baseURLText = request.baseURL.absoluteString
             tokenText = settingsStore.loadToken()
             saveError = nil
             await testConnection()

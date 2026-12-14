@@ -6,7 +6,6 @@ enum AppURLRoute: Equatable {
     case unsupported
 
     static let scheme = "voicebridge"
-    static let dictateURL = URL(string: "voicebridge://dictate")!
 
     static func parse(_ url: URL) -> AppURLRoute {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
