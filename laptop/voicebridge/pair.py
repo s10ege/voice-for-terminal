@@ -62,7 +62,8 @@ def build_pairing_payload(base_url: str, token: str) -> str:
     return json.dumps({"v": 1, "url": normalized_url, "token": token}, separators=(",", ":"))
 
 
-def _format_local_target(host: str, port: int) -> str:
+def format_local_target(host: str, port: int) -> str:
+    """Format the local receiver URL that `tailscale serve --bg` fronts."""
     local_host = host.strip()
     if not local_host or local_host in {"0.0.0.0", "::"}:
         local_host = "127.0.0.1"
@@ -100,7 +101,7 @@ def discover_tailscale_https_url(
     if not tailscale_bin:
         raise PairError("Tailscale CLI was not found on PATH. Install Tailscale and sign in.")
 
-    target_url = _format_local_target(host, port)
+    target_url = format_local_target(host, port)
 
     try:
         serve_proc = run(

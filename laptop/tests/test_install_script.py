@@ -169,7 +169,12 @@ case "${{1:-}}" in
   venv)
     venv_dir="${{@: -1}}"
     mkdir -p "$venv_dir/bin"
-    ln -sf "{sys.executable}" "$venv_dir/bin/python"
+    cat > "$venv_dir/bin/python" <<'VENVPY'
+#!/usr/bin/env bash
+echo "venv-python $*" >> "{self.log_file}"
+PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
+VENVPY
+    chmod +x "$venv_dir/bin/python"
     ;;
   pip)
     py_path=""
@@ -233,7 +238,7 @@ PAIR
   chmod +x "$bin_dir/voicebridge-pair"
   exit 0
 fi
-exec "{sys.executable}" "$@"
+PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
 INNER
   chmod +x "$venv_dir/bin/python"
   exit 0
@@ -555,6 +560,10 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert cfg.token not in res.stderr
     assert "--show-token" in res.stdout
     assert f"voicebridge-pair --config {config_file}" in calls
+    assert res.stdout.index("Receiver URL:") < res.stdout.index("VoiceBridge laptop receiver is ready.")
+
+    assert any(c.startswith("venv-python ") for c in calls)
+    assert not any(cfg.token in c for c in calls)
 
 
 def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
@@ -691,10 +700,13 @@ def test_tailscale_serve_exit0_without_route_shows_enable_link_and_fails(tmp_pat
     res = h.run()
     assert res.returncode != 0
     assert ENABLE_SERVE_LINK in res.stderr
-    assert "did not create an HTTPS route for http://127.0.0.1:8765" in res.stderr
+    assert "tailscale serve --bg http://127.0.0.1:8765" in res.stderr
+    assert "Tailscale Serve is not routing HTTPS to http://127.0.0.1:8765" in res.stderr
     assert "https://login.tailscale.com/admin/dns" in res.stderr
     assert "VoiceBridge laptop receiver is ready." not in res.stdout
-    assert not any(c.startswith("voicebridge-pair ") for c in h.calls())
+    assert not any(ch in res.stdout for ch in ("▀", "▄", "█"))
+    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    assert f"voicebridge-pair --config {config_file}" in h.calls()
 
 
 def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Path) -> None:

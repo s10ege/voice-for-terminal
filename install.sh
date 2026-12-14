@@ -7,6 +7,7 @@ set -euo pipefail
 
 DEFAULT_REPO_URL="https://github.com/s10ege/voicebridge.git"
 SERVICE_NAME="voicebridge.service"
+TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
 
 cleanup() {
@@ -119,43 +120,6 @@ grant_tailscale_operator() {
     warn "Then re-run this installer."
     return 1
   fi
-}
-
-format_local_url() {
-  local host="$1"
-  local port="$2"
-  local local_host="$host"
-
-  if [[ -z "$local_host" || "$local_host" == "0.0.0.0" || "$local_host" == "::" ]]; then
-    local_host="127.0.0.1"
-  fi
-
-  if [[ "$local_host" == *:* ]]; then
-    printf 'http://[%s]:%s\n' "$local_host" "$port"
-  else
-    printf 'http://%s:%s\n' "$local_host" "$port"
-  fi
-}
-
-line_matches_target() {
-  local line="$1"
-  local target="$2"
-  [[ " $line " == *" $target "* || " $line " == *" $target/"* ]]
-}
-
-serve_route_exists() {
-  local target_url="$1"
-  local serve_status_out=""
-  local line
-
-  serve_status_out="$(tailscale serve status </dev/null 2>/dev/null || true)"
-  while IFS= read -r line; do
-    if line_matches_target "$line" "$target_url"; then
-      return 0
-    fi
-  done <<<"$serve_status_out"
-
-  return 1
 }
 
 check_install_prerequisites() {
@@ -316,11 +280,6 @@ install_python_package() {
   fi
 }
 
-generate_token() {
-  local python_bin="$1"
-  "$python_bin" -c 'import secrets; print(secrets.token_hex(32))' </dev/null
-}
-
 ensure_config() {
   local install_dir="$1"
   local config_dir="$2"
@@ -338,21 +297,18 @@ ensure_config() {
   fi
 
   mkdir -p "$config_dir"
-  local token
-  token="$(generate_token "$venv_python")"
-  if [[ -z "$token" ]]; then
-    die "Failed to generate bearer token."
-  fi
 
   TMP_CONFIG="$(
     umask 077
     mktemp "$config_dir/config.toml.tmp.XXXXXX"
   )"
 
-  "$venv_python" - "$example_config" "$TMP_CONFIG" "$token" <<'PY'
+  "$venv_python" - "$example_config" "$TMP_CONFIG" <<'PY'
+import secrets
 import sys
 
-src, dst, token = sys.argv[1], sys.argv[2], sys.argv[3]
+src, dst = sys.argv[1], sys.argv[2]
+token = secrets.token_hex(32)
 with open(src, "r", encoding="utf-8") as f:
     lines = f.readlines()
 
@@ -378,39 +334,23 @@ PY
   info "Created $config_file (mode 600) with a freshly generated bearer token."
 }
 
-read_config_values() {
+read_local_url() {
   local python_bin="$1"
   local config_file="$2"
 
   "$python_bin" - "$config_file" <<'PY'
 import sys
-import tomllib
 
-path = sys.argv[1]
+from voicebridge.config import ConfigError, load_config
+from voicebridge.pair import format_local_target
+
 try:
-    with open(path, "rb") as f:
-        data = tomllib.load(f)
-except (OSError, tomllib.TOMLDecodeError) as exc:
-    sys.exit(f"Failed to read {path}: {exc}")
+    config = load_config(sys.argv[1])
+    config.validate_for_server()
+except ConfigError as exc:
+    sys.exit(f"[voicebridge] ERROR: Invalid config {sys.argv[1]}: {exc}")
 
-host = data.get("host", "127.0.0.1")
-port = data.get("port", 8765)
-token = data.get("token", "")
-
-if not isinstance(host, str) or "\n" in host or "\r" in host:
-    sys.exit(f"Invalid 'host' in {path}: expected a single-line string")
-if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
-    sys.exit(f"Invalid 'port' in {path}: expected integer 1..65535")
-if not isinstance(token, str) or "\n" in token or "\r" in token:
-    sys.exit(f"Invalid 'token' in {path}: expected a single-line string")
-if not token.strip():
-    sys.exit(
-        f"'token' is empty in {path}. "
-        "Set a non-empty bearer token (for example from: openssl rand -hex 32) and re-run."
-    )
-
-print(host)
-print(port)
+print(format_local_target(config.host, config.port))
 PY
 }
 
@@ -445,7 +385,6 @@ configure_tailscale_serve() {
   local local_url="$1"
   local serve_out=""
   local serve_rc=0
-  local enable_hint="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 
   info "Exposing $local_url over Tailscale HTTPS..."
 
@@ -466,13 +405,9 @@ configure_tailscale_serve() {
 
   if [[ "$serve_rc" -ne 0 ]]; then
     if is_tailscale_https_error "$serve_out"; then
-      die "Tailscale HTTPS certificates (or Serve) are not enabled on your tailnet. $enable_hint"
+      die "Tailscale HTTPS certificates (or Serve) are not enabled on your tailnet. $TAILSCALE_ENABLE_HINT"
     fi
     die "tailscale serve failed (exit $serve_rc)."
-  fi
-
-  if ! serve_route_exists "$local_url"; then
-    die "tailscale serve did not create an HTTPS route for $local_url. $enable_hint"
   fi
 }
 
@@ -529,20 +464,10 @@ run_install() {
   install_python_package "$install_dir"
   ensure_config "$install_dir" "$config_dir" "$venv_python"
 
-  local cfg_lines
-  if ! cfg_lines="$(read_config_values "$venv_python" "$config_file")"; then
+  local local_url
+  if ! local_url="$(read_local_url "$venv_python" "$config_file")"; then
     exit 1
   fi
-
-  local host=""
-  local port=""
-  {
-    IFS= read -r host
-    IFS= read -r port
-  } <<<"$cfg_lines"
-
-  local local_url
-  local_url="$(format_local_url "$host" "$port")"
 
   install_systemd_service "$install_dir" "$systemd_dir"
 
@@ -550,13 +475,14 @@ run_install() {
 
   wait_for_health "$local_url" "$health_timeout" "$health_interval"
 
+  local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
+  printf '\n'
+  if ! "$pair_bin" --config "$config_file" </dev/null; then
+    die "Could not show the pairing QR code because Tailscale Serve is not routing HTTPS to $local_url. $TAILSCALE_ENABLE_HINT"
+  fi
+
   printf '\n'
   printf 'VoiceBridge laptop receiver is ready.\n'
-  printf '\n'
-
-  local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
-  "$pair_bin" --config "$config_file" </dev/null
-
   printf '\n'
   printf 'Config file : %s\n' "$config_file"
   printf 'Pair again  : %s\n' "$pair_bin"
