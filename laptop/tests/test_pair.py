@@ -46,7 +46,8 @@ def test_extract_serve_https_url_handles_multi_route_and_avoids_port_prefix_coll
     assert pair.extract_serve_https_url(serve_status, "http://127.0.0.1:9999") is None
 
 
-def test_discover_tailscale_https_url_prefers_serve_status() -> None:
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0", ""])
+def test_discover_tailscale_https_url_matches_loopback_serve_route(host: str) -> None:
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -59,7 +60,7 @@ def test_discover_tailscale_https_url_prefers_serve_status() -> None:
         )
 
     url = pair.discover_tailscale_https_url(
-        host="127.0.0.1",
+        host=host,
         port=8765,
         which=lambda name: "/usr/bin/tailscale" if name == "tailscale" else None,
         run=fake_run,
@@ -83,10 +84,7 @@ def test_discover_tailscale_https_url_fails_without_serve_route_for_configured_p
 
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
-        if cmd[1:] == ["serve", "status"]:
-            return subprocess.CompletedProcess(cmd, serve_rc, stdout=serve_stdout, stderr="")
-        payload = json.dumps({"BackendState": "Running", "Self": {"DNSName": "laptop.example.ts.net."}})
-        return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
+        return subprocess.CompletedProcess(cmd, serve_rc, stdout=serve_stdout, stderr="")
 
     with pytest.raises(pair.PairError, match=r"tailscale serve --bg http://127\.0\.0\.1:8777"):
         pair.discover_tailscale_https_url(
@@ -100,7 +98,7 @@ def test_discover_tailscale_https_url_fails_without_serve_route_for_configured_p
 
 def test_discover_tailscale_https_url_errors_when_tailscale_missing() -> None:
     with pytest.raises(pair.PairError, match="Tailscale CLI"):
-        pair.discover_tailscale_https_url(which=lambda _name: None)
+        pair.discover_tailscale_https_url(host="127.0.0.1", port=8765, which=lambda _name: None)
 
 
 def test_cli_prints_qr_and_url_without_raw_token_by_default(

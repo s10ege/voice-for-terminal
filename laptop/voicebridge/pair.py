@@ -34,12 +34,9 @@ def build_pairing_payload(base_url: str, token: str) -> str:
 
 def format_local_target(host: str, port: int) -> str:
     """Format the local receiver URL that `tailscale serve --bg` fronts."""
-    local_host = host.strip()
-    if not local_host or local_host in {"0.0.0.0", "::"}:
-        local_host = "127.0.0.1"
-    if ":" in local_host:
-        return f"http://[{local_host}]:{port}"
-    return f"http://{local_host}:{port}"
+    if host in {"", "0.0.0.0"}:
+        host = "127.0.0.1"
+    return f"http://{host}:{port}"
 
 
 def _line_matches_target(line: str, target_url: str) -> bool:
@@ -61,8 +58,8 @@ def extract_serve_https_url(serve_status_text: str, target_url: str) -> str | No
 
 def discover_tailscale_https_url(
     *,
-    host: str = "127.0.0.1",
-    port: int = 8765,
+    host: str,
+    port: int,
     which: Callable[[str], str | None] = shutil.which,
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> str:
@@ -150,8 +147,6 @@ def main(
     )
     print(file=out)
     print(qr_text, end="", file=out)
-    if not qr_text.endswith("\n"):
-        print(file=out)
     print(f"Receiver URL: {base_url}", file=out)
     if args.show_token:
         print(f"Bearer token: {config.token}", file=out)
