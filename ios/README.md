@@ -142,8 +142,8 @@ CI imports the `.p12` into an unlocked temporary keychain before archiving so au
 
 ## Installing via TestFlight
 
-1. Once all five secrets are configured, push to `main` or manually trigger **Actions** -> **voice-for-terminal iOS** -> **Run workflow**.
-   - If the secrets are not set yet, the `Build & Unit Tests` job still runs on every PR and push while the `Archive & Upload to TestFlight` job skips cleanly.
+1. A TestFlight upload only runs when you start it by hand; pushes and merges to `main` build and test the app but never upload. Once all five secrets are configured, open **Actions** -> **voice-for-terminal iOS** -> **Run workflow**, tick **Archive and upload a TestFlight build**, and run it on `main`. From a terminal, the same run is `gh workflow run voice-for-terminal-ios.yml --ref main -f upload_to_testflight=true`.
+   - If the box is left unticked or the secrets are not set yet, the `Build & Unit Tests` job still runs on every PR and push while the `Archive & Upload to TestFlight` job skips cleanly.
 2. Wait for the `Archive & Upload to TestFlight` job to finish, then open **App Store Connect** -> **Apps** -> **/voice for terminal** -> **TestFlight**.
 3. Wait a few minutes for Apple's build processing to complete, add yourself to an Internal Testing group, and install **TestFlight** from the iOS App Store on your iPhone.
 4. Install **/voice for terminal** from TestFlight.
