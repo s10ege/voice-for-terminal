@@ -32,26 +32,26 @@ enum DictationClientError: Error, Equatable, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidBaseURL:
-            return "Invalid server URL. Check Settings."
+            return "Invalid Receiver URL. Check Settings."
         case .missingToken:
             return "Missing bearer token. Check Settings."
         case .emptyRecording:
-            return "Recording is empty."
+            return "Clip is empty."
         case .recordingTooLarge(let byteCount):
             let mb = Double(byteCount) / (1024.0 * 1024.0)
-            return String(format: "Recording too large (%.1f MB, max 25 MB).", mb)
+            return String(format: "Clip too large (%.1f MB, max 25 MB).", mb)
         case .unauthorized:
             return "Unauthorized (401). Check your bearer token."
         case .badRequest:
-            return "Server rejected the audio (400)."
+            return "Receiver rejected the clip (400)."
         case .transcriptionFailed:
-            return "Transcription failed on laptop (503)."
+            return "Receiver could not make a transcript (503)."
         case .serverError(let statusCode):
-            return "Server error (HTTP \(statusCode))."
+            return "Receiver error (HTTP \(statusCode))."
         case .invalidResponse:
-            return "Unexpected response from server."
+            return "Unexpected response from Receiver."
         case .networkError(let detail):
-            return "Cannot reach laptop: \(detail)"
+            return "Cannot reach Receiver: \(detail)"
         }
     }
 }

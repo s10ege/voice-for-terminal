@@ -4,13 +4,13 @@ struct SetupGuideView: View {
     var body: some View {
         List {
             Section {
-                GuideStepRow(number: 1, text: "On your laptop, run voice-for-terminal-pair to show the pairing QR code.")
+                GuideStepRow(number: 1, text: "On your computer, run voice-for-terminal-pair to show the pairing QR code.")
                 GuideStepRow(number: 2, text: "In /voice for terminal, tap Scan Pairing Code and point the camera at the code.")
-                GuideStepRow(number: 3, text: "Check the server address, then tap Save & Test.")
+                GuideStepRow(number: 3, text: "Check the Receiver address, then tap Save & Test.")
             } header: {
-                Label("Pair with Your Laptop", systemImage: "qrcode.viewfinder")
+                Label("Pair with Your Receiver", systemImage: "qrcode.viewfinder")
             } footer: {
-                Text("Can't scan? Enter your laptop's https:// URL and bearer token manually under Laptop Receiver.")
+                Text("Can't scan? Enter your Receiver's https:// URL and bearer token manually under Receiver.")
             }
 
             Section {

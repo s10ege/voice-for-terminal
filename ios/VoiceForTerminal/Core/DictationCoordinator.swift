@@ -14,7 +14,7 @@ enum VoiceForTerminalError: Error, LocalizedError {
         case .microphonePermissionRequired:
             return "Open /voice for terminal once to grant microphone permission."
         case .notConfigured:
-            return "Open /voice for terminal to set your laptop URL and token."
+            return "Open /voice for terminal to set your Receiver URL and token."
         }
     }
 }
@@ -42,7 +42,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     nonisolated static let unsupportedLinkMessage = "Unsupported link. Use voice-for-terminal://dictate to start dictation."
-    nonisolated static let inAppNotConfiguredMessage = "Scan your laptop's pairing code or enter its URL and bearer token above to dictate."
+    nonisolated static let inAppNotConfiguredMessage = "Scan your Receiver's pairing code or enter its URL and bearer token above to dictate."
 
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isUploading: Bool = false

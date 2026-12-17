@@ -25,7 +25,7 @@
 
 ### Upload failed or timed out
 - /voice for terminal never auto-resends a failed recording so text is not pasted twice.
-- Once your receiver is reachable again, open /voice for terminal and tap **Retry Upload** (or **Discard Recording**) under **Unsent Recording**.
+- Once your receiver is reachable again, open /voice for terminal and tap **Send Again** (or **Discard Clip**) under **Unsent Clip**.
 
 ## Reporting a Bug or Requesting Help
 
