@@ -224,6 +224,8 @@ To print the raw bearer token in plain text for manual entry, pass `--show-token
 
 **Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voice-for-terminal/config.toml`.
 
+If that config sets `host` to anything other than a loopback address (for example `host = "0.0.0.0"`), the receiver and `voice-for-terminal-pair` now refuse to start until you set it back to `host = "127.0.0.1"`. Plain HTTP serves this laptop only; your phone on the same Wi-Fi uses the HTTPS listener on `lan_port`.
+
 ### Uninstall
 
 If you set up the optional Tailscale route, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).

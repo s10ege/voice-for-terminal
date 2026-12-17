@@ -364,6 +364,26 @@ def test_cli_fails_without_token_or_certificate(tmp_path: Path) -> None:
     assert out.getvalue() == ""
 
 
+def test_cli_with_a_network_host_says_how_to_fix_the_config(
+    tmp_path: Path, identity: tls.TlsIdentity
+) -> None:
+    cfg = write_config(tmp_path, extra='host = "0.0.0.0"\n')
+    out = io.StringIO()
+    err = io.StringIO()
+
+    rc = pair.main(
+        ["--config", str(cfg)],
+        stdout=out,
+        stderr=err,
+        discover_url=lambda **_kw: "https://laptop.example.ts.net",
+    )
+
+    assert rc == 1
+    assert f'Set `host = "127.0.0.1"` in {cfg}' in err.getvalue()
+    assert "lan_port" in err.getvalue()
+    assert out.getvalue() == ""
+
+
 def test_cli_rejects_url_override(tmp_path: Path) -> None:
     cfg = write_config(tmp_path, token="valid-token")
 

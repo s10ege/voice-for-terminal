@@ -298,8 +298,10 @@ struct DictationClient: Sendable {
 
     /// Runs `attempt` on the same-Wi-Fi route, then the Tailscale route. Only "could not reach it"
     /// moves on to the next route: a receiver that answers with an error is the right laptop, and
-    /// retrying elsewhere would not change the answer. With a fallback available, a quick `/health`
-    /// probe keeps a dead Wi-Fi route from stalling a long upload.
+    /// retrying elsewhere would not change the answer. With `probeBeforeFallback`, a quick `/health`
+    /// probe picks the route before an upload: only a failed probe moves on. Once the probe answers,
+    /// the upload's outcome is final, so a laptop that may already have pasted the text never gets
+    /// the same recording twice.
     private func perform<Output>(
         on endpoints: ReceiverEndpoints,
         probeBeforeFallback: Bool,
@@ -311,14 +313,20 @@ struct DictationClient: Sendable {
         }
         var failures: [DictationClientError] = []
         for (index, route) in routes.enumerated() {
-            do {
-                if probeBeforeFallback && index < routes.count - 1 {
+            if probeBeforeFallback && index < routes.count - 1 {
+                do {
                     try await checkHealth(
                         baseURL: route.baseURL,
                         transport: route.transport,
                         timeoutInterval: Self.localProbeTimeout
                     )
+                } catch let error as DictationClientError where error.isConnectionFailure {
+                    failures.append(error)
+                    continue
                 }
+                return try await attempt(route)
+            }
+            do {
                 return try await attempt(route)
             } catch let error as DictationClientError where error.isConnectionFailure {
                 failures.append(error)

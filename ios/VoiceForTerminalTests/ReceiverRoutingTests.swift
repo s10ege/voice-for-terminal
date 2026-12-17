@@ -55,6 +55,17 @@ private final class RoutingTransport: HTTPTransport, @unchecked Sendable {
         }
     }
 
+    /// A laptop that answers `/health` but whose `/dictate` reply never arrives: a slow
+    /// transcription, or Wi-Fi dropping after the recording was sent.
+    static func timingOutAfterUpload() -> RoutingTransport {
+        RoutingTransport { request in
+            if request.url?.path == "/health" {
+                return (Data(#"{"ok":true}"#.utf8), response(for: request, statusCode: 200))
+            }
+            throw URLError(.timedOut)
+        }
+    }
+
     private static func response(for request: URLRequest, statusCode: Int) -> URLResponse {
         HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: nil)!
     }
@@ -161,6 +172,23 @@ final class ReceiverRoutingTests: XCTestCase {
             XCTAssertEqual(error, .unauthorized)
         }
         XCTAssertTrue(tailscale.recordedRequests.isEmpty)
+    }
+
+    func testUploadSentToTheLocalReceiverIsNeverResentOverTailscale() async throws {
+        let wifi = RoutingTransport.timingOutAfterUpload()
+        let tailscale = RoutingTransport.healthy()
+        let client = makeClient(local: wifi, tailscale: tailscale)
+
+        do {
+            _ = try await upload(client, to: ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL))
+            XCTFail("Expected a network error")
+        } catch let error as DictationClientError {
+            guard case .networkError = error else {
+                return XCTFail("Expected networkError, got \(error)")
+            }
+        }
+        XCTAssertEqual(wifi.recordedPaths, ["/health", "/dictate"])
+        XCTAssertFalse(tailscale.recordedPaths.contains("/dictate"))
     }
 
     func testUnreachableWiFiWithoutTailscaleNamesTheLikelyCauses() async throws {

@@ -29,6 +29,7 @@ from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 TLS_HANDSHAKE_TIMEOUT = 10.0
+LAN_IDLE_TIMEOUT = 60.0
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -104,7 +105,7 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
         if isinstance(self.request, ssl.SSLSocket):
             self.request.settimeout(TLS_HANDSHAKE_TIMEOUT)
             self.request.do_handshake()
-            self.request.settimeout(None)
+            self.request.settimeout(LAN_IDLE_TIMEOUT)
         super().setup()
 
     def log_message(self, format: str, *args: object) -> None:

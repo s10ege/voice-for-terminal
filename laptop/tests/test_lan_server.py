@@ -139,6 +139,24 @@ def test_a_stalled_client_does_not_block_other_clients(identity: tls.TlsIdentity
     assert (status, payload) == (200, {"ok": True})
 
 
+def test_an_idle_connection_after_the_handshake_is_dropped(
+    identity: tls.TlsIdentity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server_module, "LAN_IDLE_TIMEOUT", 0.2)
+    with running_lan_server(identity) as server:
+        raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
+        idle = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
+        try:
+            try:
+                received = idle.recv(1)
+            except (ssl.SSLError, ConnectionError):
+                received = b""
+        finally:
+            idle.close()
+
+    assert received == b""
+
+
 def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

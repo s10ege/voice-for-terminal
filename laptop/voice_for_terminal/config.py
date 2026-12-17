@@ -52,8 +52,9 @@ class Config:
         if not _is_loopback(self.host):
             raise ConfigError(
                 f"host must be a loopback address (127.0.0.1 or ::1), got {self.host!r}. "
-                "Plain HTTP is for localhost only; phones on your network connect to the "
-                "HTTPS receiver on lan_port."
+                f'Set `host = "127.0.0.1"` in {self.config_dir / "config.toml"}. '
+                "Plain HTTP now serves this laptop only; your phone on the same Wi-Fi uses "
+                "the HTTPS listener, whose port is set by `lan_port`."
             )
         for key, value in (("port", self.port), ("lan_port", self.lan_port)):
             if not (1 <= value <= 65535):
