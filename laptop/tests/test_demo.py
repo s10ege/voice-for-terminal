@@ -1,4 +1,4 @@
-"""Unit and end-to-end tests for the one-command VoiceBridge laptop demo."""
+"""Unit and end-to-end tests for the one-command /voice for terminal laptop demo."""
 
 from __future__ import annotations
 
@@ -12,15 +12,15 @@ import wave
 import numpy as np
 import pytest
 
-from voicebridge.client import (
+from voice_for_terminal.client import (
     DictationClientError,
     SAMPLE_RATE,
     SilenceDetector,
     WavAudioSource,
     is_receiver_healthy,
 )
-from voicebridge.config import Config
-from voicebridge.demo import (
+from voice_for_terminal.config import Config
+from voice_for_terminal.demo import (
     DemoError,
     build_server_command,
     discard_pending_input,
@@ -58,7 +58,7 @@ def test_build_server_command_passes_config_and_no_paste() -> None:
     assert build_server_command(python_executable="/venv/bin/python") == [
         "/venv/bin/python",
         "-m",
-        "voicebridge.server",
+        "voice_for_terminal.server",
     ]
     assert build_server_command(
         "/tmp/custom.toml",
@@ -67,7 +67,7 @@ def test_build_server_command_passes_config_and_no_paste() -> None:
     ) == [
         "/venv/bin/python",
         "-m",
-        "voicebridge.server",
+        "voice_for_terminal.server",
         "--config",
         "/tmp/custom.toml",
         "--no-paste",
@@ -289,7 +289,7 @@ def test_demo_e2e_starts_real_receiver_with_tiny_cpu_model_and_no_paste(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """End-to-end test: voicebridge-demo spawns real voicebridge.server with tiny.en on CPU + --no-paste."""
+    """End-to-end test: voice-for-terminal-demo spawns real voice_for_terminal.server with tiny.en on CPU + --no-paste."""
     port = _free_port()
     config_file = tmp_path / "demo.toml"
     config_file.write_text(
@@ -332,5 +332,5 @@ def test_demo_e2e_starts_real_receiver_with_tiny_cpu_model_and_no_paste(
     assert "testing" in transcript_lower
     assert "dictation" in transcript_lower
 
-    # Receiver started by voicebridge-demo must be stopped cleanly on exit.
+    # Receiver started by voice-for-terminal-demo must be stopped cleanly on exit.
     assert is_receiver_healthy(f"http://127.0.0.1:{port}", timeout=0.5) is False

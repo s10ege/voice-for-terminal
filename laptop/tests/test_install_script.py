@@ -15,7 +15,7 @@ import threading
 
 import pytest
 
-from voicebridge.config import load_config
+from voice_for_terminal.config import load_config
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -70,8 +70,8 @@ def _create_local_origin_repo(tmp_path: Path) -> Path:
         origin / "laptop" / "config.example.toml",
     )
     shutil.copy2(
-        REPO_ROOT / "laptop" / "systemd" / "voicebridge.service",
-        origin / "laptop" / "systemd" / "voicebridge.service",
+        REPO_ROOT / "laptop" / "systemd" / "voice-for-terminal.service",
+        origin / "laptop" / "systemd" / "voice-for-terminal.service",
     )
     shutil.copy2(
         REPO_ROOT / "laptop" / "pyproject.toml",
@@ -188,13 +188,13 @@ VENVPY
     done
     if [[ -n "$py_path" ]]; then
       bin_dir="$(dirname "$py_path")"
-      cat > "$bin_dir/voicebridge-pair" <<'PAIR'
+      cat > "$bin_dir/voice-for-terminal-pair" <<'PAIR'
 #!/usr/bin/env bash
 set -euo pipefail
-echo "voicebridge-pair $*" >> "{self.log_file}"
-PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voicebridge.pair "$@"
+echo "voice-for-terminal-pair $*" >> "{self.log_file}"
+PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voice_for_terminal.pair "$@"
 PAIR
-      chmod +x "$bin_dir/voicebridge-pair"
+      chmod +x "$bin_dir/voice-for-terminal-pair"
     fi
     ;;
   *)
@@ -229,13 +229,13 @@ set -euo pipefail
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
   echo "venv-pip $*" >> "{self.log_file}"
   bin_dir="$(dirname "$0")"
-  cat > "$bin_dir/voicebridge-pair" <<'PAIR'
+  cat > "$bin_dir/voice-for-terminal-pair" <<'PAIR'
 #!/usr/bin/env bash
 set -euo pipefail
-echo "voicebridge-pair $*" >> "{self.log_file}"
-PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voicebridge.pair "$@"
+echo "voice-for-terminal-pair $*" >> "{self.log_file}"
+PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voice_for_terminal.pair "$@"
 PAIR
-  chmod +x "$bin_dir/voicebridge-pair"
+  chmod +x "$bin_dir/voice-for-terminal-pair"
   exit 0
 fi
 PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
@@ -257,7 +257,7 @@ exec "{sys.executable}" "$@"
     ) -> None:
         """Configure stubbed systemctl behavior.
 
-        crash_looping models voicebridge.service with Restart=on-failure and
+        crash_looping models voice-for-terminal.service with Restart=on-failure and
         RestartSec=3 crashing on start: systemd keeps restarting it (NRestarts
         grows) and it never reaches the failed state.
         """
@@ -509,9 +509,9 @@ exit 7
             "PATH": str(self.bin_dir),
             "WAYLAND_DISPLAY": "wayland-1",
             "XDG_SESSION_TYPE": "wayland",
-            "VOICEBRIDGE_REPO_URL": str(self.origin),
-            "VOICEBRIDGE_HEALTH_TIMEOUT": "5",
-            "VOICEBRIDGE_HEALTH_INTERVAL": "0",
+            "VOICE_FOR_TERMINAL_REPO_URL": str(self.origin),
+            "VOICE_FOR_TERMINAL_HEALTH_TIMEOUT": "5",
+            "VOICE_FOR_TERMINAL_HEALTH_INTERVAL": "0",
         }
         if extra_env:
             for key, value in extra_env.items():
@@ -561,9 +561,9 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     res = h.run(piped=True)
     assert res.returncode == 0, res.stderr
 
-    install_dir = h.home / ".local" / "share" / "voicebridge"
-    config_file = h.home / ".config" / "voicebridge" / "config.toml"
-    unit_file = h.home / ".config" / "systemd" / "user" / "voicebridge.service"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
+    unit_file = h.home / ".config" / "systemd" / "user" / "voice-for-terminal.service"
 
     assert (install_dir / ".git").is_dir()
     assert config_file.is_file()
@@ -576,7 +576,7 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert cfg.port == 8765
 
     assert unit_file.read_text(encoding="utf-8") == (
-        REPO_ROOT / "laptop" / "systemd" / "voicebridge.service"
+        REPO_ROOT / "laptop" / "systemd" / "voice-for-terminal.service"
     ).read_text(encoding="utf-8")
 
     calls = h.calls()
@@ -588,8 +588,8 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert not any("[cuda]" in c for c in calls)
     assert not any(c.startswith("sudo ") for c in calls)
     assert "systemctl --user daemon-reload" in calls
-    assert "systemctl --user enable voicebridge.service" in calls
-    assert "systemctl --user restart voicebridge.service" in calls
+    assert "systemctl --user enable voice-for-terminal.service" in calls
+    assert "systemctl --user restart voice-for-terminal.service" in calls
     assert "tailscale serve --bg http://127.0.0.1:8765" in calls
 
     assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
@@ -597,8 +597,8 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert cfg.token not in res.stdout
     assert cfg.token not in res.stderr
     assert "--show-token" in res.stdout
-    assert f"voicebridge-pair --config {config_file}" in calls
-    assert res.stdout.index("Receiver URL:") < res.stdout.index("VoiceBridge laptop receiver is ready.")
+    assert f"voice-for-terminal-pair --config {config_file}" in calls
+    assert res.stdout.index("Receiver URL:") < res.stdout.index("/voice for terminal laptop receiver is ready.")
 
     assert any(c.startswith("venv-python ") for c in calls)
     assert not any(cfg.token in c for c in calls)
@@ -611,7 +611,7 @@ def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
     res = h.run()
     assert res.returncode == 0, res.stderr
 
-    install_dir = h.home / ".local" / "share" / "voicebridge"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
     calls = h.calls()
     assert any(
         c == f"uv pip install --python {install_dir / '.venv' / 'bin' / 'python'} -e {install_dir / 'laptop[cuda]'}"
@@ -627,19 +627,19 @@ def test_fresh_install_falls_back_to_python3_venv_without_uv(tmp_path: Path) -> 
     res = h.run()
     assert res.returncode == 0, res.stderr
 
-    install_dir = h.home / ".local" / "share" / "voicebridge"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
     calls = h.calls()
     assert any(c == f"python3 -m venv {install_dir / '.venv'}" for c in calls)
     assert any(c == f"venv-pip -m pip install -e {install_dir / 'laptop'}" for c in calls)
 
-    cfg = load_config(h.home / ".config" / "voicebridge" / "config.toml")
+    cfg = load_config(h.home / ".config" / "voice-for-terminal" / "config.toml")
     cfg.validate_for_server()
     assert len(cfg.token) == 64
 
 
 def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
-    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
     config_file.parent.mkdir(parents=True)
     custom_content = (
         "# User custom comment\n"
@@ -668,14 +668,14 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
     second = h.run()
     assert second.returncode == 0, second.stderr
 
-    install_dir = h.home / ".local" / "share" / "voicebridge"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
     assert (install_dir / "VERSION").read_text(encoding="utf-8").strip() == "2"
     assert config_file.read_text(encoding="utf-8") == custom_content
 
     calls = h.calls()
     assert not any(c.startswith("tailscale serve --bg") for c in calls)
     assert any("http://127.0.0.1:8777/health" in c for c in calls)
-    assert "systemctl --user restart voicebridge.service" in calls
+    assert "systemctl --user restart voice-for-terminal.service" in calls
     assert "Receiver URL: https://test-laptop.example.ts.net" in second.stdout
     assert any(ch in second.stdout for ch in ("▀", "▄", "█"))
     assert "existing-user-secret-token" not in second.stdout
@@ -684,7 +684,7 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
 
 def test_existing_config_with_empty_token_fails_without_modifying_file(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
-    config_dir = h.home / ".config" / "voicebridge"
+    config_dir = h.home / ".config" / "voice-for-terminal"
     config_dir.mkdir(parents=True)
     config_file = config_dir / "config.toml"
     original = 'token = ""\nhost = "127.0.0.1"\nport = 8765\n'
@@ -768,7 +768,7 @@ def test_install_refuses_pairing_when_an_endpoint_is_overridden(
     res = h.run(piped=True)
 
     assert res.returncode != 0
-    assert "VoiceBridge laptop receiver is ready." not in res.stdout
+    assert "/voice for terminal laptop receiver is ready." not in res.stdout
     assert "Receiver URL:" not in res.stdout
     assert not any(ch in res.stdout for ch in ("▀", "▄", "█"))
     assert json.loads(h.serve_config_file.read_text()) == config
@@ -920,10 +920,10 @@ def test_tailscale_serve_exit0_without_route_shows_enable_link_and_fails(tmp_pat
     assert "tailscale serve --bg http://127.0.0.1:8765" in res.stderr
     assert "Tailscale Serve is not routing HTTPS to http://127.0.0.1:8765" in res.stderr
     assert "https://login.tailscale.com/admin/dns" in res.stderr
-    assert "VoiceBridge laptop receiver is ready." not in res.stdout
+    assert "/voice for terminal laptop receiver is ready." not in res.stdout
     assert not any(ch in res.stdout for ch in ("▀", "▄", "█"))
-    config_file = h.home / ".config" / "voicebridge" / "config.toml"
-    assert f"voicebridge-pair --config {config_file}" in h.calls()
+    config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
+    assert f"voice-for-terminal-pair --config {config_file}" in h.calls()
 
 
 def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Path) -> None:
@@ -975,10 +975,10 @@ def test_install_log_redirected_to_file_keeps_earlier_output(tmp_path: Path) -> 
     assert res.returncode == 0, data.decode("utf-8", "replace")
     assert b"\0" not in data
     text = data.decode("utf-8")
-    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
     assert f"Created {config_file} (mode 600)" in text
     assert "Available within your tailnet:" in text
-    assert "VoiceBridge laptop receiver is ready." in text
+    assert "/voice for terminal laptop receiver is ready." in text
 
 
 def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> None:
@@ -986,10 +986,10 @@ def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> Non
     h.set_curl(ok_after=0)
     h.set_systemctl(crash_looping=True)
 
-    res = h.run(extra_env={"VOICEBRIDGE_HEALTH_TIMEOUT": "20"})
+    res = h.run(extra_env={"VOICE_FOR_TERMINAL_HEALTH_TIMEOUT": "20"})
     assert res.returncode != 0
     assert "crashed before becoming healthy" in res.stderr
-    assert "journalctl --user -u voicebridge.service -n 50" in res.stderr
+    assert "journalctl --user -u voice-for-terminal.service -n 50" in res.stderr
     assert "Timed out" not in res.stderr
 
 
@@ -1039,8 +1039,8 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     res = h.run(extra_env=extra_env)
     assert res.returncode != 0
     assert expected_snippet in res.stderr
-    assert not (h.home / ".local" / "share" / "voicebridge").exists()
-    assert not (h.home / ".config" / "voicebridge").exists()
+    assert not (h.home / ".local" / "share" / "voice-for-terminal").exists()
+    assert not (h.home / ".config" / "voice-for-terminal").exists()
 
 
 def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
@@ -1056,12 +1056,12 @@ def test_health_check_timeout_prints_journalctl_and_pairing_hint(tmp_path: Path)
     h = InstallerHarness(tmp_path)
     h.set_curl(ok_after=0)
 
-    res = h.run(extra_env={"VOICEBRIDGE_HEALTH_TIMEOUT": "0"})
+    res = h.run(extra_env={"VOICE_FOR_TERMINAL_HEALTH_TIMEOUT": "0"})
     assert res.returncode != 0
     assert "Timed out" in res.stderr
-    assert "journalctl --user -u voicebridge.service" in res.stderr
+    assert "journalctl --user -u voice-for-terminal.service" in res.stderr
 
-    pair_bin = h.home / ".local" / "share" / "voicebridge" / ".venv" / "bin" / "voicebridge-pair"
+    pair_bin = h.home / ".local" / "share" / "voice-for-terminal" / ".venv" / "bin" / "voice-for-terminal-pair"
     assert f"pair your iPhone with: {pair_bin}" in res.stderr
     assert pair_bin.is_file()
 
@@ -1074,7 +1074,7 @@ def test_wayland_env_hint_restarts_service_after_import(tmp_path: Path) -> None:
     assert res.returncode == 0, res.stderr
     assert (
         "systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE"
-        " && systemctl --user restart voicebridge.service"
+        " && systemctl --user restart voice-for-terminal.service"
     ) in res.stderr
 
 
@@ -1082,8 +1082,8 @@ def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> N
     h = InstallerHarness(tmp_path)
     assert h.run().returncode == 0
 
-    install_dir = h.home / ".local" / "share" / "voicebridge"
-    config_file = h.home / ".config" / "voicebridge" / "config.toml"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
     saved_config = config_file.read_text(encoding="utf-8")
 
     # Create a divergent local commit so git pull --ff-only fails.
@@ -1142,7 +1142,7 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
     try:
         h = InstallerHarness(tmp_path)
         h.set_curl(use_real=True)
-        config_dir = h.home / ".config" / "voicebridge"
+        config_dir = h.home / ".config" / "voice-for-terminal"
         config_dir.mkdir(parents=True)
         (config_dir / "config.toml").write_text(
             f'token = "real-curl-test-token"\nhost = "127.0.0.1"\nport = {port}\n',

@@ -1,4 +1,4 @@
-name: VoiceBridge
+name: VoiceForTerminal
 options:
   minimumXcodeGenVersion: "2.38.0"
   deploymentTarget:
@@ -18,38 +18,38 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
 targets:
-  VoiceBridge:
+  VoiceForTerminal:
     type: application
     platform: iOS
     sources:
-      - path: VoiceBridge
+      - path: VoiceForTerminal
         excludes:
           - "Info.plist"
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID)
-        INFOPLIST_FILE: VoiceBridge/Info.plist
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) VOICEBRIDGE_APP
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOICE_FOR_TERMINAL_BUNDLE_ID)
+        INFOPLIST_FILE: VoiceForTerminal/Info.plist
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) VOICE_FOR_TERMINAL_APP
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
-      - target: VoiceBridgeWidget
+      - target: VoiceForTerminalWidget
         embed: true
         codeSign: true
 
-  VoiceBridgeWidget:
+  VoiceForTerminalWidget:
     type: app-extension
     platform: iOS
     sources:
-      - path: VoiceBridgeWidget
+      - path: VoiceForTerminalWidget
         excludes:
           - "Info.plist"
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID).widget
-        INFOPLIST_FILE: VoiceBridgeWidget/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOICE_FOR_TERMINAL_BUNDLE_ID).widget
+        INFOPLIST_FILE: VoiceForTerminalWidget/Info.plist
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
     dependencies:
@@ -58,53 +58,53 @@ targets:
       - sdk: ActivityKit.framework
       - sdk: AppIntents.framework
 
-  VoiceBridgeTests:
+  VoiceForTerminalTests:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - path: VoiceBridgeTests
+      - path: VoiceForTerminalTests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID).tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOICE_FOR_TERMINAL_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/VoiceBridge.app/VoiceBridge
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/VoiceForTerminal.app/VoiceForTerminal
         BUNDLE_LOADER: $(TEST_HOST)
     dependencies:
-      - target: VoiceBridge
+      - target: VoiceForTerminal
 
-  VoiceBridgeUITests:
+  VoiceForTerminalUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: VoiceBridgeUITests
+      - path: VoiceForTerminalUITests
         excludes:
           - "Resources/**"
-      - path: VoiceBridgeUITests/Resources/sample-dictation.m4a
+      - path: VoiceForTerminalUITests/Resources/sample-dictation.m4a
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(VOICEBRIDGE_BUNDLE_ID).uitests
+        PRODUCT_BUNDLE_IDENTIFIER: $(VOICE_FOR_TERMINAL_BUNDLE_ID).uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: VoiceBridge
+        TEST_TARGET_NAME: VoiceForTerminal
     dependencies:
-      - target: VoiceBridge
+      - target: VoiceForTerminal
 
 schemes:
-  VoiceBridge:
+  VoiceForTerminal:
     build:
       targets:
-        VoiceBridge: all
-        VoiceBridgeWidget: [build, archive]
-        VoiceBridgeTests: [test]
+        VoiceForTerminal: all
+        VoiceForTerminalWidget: [build, archive]
+        VoiceForTerminalTests: [test]
     test:
       targets:
-        - VoiceBridgeTests
-  VoiceBridgeUITests:
+        - VoiceForTerminalTests
+  VoiceForTerminalUITests:
     build:
       targets:
-        VoiceBridge: all
-        VoiceBridgeWidget: [build]
-        VoiceBridgeUITests: [test]
+        VoiceForTerminal: all
+        VoiceForTerminalWidget: [build]
+        VoiceForTerminalUITests: [test]
     test:
       targets:
-        - VoiceBridgeUITests
+        - VoiceForTerminalUITests

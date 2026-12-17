@@ -11,7 +11,7 @@ import wave
 import faster_whisper
 import pytest
 
-from voicebridge.bench_accuracy import (
+from voice_for_terminal.bench_accuracy import (
     MIXED_TR_EN_SENTENCES,
     UtteranceRecord,
     _sanitize_model_label,
@@ -24,7 +24,7 @@ from voicebridge.bench_accuracy import (
     select_subset,
     synthesize_mixed_tr_en,
 )
-from voicebridge.transcribe import WhisperTranscriber
+from voice_for_terminal.transcribe import WhisperTranscriber
 
 
 def _silent_wav(num_samples: int, sample_rate: int = 16000) -> bytes:

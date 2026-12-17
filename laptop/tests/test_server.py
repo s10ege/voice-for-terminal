@@ -1,4 +1,4 @@
-"""Unit tests for the VoiceBridge HTTP receiver contract."""
+"""Unit tests for the /voice for terminal HTTP receiver contract."""
 
 from __future__ import annotations
 
@@ -13,9 +13,9 @@ from typing import Callable
 import faster_whisper
 import pytest
 
-from voicebridge.paste import PasteError
-from voicebridge.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceBridgeServer
-from voicebridge.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
+from voice_for_terminal.paste import PasteError
+from voice_for_terminal.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
+from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
 
 
 class StubTranscriber:
@@ -46,7 +46,7 @@ def running_server(
         return "stub"
 
     stub = StubTranscriber(transcribe_fn)
-    server = VoiceBridgeServer(
+    server = VoiceForTerminalServer(
         ("127.0.0.1", 0),
         token=token,
         transcriber=stub,
@@ -308,7 +308,7 @@ def test_dictate_without_language_header_passes_none() -> None:
     [
         (LANGUAGE_HEADER, "tr", "tr"),
         (LANGUAGE_HEADER, "en", "en"),
-        ("x-voicebridge-language", "tr", "tr"),
+        ("x-voice-for-terminal-language", "tr", "tr"),
         (LANGUAGE_HEADER, " en ", "en"),
     ],
 )
@@ -401,7 +401,7 @@ def test_dictate_rejects_duplicate_language_headers_with_400_and_no_paste() -> N
 def test_dictate_language_header_overrides_transcriber_config_language(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from voicebridge.client import encode_pcm16_to_m4a
+    from voice_for_terminal.client import encode_pcm16_to_m4a
 
     seen_languages: list[str | None] = []
     pasted: list[str] = []
@@ -423,7 +423,7 @@ def test_dictate_language_header_overrides_transcriber_config_language(
         pasted.append(text)
         return "stub"
 
-    server = VoiceBridgeServer(
+    server = VoiceForTerminalServer(
         ("127.0.0.1", 0),
         token="test-secret",
         transcriber=transcriber,

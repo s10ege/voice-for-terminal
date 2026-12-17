@@ -1,15 +1,15 @@
-"""Tests for VoiceBridge configuration loading."""
+"""Tests for /voice for terminal configuration loading."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import pytest
 
-from voicebridge.config import Config, ConfigError, load_config
+from voice_for_terminal.config import Config, ConfigError, load_config
 
 
 def test_defaults_when_no_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr("voicebridge.config.DEFAULT_CONFIG_PATH", tmp_path / "missing.toml")
+    monkeypatch.setattr("voice_for_terminal.config.DEFAULT_CONFIG_PATH", tmp_path / "missing.toml")
     cfg = load_config()
     assert cfg.host == "127.0.0.1"
     assert cfg.port == 8765
@@ -39,7 +39,7 @@ def test_loads_toml(tmp_path: Path) -> None:
                 'paste_enabled = false',
                 'ntfy_topic_url = "https://ntfy.sh/example-topic"',
                 'ntfy_token = "file-ntfy-token"',
-                'ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"',
+                'ntfy_click_url = "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"',
             ]
         ),
         encoding="utf-8",
@@ -55,7 +55,7 @@ def test_loads_toml(tmp_path: Path) -> None:
     assert cfg.paste_enabled is False
     assert cfg.ntfy_topic_url == "https://ntfy.sh/example-topic"
     assert cfg.ntfy_token == "file-ntfy-token"
-    assert cfg.ntfy_click_url == "shortcuts://run-shortcut?name=VoiceBridge"
+    assert cfg.ntfy_click_url == "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"
 
 
 def test_explicit_missing_config_raises(tmp_path: Path) -> None:

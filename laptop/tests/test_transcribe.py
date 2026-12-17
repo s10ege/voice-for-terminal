@@ -11,7 +11,7 @@ import faster_whisper
 import numpy as np
 import pytest
 
-from voicebridge.transcribe import AudioDecodeError, WhisperTranscriber, decode_audio_bytes
+from voice_for_terminal.transcribe import AudioDecodeError, WhisperTranscriber, decode_audio_bytes
 
 
 AAC_FRAME_SAMPLES = 1024
@@ -84,7 +84,7 @@ def test_whisper_transcriber_language_override_preserves_config_and_logs(
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
     audio = _make_aac_m4a_sine(0.5, 16000)
 
-    caplog.set_level(logging.INFO, logger="voicebridge.transcribe")
+    caplog.set_level(logging.INFO, logger="voice_for_terminal.transcribe")
 
     configured = WhisperTranscriber("large-v3-turbo", device="cpu", language="tr")
     assert configured.transcribe(audio) == "merhaba"

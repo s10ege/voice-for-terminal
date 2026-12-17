@@ -1,0 +1,562 @@
+import ActivityKit
+import AVFoundation
+import SwiftUI
+
+struct SettingsView: View {
+    @ObservedObject var coordinator: DictationCoordinator
+    private let settingsStore: SettingsStore
+    private let client: DictationClient
+
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var micTest = OfflineMicTestController()
+    @State private var baseURLText: String = ""
+    @State private var tokenText: String = ""
+    @State private var selectedLanguage: DictationLanguage
+    @State private var connectionStatus: ConnectionStatus = .idle
+    @State private var saveError: String?
+    @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
+    @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
+    @State private var navigationPath = NavigationPath()
+    @State private var isScanningPairingCode = false
+    @State private var scannedPairingCode: String?
+    @State private var pairingError: String?
+
+    private enum Destination: Hashable {
+        case setupGuide
+    }
+
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter the URL and token below."
+    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter the URL and token below."
+
+    private var isConfigured: Bool {
+        SettingsStore.normalizeBaseURL(baseURLText) != nil
+            && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private enum ConnectionStatus: Equatable {
+        case idle
+        case testing
+        case connected
+        case failed(String)
+    }
+
+    init(
+        coordinator: DictationCoordinator,
+        settingsStore: SettingsStore = .shared,
+        client: DictationClient = DictationClient()
+    ) {
+        self.coordinator = coordinator
+        self.settingsStore = settingsStore
+        self.client = client
+        _selectedLanguage = State(initialValue: settingsStore.language)
+    }
+
+    var body: some View {
+        NavigationStack(path: $navigationPath) {
+            Form {
+                Section {
+                    Button {
+                        Task { await scanPairingCode() }
+                    } label: {
+                        Label("Scan Pairing Code", systemImage: "qrcode.viewfinder")
+                    }
+                    .accessibilityIdentifier("scanPairingCodeButton")
+
+                    if let pairingError {
+                        Label(pairingError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("pairingErrorLabel")
+                    }
+
+                    TextField("https://laptop.tailnet.ts.net", text: $baseURLText)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: baseURLText) { _, newValue in
+                            settingsStore.baseURLString = newValue
+                            pairingError = nil
+                        }
+
+                    SecureField("Bearer token", text: $tokenText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: tokenText) { _, newValue in
+                            pairingError = nil
+                            do {
+                                try settingsStore.saveToken(newValue)
+                                saveError = nil
+                            } catch {
+                                saveError = error.localizedDescription
+                            }
+                        }
+
+                    Button {
+                        Task { await testConnection() }
+                    } label: {
+                        HStack {
+                            Text("Test Connection")
+                            Spacer()
+                            if connectionStatus == .testing {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(connectionStatus == .testing)
+                    .accessibilityIdentifier("testConnectionButton")
+
+                    if let saveError {
+                        Text(saveError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+
+                    connectionStatusView
+                } header: {
+                    Text("Laptop Receiver")
+                } footer: {
+                    Text("Scan the pairing code shown on your laptop, or enter your Tailscale HTTPS URL from `tailscale serve` and the bearer token. The token is stored in the iOS Keychain so dictation works while locked.")
+                }
+
+                Section {
+                    Button {
+                        Task { await toggleDictation() }
+                    } label: {
+                        HStack {
+                            if coordinator.isRecording {
+                                Label("Stop Dictation", systemImage: "stop.circle.fill")
+                                    .foregroundStyle(.red)
+                                Spacer()
+                                ProgressView()
+                                    .tint(.red)
+                            } else if coordinator.isUploading {
+                                Label("Sending to Laptop...", systemImage: "arrow.up.circle.fill")
+                                    .foregroundStyle(.blue)
+                                Spacer()
+                                ProgressView()
+                                    .tint(.blue)
+                            } else {
+                                Label("Start Dictation", systemImage: "mic.circle.fill")
+                            }
+                        }
+                    }
+                    .disabled(
+                        coordinator.isUploading
+                            || micTest.isRecording
+                            || micTest.isPlaying
+                            || (!coordinator.isRecording && !isConfigured)
+                    )
+                    .accessibilityIdentifier("dictateButton")
+
+                    Picker("Language", selection: $selectedLanguage) {
+                        ForEach(DictationLanguage.allCases) { language in
+                            Text(language.displayName).tag(language)
+                        }
+                    }
+                    .accessibilityIdentifier("languagePicker")
+                    .onChange(of: selectedLanguage) { _, newValue in
+                        settingsStore.language = newValue
+                    }
+
+                    if coordinator.isRecording {
+                        Label("Listening - auto-stops after silence", systemImage: "waveform")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("dictationStatusLabel")
+                    } else if coordinator.isUploading {
+                        Label("Transcribing on laptop...", systemImage: "sparkles")
+                            .font(.footnote)
+                            .foregroundStyle(.blue)
+                            .accessibilityIdentifier("dictationStatusLabel")
+                    }
+
+                    if let dictationError = coordinator.dictationErrorMessage {
+                        Label(dictationError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("dictationErrorLabel")
+                    }
+                } header: {
+                    Text("Dictation")
+                } footer: {
+                    if isConfigured {
+                        Text("Auto leaves language selection to the laptop (best for mixed Turkish and English). Choose Turkish or English for faster single-language dictation on every recording.")
+                    } else {
+                        Text("Scan your laptop's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a receiver. Language defaults to Auto (mixed Turkish and English), or can be fixed to Turkish or English.")
+                    }
+                }
+
+                Section("Device Permissions") {
+                    HStack {
+                        Label("Microphone", systemImage: "mic.fill")
+                        Spacer()
+                        if micPermission == .granted {
+                            Text("Allowed")
+                                .foregroundStyle(.green)
+                        } else {
+                            Button(micPermission == .undetermined ? "Allow" : "Denied") {
+                                Task {
+                                    _ = await AVAudioApplication.requestRecordPermission()
+                                    micPermission = AVAudioApplication.shared.recordPermission
+                                }
+                            }
+                        }
+                    }
+
+                    HStack {
+                        Label("Live Activities", systemImage: "rectangle.badge.checkmark")
+                        Spacer()
+                        Text(liveActivitiesEnabled ? "Enabled" : "Disabled")
+                            .foregroundStyle(liveActivitiesEnabled ? .green : .orange)
+                    }
+                }
+
+                if coordinator.pendingRecordingURL != nil {
+                    Section("Unsent Recording") {
+                        Text(
+                            coordinator.isUploading
+                                ? "Sending the saved recording to your laptop..."
+                                : "The last recording was saved after an upload failure."
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                        Button {
+                            Task { await coordinator.retryPendingRecording() }
+                        } label: {
+                            HStack {
+                                Text("Retry Upload")
+                                Spacer()
+                                if coordinator.isUploading {
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(coordinator.isUploading || !settingsStore.isConfigured)
+
+                        Button("Discard Recording", role: .destructive) {
+                            coordinator.discardPendingRecording()
+                        }
+                        .disabled(coordinator.isUploading)
+                    }
+                }
+
+                if let status = coordinator.lastStatusMessage, !status.isEmpty {
+                    Section("Last Dictation") {
+                        Text(status)
+                            .font(.footnote)
+                            .accessibilityIdentifier("lastDictationText")
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task {
+                            await micTest.toggleRecording()
+                            refreshPermissionState()
+                        }
+                    } label: {
+                        HStack {
+                            if micTest.isRecording {
+                                Label("Stop Mic Test", systemImage: "stop.circle.fill")
+                                    .foregroundStyle(.red)
+                                Spacer()
+                                Text(OfflineMicTestController.formattedDuration(micTest.duration))
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("micTestDurationLabel")
+                            } else {
+                                Label("Start Mic Test", systemImage: "waveform")
+                            }
+                        }
+                    }
+                    .disabled(coordinator.isRecording || coordinator.isUploading)
+                    .accessibilityIdentifier("micTestRecordButton")
+
+                    if micTest.isRecording {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ProgressView(value: micTest.normalizedLevel)
+                                .tint(micTest.isSpeechLevel ? .green : .secondary)
+                                .accessibilityIdentifier("micTestLevelBar")
+
+                            HStack {
+                                Text(micTest.isSpeechLevel ? "Speech detected" : "Listening - auto-stops after silence")
+                                    .font(.caption)
+                                    .foregroundStyle(micTest.isSpeechLevel ? .green : .secondary)
+                                Spacer()
+                                Text(String(format: "%.0f dB", clampedMicTestDB))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    } else if micTest.recordedClipURL != nil {
+                        HStack {
+                            Text("Recorded Clip")
+                            Spacer()
+                            Text(OfflineMicTestController.formattedDuration(micTest.duration))
+                                .font(.subheadline.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("micTestDurationLabel")
+                        }
+
+                        Button {
+                            micTest.togglePlayback()
+                        } label: {
+                            if micTest.isPlaying {
+                                Label("Stop Playback", systemImage: "stop.fill")
+                                    .foregroundStyle(.blue)
+                            } else {
+                                Label("Play Recording", systemImage: "play.fill")
+                            }
+                        }
+                        .disabled(coordinator.isRecording || coordinator.isUploading)
+                        .accessibilityIdentifier("micTestPlayButton")
+
+                        Button("Discard Test Clip", role: .destructive) {
+                            micTest.discardClip()
+                        }
+                        .disabled(micTest.isPlaying)
+                        .accessibilityIdentifier("micTestDiscardButton")
+                    }
+
+                    if let status = micTest.statusMessage {
+                        Text(status)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("micTestStatusLabel")
+                    }
+
+                    if let error = micTest.errorMessage {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("micTestErrorLabel")
+                    }
+                } header: {
+                    Text("Offline Mic Test")
+                } footer: {
+                    Text("Works offline without a laptop receiver. Records with your microphone using the same silence auto-stop and plays back locally.")
+                }
+
+                Section("Setup & Help") {
+                    NavigationLink(value: Destination.setupGuide) {
+                        Label("Setup Guide", systemImage: "book")
+                    }
+                    .accessibilityIdentifier("setupGuideLink")
+
+                    Link(destination: AppLinks.privacyPolicyURL) {
+                        Label("Privacy Policy", systemImage: "hand.raised")
+                    }
+                    .accessibilityIdentifier("privacyPolicyLink")
+
+                    Link(destination: AppLinks.supportURL) {
+                        Label("Support", systemImage: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("supportLink")
+                }
+            }
+            .navigationTitle("/voice for terminal")
+            .navigationDestination(for: Destination.self) { destination in
+                switch destination {
+                case .setupGuide:
+                    SetupGuideView()
+                }
+            }
+            .onAppear {
+                baseURLText = settingsStore.baseURLString
+                tokenText = settingsStore.loadToken()
+                selectedLanguage = settingsStore.language
+                refreshPermissionState()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                Self.handleScenePhaseChange(
+                    newPhase,
+                    isDictationRecording: coordinator.isRecording,
+                    micTest: micTest,
+                    refreshPermissions: {
+                        selectedLanguage = settingsStore.language
+                        refreshPermissionState()
+                    }
+                )
+            }
+            .onChange(of: coordinator.isRecording) { _, isRecording in
+                if isRecording {
+                    micTest.stopAll(deactivateAudioSession: false)
+                }
+            }
+        }
+        .onOpenURL { url in
+            navigationPath = NavigationPath()
+            if AppURLRoute.parse(url) == .dictate,
+               settingsStore.isConfigured,
+               !coordinator.isRecording,
+               !coordinator.isUploading
+            {
+                micTest.stopAll(deactivateAudioSession: false)
+            }
+            Task {
+                await coordinator.handleIncomingURL(url)
+                refreshPermissionState()
+            }
+        }
+        .sheet(isPresented: $isScanningPairingCode, onDismiss: handleScannedPairingCode) {
+            NavigationStack {
+                PairingScannerView { code in
+                    scannedPairingCode = code
+                    isScanningPairingCode = false
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .overlay(alignment: .bottom) {
+                    Text("Point the camera at the pairing code on your laptop.")
+                        .font(.footnote)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .padding(.bottom, 24)
+                }
+                .navigationTitle("Scan Pairing Code")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") {
+                            isScanningPairingCode = false
+                        }
+                    }
+                }
+            }
+        }
+        .alert(
+            "Pair with Laptop Receiver?",
+            isPresented: Binding(
+                get: { coordinator.pendingPairingRequest != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        coordinator.cancelPendingPairing()
+                    }
+                }
+            ),
+            presenting: coordinator.pendingPairingRequest
+        ) { request in
+            Button("Cancel", role: .cancel) {}
+            Button("Save & Test") {
+                Task { await confirmPairing(request) }
+            }
+        } message: { request in
+            if isConfigured || settingsStore.isConfigured {
+                Text("Save \(request.displayServerAddress) and replace your current laptop receiver settings? Your bearer token will be stored in the iOS Keychain.")
+            } else {
+                Text("Save \(request.displayServerAddress) as your laptop receiver? Your bearer token will be stored in the iOS Keychain.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var connectionStatusView: some View {
+        switch connectionStatus {
+        case .idle, .testing:
+            EmptyView()
+        case .connected:
+            Label("Connected (/health ok)", systemImage: "checkmark.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(.green)
+                .accessibilityIdentifier("connectionStatusLabel")
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("connectionStatusLabel")
+        }
+    }
+
+    @MainActor
+    static func handleScenePhaseChange(
+        _ phase: ScenePhase,
+        isDictationRecording: Bool,
+        micTest: OfflineMicTestController,
+        refreshPermissions: () -> Void
+    ) {
+        switch phase {
+        case .active:
+            refreshPermissions()
+        case .inactive:
+            break
+        case .background:
+            // Never deactivate the shared AVAudioSession while dictation is recording in the background.
+            micTest.stopAll(deactivateAudioSession: !isDictationRecording)
+        @unknown default:
+            break
+        }
+    }
+
+    private func refreshPermissionState() {
+        micPermission = AVAudioApplication.shared.recordPermission
+        liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
+    private var clampedMicTestDB: Float {
+        guard micTest.powerDB.isFinite else { return -60 }
+        return max(-60, min(0, micTest.powerDB))
+    }
+
+    private func toggleDictation() async {
+        await coordinator.toggleDictationFromApp()
+        refreshPermissionState()
+    }
+
+    private func scanPairingCode() async {
+        pairingError = nil
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            break
+        case .notDetermined:
+            guard await AVCaptureDevice.requestAccess(for: .video) else {
+                pairingError = Self.cameraDeniedMessage
+                return
+            }
+        default:
+            pairingError = Self.cameraDeniedMessage
+            return
+        }
+        guard PairingScannerView.isAvailable else {
+            pairingError = Self.scannerUnavailableMessage
+            return
+        }
+        isScanningPairingCode = true
+    }
+
+    private func handleScannedPairingCode() {
+        guard let code = scannedPairingCode else { return }
+        scannedPairingCode = nil
+        if !coordinator.stagePairingCode(code) {
+            pairingError = PairingRequest.invalidCodeMessage
+        }
+    }
+
+    private func confirmPairing(_ request: PairingRequest) async {
+        do {
+            try coordinator.applyPairing(request)
+            baseURLText = request.baseURL.absoluteString
+            tokenText = settingsStore.loadToken()
+            saveError = nil
+            await testConnection()
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    private func testConnection() async {
+        guard let url = SettingsStore.normalizeBaseURL(baseURLText) else {
+            connectionStatus = .failed("Enter a valid https:// URL.")
+            return
+        }
+        settingsStore.baseURLString = baseURLText
+        connectionStatus = .testing
+        do {
+            try await client.checkHealth(baseURL: url)
+            connectionStatus = .connected
+        } catch {
+            connectionStatus = .failed(error.localizedDescription)
+        }
+    }
+}

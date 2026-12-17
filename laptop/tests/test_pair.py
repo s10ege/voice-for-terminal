@@ -1,4 +1,4 @@
-"""Tests for VoiceBridge QR pairing payload contract, Tailscale discovery, and CLI."""
+"""Tests for /voice for terminal QR pairing payload contract, Tailscale discovery, and CLI."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import subprocess
 import pytest
 import segno
 
-from voicebridge import pair
+from voice_for_terminal import pair
 
 
 def test_build_pairing_payload_matches_exact_contract_example() -> None:

@@ -2,8 +2,8 @@
   "schema_version": 1,
   "generated_at_utc": "2026-12-13T02:39:59Z",
   "dataset": {
-    "name": "voicebridge/mixed_tr_en_synthetic",
-    "source": "voicebridge.bench_accuracy.MIXED_TR_EN_SENTENCES synthesized with edge-tts",
+    "name": "voice-for-terminal/mixed_tr_en_synthetic",
+    "source": "voice_for_terminal.bench_accuracy.MIXED_TR_EN_SENTENCES synthesized with edge-tts",
     "speech": "synthetic (neural TTS); cleaner than real speech, so error rates are optimistic",
     "voices": [
       "en-US-AriaNeural",
