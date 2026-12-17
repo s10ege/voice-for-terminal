@@ -4,6 +4,8 @@ Dictate from a locked iPhone directly into the focused window on a Linux (Waylan
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch clean UTF-8 text paste directly into your terminal (e.g. Claude Code) without pressing Enter.
 
+In-app dictation keeps the screen awake while recording and restores the previous Auto-Lock behavior when recording ends. If you lock the iPhone or switch apps mid-recording, dictation continues in the background.
+
 ![VoiceBridge iOS Simulator dictation demo](docs/simulator-demo.gif)
 
 _iOS Simulator recording of a Debug build: a UI test sends a bundled sample audio clip to the localhost `voicebridge-server` Whisper receiver (GitHub Actions macOS runner, CPU `tiny.en`, `--no-paste`)._
