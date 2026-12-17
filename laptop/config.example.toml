@@ -12,13 +12,20 @@ token = ""
 host = "127.0.0.1"
 port = 8765
 
-# Whisper model alias (downloaded on first run) or path to a local CTranslate2 model directory.
-model_path = "large-v3-turbo"
+# Speech engine: "auto" picks one for this computer, or set "faster-whisper".
+# The Receiver logs its engine, model and device choice at startup.
+engine = "auto"
 
-# Compute device: "auto" (CUDA if available, else CPU), "cuda", or "cpu".
+# Whisper model, downloaded on first run. Empty picks one for this computer: large-v3-turbo on an
+# NVIDIA GPU, the smaller "small" on the processor. Or set a faster-whisper model name such as
+# "large-v3-turbo", or the path to a local CTranslate2 model directory.
+model = ""
+
+# faster-whisper compute device: "auto" (CUDA if an NVIDIA GPU is found, else CPU), "cuda", or "cpu".
+# Setting "cuda" or "cpu" also keeps the automatic engine choice on faster-whisper.
 device = "auto"
 
-# Quantization type. "int8" keeps large-v3-turbo around 1.1 GiB VRAM (1133 MiB measured peak on a 4 GiB GTX 1650).
+# faster-whisper quantization type. "int8" keeps large-v3-turbo around 1.1 GiB VRAM (1133 MiB measured peak on a 4 GiB GTX 1650).
 compute_type = "int8"
 
 # Leave empty for automatic language detection (recommended for mixed Turkish + English).

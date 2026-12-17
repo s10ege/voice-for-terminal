@@ -13,7 +13,8 @@ def test_defaults_when_no_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     cfg = load_config()
     assert cfg.host == "127.0.0.1"
     assert cfg.port == 8765
-    assert cfg.model_path == "large-v3-turbo"
+    assert cfg.engine == "auto"
+    assert cfg.model == ""
     assert cfg.device == "auto"
     assert cfg.compute_type == "int8"
     assert cfg.language == ""
@@ -31,7 +32,8 @@ def test_loads_toml(tmp_path: Path) -> None:
                 'token = "file-token"',
                 'host = "127.0.0.1"',
                 'port = 9000',
-                'model_path = "/models/whisper"',
+                'engine = "faster-whisper"',
+                'model = "/models/whisper"',
                 'device = "cuda"',
                 'compute_type = "int8"',
                 'language = "tr"',
@@ -48,7 +50,8 @@ def test_loads_toml(tmp_path: Path) -> None:
     cfg = load_config(config_path=cfg_file)
     assert cfg.token == "file-token"
     assert cfg.port == 9000
-    assert cfg.model_path == "/models/whisper"
+    assert cfg.engine == "faster-whisper"
+    assert cfg.model == "/models/whisper"
     assert cfg.device == "cuda"
     assert cfg.language == "tr"
     assert cfg.initial_prompt == "Claude Code"
@@ -56,6 +59,16 @@ def test_loads_toml(tmp_path: Path) -> None:
     assert cfg.ntfy_topic_url == "https://ntfy.sh/example-topic"
     assert cfg.ntfy_token == "file-ntfy-token"
     assert cfg.ntfy_click_url == "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"
+
+
+def test_model_path_is_read_as_the_older_name_of_model(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('model_path = "large-v3-turbo"\n', encoding="utf-8")
+    assert load_config(config_path=cfg_file).model == "large-v3-turbo"
+
+    cfg_file.write_text('model_path = "large-v3-turbo"\nmodel = "small"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="model_path"):
+        load_config(config_path=cfg_file)
 
 
 def test_explicit_missing_config_raises(tmp_path: Path) -> None:
@@ -79,6 +92,9 @@ def test_validate_for_server_requires_token_and_valid_port() -> None:
 
     with pytest.raises(ConfigError, match="device"):
         Config(token="secret", device="tpu").validate_for_server()
+
+    with pytest.raises(ConfigError, match="engine"):
+        Config(token="secret", engine="whisper.cpp").validate_for_server()
 
     Config(token="secret").validate_for_server()
 

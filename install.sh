@@ -500,7 +500,7 @@ wait_for_health() {
     die "VOICE_FOR_TERMINAL_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
   fi
 
-  info "Waiting for receiver at $health_url (first run downloads the ~1.6 GB Whisper model and may take a few minutes)..."
+  info "Waiting for receiver at $health_url (first run downloads the Whisper model, up to ~1.6 GB, and may take a few minutes)..."
   deadline=$(( $(date +%s) + timeout_sec ))
 
   while true; do
@@ -521,6 +521,16 @@ wait_for_health() {
 
     sleep "$interval_sec"
   done
+}
+
+show_expected_speed() {
+  local speed_bin="$1"
+  local config_file="$2"
+
+  info "Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here..."
+  if ! "$speed_bin" --config "$config_file" </dev/null; then
+    warn "Could not measure the expected speed. Try again later with: $speed_bin"
+  fi
 }
 
 run_install() {
@@ -552,6 +562,9 @@ run_install() {
   local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
   wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
 
+  local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
+  show_expected_speed "$speed_bin" "$config_file"
+
   printf '\n'
   if ! "$pair_bin" --config "$config_file" </dev/null; then
     die "Could not show the pairing QR code because Tailscale Serve is not routing HTTPS to $local_url. $TAILSCALE_ENABLE_HINT"
@@ -563,6 +576,7 @@ run_install() {
   printf 'Config file : %s\n' "$config_file"
   printf 'Pair again  : %s\n' "$pair_bin"
   printf 'Manual token: %s --show-token\n' "$pair_bin"
+  printf 'Speed check : %s\n' "$speed_bin"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
   printf 'Uninstall   : https://github.com/s10ege/voice-for-terminal#uninstall\n'

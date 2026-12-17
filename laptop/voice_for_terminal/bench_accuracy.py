@@ -36,6 +36,7 @@ import unicodedata
 from urllib.request import Request, urlopen
 
 from voice_for_terminal.config import VALID_DEVICES, Config
+from voice_for_terminal.engine import GPU_MODEL
 from voice_for_terminal.paste import sanitize_for_paste
 from voice_for_terminal.transcribe import (
     BEAM_SIZE,
@@ -542,8 +543,8 @@ def _build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--model",
-        default=defaults.model_path,
-        help=f"Whisper model alias or local CTranslate2 path (default: {defaults.model_path})",
+        default=GPU_MODEL,
+        help=f"Whisper model alias or local CTranslate2 path (default: {GPU_MODEL})",
     )
     common.add_argument(
         "--device",

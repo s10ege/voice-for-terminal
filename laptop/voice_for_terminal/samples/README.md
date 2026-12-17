@@ -1,4 +1,6 @@
-# Test Audio Fixtures
+# Sample Clip
+
+The bundled sample Clip: the speed command (`voice-for-terminal-speed`) times it, and the tests send it to a Receiver.
 
 ## `sample_dictation.wav`
 
