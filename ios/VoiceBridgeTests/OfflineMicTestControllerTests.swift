@@ -240,13 +240,13 @@ final class OfflineMicTestControllerTests: XCTestCase {
         )
 
         await controller.startRecording()
-        recorder.currentDuration = 120.0
+        recorder.currentDuration = 300.0
         recorder.emitAutoStop(.maxDurationReached)
 
         XCTAssertFalse(controller.isRecording)
         XCTAssertEqual(controller.recordedClipURL, clipURL)
-        XCTAssertEqual(controller.duration, 120.0, accuracy: 0.0001)
-        XCTAssertNotNil(controller.statusMessage)
+        XCTAssertEqual(controller.duration, 300.0, accuracy: 0.0001)
+        XCTAssertEqual(controller.statusMessage, "Reached 5-minute limit. Tap Play to listen.")
     }
 
     @MainActor

@@ -31,9 +31,10 @@ AAC_FRAME_SAMPLES = 1024
 AAC_BIT_RATE = 32_000
 
 DEFAULT_SILENCE_THRESHOLD_DB = -45.0
-DEFAULT_SILENCE_DURATION = 2.0
+DEFAULT_SILENCE_DURATION = 10.0
 DEFAULT_NO_SPEECH_TIMEOUT = 8.0
-DEFAULT_MAX_DURATION = 120.0
+DEFAULT_MAX_DURATION = 300.0
+MAX_DICTATE_TIMEOUT = 600.0
 DEFAULT_CHUNK_DURATION = 0.1
 _FLOOR_DB = -160.0
 _TIME_EPSILON = 1e-9
@@ -66,9 +67,9 @@ class SilenceDetector:
 
     Defaults match `SilenceDetector.swift`:
     - `silence_threshold_db = -45.0` dBFS
-    - `silence_duration = 2.0` s trailing silence after speech
+    - `silence_duration = 10.0` s trailing silence after speech
     - `initial_no_speech_timeout = 8.0` s cancel if no speech is detected
-    - `max_duration = 120.0` s hard recording cap
+    - `max_duration = 300.0` s hard recording cap (5 minutes)
     """
 
     def __init__(
@@ -499,7 +500,7 @@ def post_dictate(
     audio_bytes: bytes,
     *,
     content_type: str = "audio/mp4",
-    timeout: float = 60.0,
+    timeout: float = MAX_DICTATE_TIMEOUT,
     opener: Callable[..., object] = urllib_request.urlopen,
 ) -> str:
     """POST audio bytes to `/dictate` matching `DictationClient.swift` and return the transcript."""

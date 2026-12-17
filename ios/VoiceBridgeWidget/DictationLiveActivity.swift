@@ -153,7 +153,7 @@ private struct LockScreenBannerView: View {
         if let detail = state.detail, !detail.isEmpty {
             return detail
         }
-        return state.phase == .listening ? "Auto-stops after ~2s of silence" : nil
+        return state.phase == .listening ? "Auto-stops after ~10s of silence" : nil
     }
 
     private var iconName: String {

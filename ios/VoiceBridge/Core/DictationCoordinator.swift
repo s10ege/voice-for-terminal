@@ -32,7 +32,7 @@ final class DictationCoordinator: ObservableObject {
             return DictationCoordinator(
                 settingsStore: .shared,
                 client: DictationClient(
-                    dictateTimeout: debugConfig.requestTimeout ?? DictationClient.defaultDictateTimeout
+                    dictateTimeout: debugConfig.requestTimeout
                 ),
                 recorder: SampleClipAudioRecorder(clipURL: debugConfig.sampleClipURL)
             )
@@ -57,9 +57,12 @@ final class DictationCoordinator: ObservableObject {
     private let liveActivityManager: LiveActivityManaging
     private let isMicrophonePermissionGranted: @MainActor () -> Bool
     private let requestMicrophonePermission: @MainActor () async -> Bool
+    private let idleTimerController: IdleTimerControlling
+    nonisolated(unsafe) private let notificationCenter: NotificationCenter
     private var pendingRecordingLanguage: DictationLanguage = .auto
     private var currentStartedAt: Date?
     private var isStarting = false
+    private var savedIdleTimerDisabled: Bool?
     private var uploadTask: Task<String, Error>?
     private var uploadBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
@@ -71,7 +74,9 @@ final class DictationCoordinator: ObservableObject {
         liveActivityManager: LiveActivityManaging? = nil,
         isMicrophonePermissionGranted: (@MainActor () -> Bool)? = nil,
         requestMicrophonePermission: (@MainActor () async -> Bool)? = nil,
-        observeAudioInterruptions: Bool = true
+        observeAudioInterruptions: Bool = true,
+        idleTimerController: IdleTimerControlling? = nil,
+        notificationCenter: NotificationCenter = .default
     ) {
         self.settingsStore = settingsStore
         self.client = client
@@ -81,6 +86,8 @@ final class DictationCoordinator: ObservableObject {
             AVAudioApplication.shared.recordPermission == .granted
         }
         self.requestMicrophonePermission = requestMicrophonePermission ?? Self.defaultRequestMicrophonePermission
+        self.idleTimerController = idleTimerController ?? ApplicationIdleTimerController()
+        self.notificationCenter = notificationCenter
 
         if let stored = settingsStore.pendingRecordingURL,
            FileManager.default.fileExists(atPath: stored.path) {
@@ -92,7 +99,7 @@ final class DictationCoordinator: ObservableObject {
         }
 
         if observeAudioInterruptions {
-            interruptionObserver = NotificationCenter.default.addObserver(
+            interruptionObserver = notificationCenter.addObserver(
                 forName: AVAudioSession.interruptionNotification,
                 object: AVAudioSession.sharedInstance(),
                 queue: .main
@@ -113,7 +120,7 @@ final class DictationCoordinator: ObservableObject {
 
     deinit {
         if let interruptionObserver {
-            NotificationCenter.default.removeObserver(interruptionObserver)
+            notificationCenter.removeObserver(interruptionObserver)
         }
     }
 
@@ -208,17 +215,23 @@ final class DictationCoordinator: ObservableObject {
         let startedAt = Date()
         try await liveActivityManager.startListening(startedAt: startedAt)
 
+        if Task.isCancelled {
+            await liveActivityManager.endImmediately()
+            throw CancellationError()
+        }
+
         do {
             _ = try recorder.startRecording { [weak self] reason in
                 Task { @MainActor [weak self] in
                     await self?.handleAutoStop(reason: reason)
                 }
             }
-            isRecording = true
             currentStartedAt = startedAt
             lastStatusMessage = nil
             dictationErrorMessage = nil
+            setRecordingActive(true)
         } catch {
+            setRecordingActive(false)
             recorder.cancelRecording()
             await liveActivityManager.finishFailed(
                 startedAt: startedAt,
@@ -230,7 +243,7 @@ final class DictationCoordinator: ObservableObject {
 
     func stopAndUpload() async {
         guard isRecording else { return }
-        isRecording = false
+        setRecordingActive(false)
 
         let startedAt = currentStartedAt ?? Date()
         currentStartedAt = nil
@@ -244,10 +257,12 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
+        let audioDuration = max(0, Date().timeIntervalSince(startedAt))
         await uploadFile(
             fileURL,
             language: settingsStore.language,
             startedAt: startedAt,
+            audioDuration: audioDuration,
             updateLiveActivity: true
         )
     }
@@ -264,11 +279,13 @@ final class DictationCoordinator: ObservableObject {
             fileURL,
             language: pendingRecordingLanguage,
             startedAt: Date(),
+            audioDuration: nil,
             updateLiveActivity: false
         )
     }
 
     func discardPendingRecording() {
+        guard !isUploading else { return }
         if let fileURL = pendingRecordingURL {
             try? FileManager.default.removeItem(at: fileURL)
         }
@@ -280,7 +297,7 @@ final class DictationCoordinator: ObservableObject {
         guard isRecording else { return }
 
         if reason == .noSpeechTimeout {
-            isRecording = false
+            setRecordingActive(false)
             let startedAt = currentStartedAt ?? Date()
             currentStartedAt = nil
             beginUploadBackgroundTask()
@@ -300,6 +317,7 @@ final class DictationCoordinator: ObservableObject {
         _ fileURL: URL,
         language: DictationLanguage,
         startedAt: Date,
+        audioDuration: TimeInterval?,
         updateLiveActivity: Bool
     ) async {
         settingsStore.pendingRecordingURL = fileURL
@@ -323,7 +341,8 @@ final class DictationCoordinator: ObservableObject {
                 at: fileURL,
                 baseURL: baseURL,
                 token: token,
-                language: language
+                language: language,
+                audioDuration: audioDuration
             )
         }
         uploadTask = request
@@ -372,6 +391,28 @@ final class DictationCoordinator: ObservableObject {
         settingsStore.pendingRecordingURL = nil
         pendingRecordingURL = nil
         pendingRecordingLanguage = .auto
+    }
+
+    private func setRecordingActive(_ active: Bool) {
+        guard isRecording != active else { return }
+        isRecording = active
+        if active {
+            acquireIdleTimerSuppression()
+        } else {
+            releaseIdleTimerSuppression()
+        }
+    }
+
+    private func acquireIdleTimerSuppression() {
+        guard savedIdleTimerDisabled == nil else { return }
+        savedIdleTimerDisabled = idleTimerController.isIdleTimerDisabled
+        idleTimerController.isIdleTimerDisabled = true
+    }
+
+    private func releaseIdleTimerSuppression() {
+        guard let previous = savedIdleTimerDisabled else { return }
+        savedIdleTimerDisabled = nil
+        idleTimerController.isIdleTimerDisabled = previous
     }
 
     private func beginUploadBackgroundTask() {

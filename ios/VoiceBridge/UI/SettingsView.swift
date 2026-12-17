@@ -213,9 +213,13 @@ struct SettingsView: View {
 
                 if coordinator.pendingRecordingURL != nil {
                     Section("Unsent Recording") {
-                        Text("The last recording was saved after an upload failure.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        Text(
+                            coordinator.isUploading
+                                ? "Sending the saved recording to your laptop..."
+                                : "The last recording was saved after an upload failure."
+                        )
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
 
                         Button {
                             Task { await coordinator.retryPendingRecording() }
@@ -366,12 +370,15 @@ struct SettingsView: View {
                 refreshPermissionState()
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active {
-                    selectedLanguage = settingsStore.language
-                    refreshPermissionState()
-                } else if newPhase == .background {
-                    micTest.stopAll()
-                }
+                Self.handleScenePhaseChange(
+                    newPhase,
+                    isDictationRecording: coordinator.isRecording,
+                    micTest: micTest,
+                    refreshPermissions: {
+                        selectedLanguage = settingsStore.language
+                        refreshPermissionState()
+                    }
+                )
             }
             .onChange(of: coordinator.isRecording) { _, isRecording in
                 if isRecording {
@@ -459,6 +466,26 @@ struct SettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.red)
                 .accessibilityIdentifier("connectionStatusLabel")
+        }
+    }
+
+    @MainActor
+    static func handleScenePhaseChange(
+        _ phase: ScenePhase,
+        isDictationRecording: Bool,
+        micTest: OfflineMicTestController,
+        refreshPermissions: () -> Void
+    ) {
+        switch phase {
+        case .active:
+            refreshPermissions()
+        case .inactive:
+            break
+        case .background:
+            // Never deactivate the shared AVAudioSession while dictation is recording in the background.
+            micTest.stopAll(deactivateAudioSession: !isDictationRecording)
+        @unknown default:
+            break
         }
     }
 

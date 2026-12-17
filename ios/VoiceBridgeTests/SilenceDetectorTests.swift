@@ -52,21 +52,33 @@ final class SilenceDetectorTests: XCTestCase {
         XCTAssertEqual(detector.processSample(powerDB: -60.0, at: 4.5), .stop(.silenceAfterSpeech))
     }
 
+    func testDefaultSilenceDurationIsTenSeconds() {
+        var detector = SilenceDetector()
+
+        XCTAssertEqual(detector.silenceDuration, 10.0)
+        XCTAssertEqual(detector.processSample(powerDB: -20.0, at: 0.0), .continueRecording)
+        XCTAssertEqual(detector.processSample(powerDB: -60.0, at: 1.0), .continueRecording)
+        XCTAssertEqual(detector.processSample(powerDB: -55.0, at: 10.9), .continueRecording)
+        XCTAssertEqual(detector.processSample(powerDB: -58.0, at: 11.0), .stop(.silenceAfterSpeech))
+    }
+
     func testDefaultNoSpeechTimeoutIsEightSeconds() {
         var detector = SilenceDetector()
 
+        XCTAssertEqual(detector.initialNoSpeechTimeout, 8.0)
         XCTAssertEqual(detector.processSample(powerDB: -60.0, at: 0.0), .continueRecording)
         XCTAssertEqual(detector.processSample(powerDB: -50.0, at: 7.9), .continueRecording)
         XCTAssertFalse(detector.hasDetectedSpeech)
         XCTAssertEqual(detector.processSample(powerDB: -50.0, at: 8.0), .stop(.noSpeechTimeout))
     }
 
-    func testDefaultMaxDurationIsOneHundredTwentySeconds() {
+    func testDefaultMaxDurationIsFiveMinutes() {
         var detector = SilenceDetector()
 
+        XCTAssertEqual(detector.maxDuration, 300.0)
         XCTAssertEqual(detector.processSample(powerDB: -15.0, at: 0.0), .continueRecording)
-        XCTAssertEqual(detector.processSample(powerDB: -15.0, at: 119.9), .continueRecording)
-        XCTAssertEqual(detector.processSample(powerDB: -15.0, at: 120.0), .stop(.maxDurationReached))
+        XCTAssertEqual(detector.processSample(powerDB: -15.0, at: 299.9), .continueRecording)
+        XCTAssertEqual(detector.processSample(powerDB: -15.0, at: 300.0), .stop(.maxDurationReached))
     }
 
     func testMaxDurationCapStopsContinuousSpeech() {

@@ -77,26 +77,27 @@ def test_silence_detector_continues_during_speech() -> None:
     assert detector.has_detected_speech is True
 
 
-def test_silence_detector_stops_after_two_seconds_of_silence_following_speech() -> None:
+def test_silence_detector_stops_after_ten_seconds_of_silence_following_speech() -> None:
     detector = SilenceDetector()
+    assert detector.silence_duration == 10.0
     assert detector.process_sample(-20.0, 0.0) is None
     assert detector.process_sample(-22.0, 0.5) is None
     # Silence begins at t = 1.0
     assert detector.process_sample(-60.0, 1.0) is None
-    assert detector.process_sample(-55.0, 2.9) is None
-    assert detector.process_sample(-58.0, 3.0) == StopReason.SILENCE_AFTER_SPEECH
+    assert detector.process_sample(-55.0, 10.9) is None
+    assert detector.process_sample(-58.0, 11.0) == StopReason.SILENCE_AFTER_SPEECH
 
 
 def test_silence_detector_resuming_speech_resets_silence_timer() -> None:
     detector = SilenceDetector()
     assert detector.process_sample(-25.0, 0.0) is None
     assert detector.process_sample(-60.0, 0.5) is None
-    assert detector.process_sample(-60.0, 2.0) is None
+    assert detector.process_sample(-60.0, 9.5) is None
     # Brief speech resets the trailing silence timer
-    assert detector.process_sample(-30.0, 2.2) is None
-    assert detector.process_sample(-60.0, 2.5) is None
-    assert detector.process_sample(-60.0, 4.4) is None
-    assert detector.process_sample(-60.0, 4.5) == StopReason.SILENCE_AFTER_SPEECH
+    assert detector.process_sample(-30.0, 10.0) is None
+    assert detector.process_sample(-60.0, 10.5) is None
+    assert detector.process_sample(-60.0, 20.4) is None
+    assert detector.process_sample(-60.0, 20.5) == StopReason.SILENCE_AFTER_SPEECH
 
 
 def test_silence_detector_default_no_speech_timeout_is_eight_seconds() -> None:
@@ -107,11 +108,12 @@ def test_silence_detector_default_no_speech_timeout_is_eight_seconds() -> None:
     assert detector.process_sample(-50.0, 8.0) == StopReason.NO_SPEECH_TIMEOUT
 
 
-def test_silence_detector_default_max_duration_is_120_seconds() -> None:
+def test_silence_detector_default_max_duration_is_300_seconds() -> None:
     detector = SilenceDetector()
+    assert detector.max_duration == 300.0
     assert detector.process_sample(-15.0, 0.0) is None
-    assert detector.process_sample(-15.0, 119.9) is None
-    assert detector.process_sample(-15.0, 120.0) == StopReason.MAX_DURATION_REACHED
+    assert detector.process_sample(-15.0, 299.9) is None
+    assert detector.process_sample(-15.0, 300.0) == StopReason.MAX_DURATION_REACHED
 
 
 def test_silence_detector_exact_threshold_counts_as_silence() -> None:
@@ -123,7 +125,7 @@ def test_silence_detector_exact_threshold_counts_as_silence() -> None:
 
 
 def test_silence_detector_reset_clears_state() -> None:
-    detector = SilenceDetector(initial_no_speech_timeout=5.0)
+    detector = SilenceDetector(silence_duration=2.0, initial_no_speech_timeout=5.0)
     assert detector.process_sample(-20.0, 0.0) is None
     assert detector.process_sample(-60.0, 1.0) is None
     assert detector.process_sample(-60.0, 3.0) == StopReason.SILENCE_AFTER_SPEECH
@@ -146,15 +148,15 @@ def test_pcm16_power_db_for_silence_and_sine() -> None:
 def test_record_until_silence_stops_after_trailing_silence_from_wav(tmp_path: Path) -> None:
     wav_path = _write_wav(
         tmp_path / "speech_then_silence.wav",
-        _sine_pcm16(1.0) + _silence_pcm16(4.0),
+        _sine_pcm16(1.0) + _silence_pcm16(12.0),
     )
     result = record_until_silence(WavAudioSource(wav_path))
 
     assert result.stop_reason == StopReason.SILENCE_AFTER_SPEECH
     assert result.has_speech is True
     assert result.pcm_bytes
-    # 1.0s speech + ~2.0s trailing silence (stops well before the 5.0s EOF)
-    assert 2.9 <= result.duration_seconds <= 3.3
+    # 1.0s speech + ~10.0s trailing silence (stops well before the 13.0s EOF)
+    assert 10.9 <= result.duration_seconds <= 11.3
 
 
 def test_record_until_silence_cancels_on_no_speech_timeout_from_wav(tmp_path: Path) -> None:
@@ -178,7 +180,10 @@ def test_record_until_silence_enforces_max_duration_cap(tmp_path: Path) -> None:
 
 
 def test_record_until_silence_with_bundled_sample_and_aac_roundtrip() -> None:
-    result = record_until_silence(WavAudioSource(FIXTURE_WAV))
+    result = record_until_silence(
+        WavAudioSource(FIXTURE_WAV),
+        detector=SilenceDetector(silence_duration=2.0),
+    )
     assert result.stop_reason == StopReason.SILENCE_AFTER_SPEECH
     assert result.has_speech is True
     assert result.duration_seconds < 5.6
