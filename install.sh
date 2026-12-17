@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# VoiceBridge Linux laptop receiver installer and upgrader.
+# /voice for terminal Linux laptop receiver installer and upgrader.
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
 
 set -euo pipefail
 
-DEFAULT_REPO_URL="https://github.com/s10ege/voicebridge.git"
-SERVICE_NAME="voicebridge.service"
+DEFAULT_REPO_URL="https://github.com/s10ege/voice-for-terminal.git"
+SERVICE_NAME="voice-for-terminal.service"
 TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
 
@@ -18,21 +18,21 @@ cleanup() {
 trap cleanup EXIT
 
 info() {
-  printf '[voicebridge] %s\n' "$*"
+  printf '[/voice for terminal] %s\n' "$*"
 }
 
 warn() {
-  printf '[voicebridge] WARNING: %s\n' "$*" >&2
+  printf '[/voice for terminal] WARNING: %s\n' "$*" >&2
 }
 
 die() {
-  printf '[voicebridge] ERROR: %s\n' "$*" >&2
+  printf '[/voice for terminal] ERROR: %s\n' "$*" >&2
   exit 1
 }
 
 usage() {
   cat <<'EOF'
-VoiceBridge Linux laptop receiver installer
+/voice for terminal Linux laptop receiver installer
 
 Usage:
   install.sh [OPTIONS]
@@ -41,9 +41,9 @@ Options:
   -h, --help       Show this help message.
 
 Environment overrides:
-  VOICEBRIDGE_REPO_URL         Git repository URL (default: https://github.com/s10ege/voicebridge.git)
-  VOICEBRIDGE_HEALTH_TIMEOUT   Seconds to wait for /health (default: 300)
-  VOICEBRIDGE_HEALTH_INTERVAL  Seconds between /health checks (default: 2)
+  VOICE_FOR_TERMINAL_REPO_URL         Git repository URL (default: https://github.com/s10ege/voice-for-terminal.git)
+  VOICE_FOR_TERMINAL_HEALTH_TIMEOUT   Seconds to wait for /health (default: 300)
+  VOICE_FOR_TERMINAL_HEALTH_INTERVAL  Seconds between /health checks (default: 2)
 EOF
 }
 
@@ -51,11 +51,11 @@ check_platform_and_user() {
   local os_name
   os_name="$(uname -s)"
   if [[ "$os_name" != "Linux" ]]; then
-    die "VoiceBridge laptop receiver requires Linux (detected: $os_name)."
+    die "/voice for terminal laptop receiver requires Linux (detected: $os_name)."
   fi
 
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-    die "Run this installer as your normal user, not root. It installs into ~/.local/share/voicebridge and systemd --user, and prompts with sudo only if needed."
+    die "Run this installer as your normal user, not root. It installs into ~/.local/share/voice-for-terminal and systemd --user, and prompts with sudo only if needed."
   fi
 
   if [[ -z "${HOME:-}" ]]; then
@@ -131,7 +131,7 @@ check_install_prerequisites() {
 
   if [[ -z "${WAYLAND_DISPLAY:-}" && "${XDG_SESSION_TYPE:-}" != "wayland" ]]; then
     failures+=(
-      "Wayland session not detected (WAYLAND_DISPLAY is unset and XDG_SESSION_TYPE is not 'wayland'). VoiceBridge pastes into Wayland windows; run this installer inside a Wayland desktop session."
+      "Wayland session not detected (WAYLAND_DISPLAY is unset and XDG_SESSION_TYPE is not 'wayland'). /voice for terminal pastes into Wayland windows; run this installer inside a Wayland desktop session."
     )
   fi
 
@@ -149,7 +149,7 @@ check_install_prerequisites() {
 
   if ! command -v systemctl >/dev/null 2>&1; then
     failures+=(
-      "systemctl is not installed. VoiceBridge installs and runs as a systemd user service."
+      "systemctl is not installed. /voice for terminal installs and runs as a systemd user service."
     )
   elif ! systemctl --user show-environment </dev/null >/dev/null 2>&1; then
     failures+=(
@@ -209,7 +209,7 @@ check_install_prerequisites() {
   fi
 
   if [[ "${#failures[@]}" -gt 0 ]]; then
-    printf '[voicebridge] Prerequisite check failed:\n' >&2
+    printf '[/voice for terminal] Prerequisite check failed:\n' >&2
     local item
     for item in "${failures[@]}"; do
       printf '  - %s\n' "$item" >&2
@@ -223,7 +223,7 @@ sync_repository() {
   local install_dir="$2"
 
   if [[ -d "$install_dir/.git" ]]; then
-    info "Upgrading existing VoiceBridge checkout in $install_dir..."
+    info "Upgrading existing /voice for terminal checkout in $install_dir..."
     if ! git -C "$install_dir" pull --ff-only </dev/null; then
       die "Could not fast-forward $install_dir. Commit, stash, or remove local changes there and re-run."
     fi
@@ -238,7 +238,7 @@ sync_repository() {
     fi
   fi
 
-  info "Cloning VoiceBridge into $install_dir..."
+  info "Cloning /voice for terminal into $install_dir..."
   mkdir -p "$(dirname "$install_dir")"
   git clone "$repo_url" "$install_dir" </dev/null
 }
@@ -341,14 +341,14 @@ read_local_url() {
   "$python_bin" - "$config_file" <<'PY'
 import sys
 
-from voicebridge.config import ConfigError, load_config
-from voicebridge.pair import format_local_target
+from voice_for_terminal.config import ConfigError, load_config
+from voice_for_terminal.pair import format_local_target
 
 try:
     config = load_config(sys.argv[1])
     config.validate_for_server()
 except ConfigError as exc:
-    sys.exit(f"[voicebridge] ERROR: Invalid config {sys.argv[1]}: {exc}")
+    sys.exit(f"[/voice for terminal] ERROR: Invalid config {sys.argv[1]}: {exc}")
 
 print(format_local_target(config.host, config.port))
 PY
@@ -409,12 +409,12 @@ try:
     )
     config = json.loads(status.stdout) or {}
 except (OSError, subprocess.SubprocessError, ValueError) as exc:
-    sys.exit(f"[voicebridge] ERROR: Cannot read tailscale serve status --json: {exc}")
+    sys.exit(f"[/voice for terminal] ERROR: Cannot read tailscale serve status --json: {exc}")
 
 
 def refuse(reason):
     sys.exit(
-        f"[voicebridge] ERROR: Tailscale port 443 already {reason}. No Serve configuration was changed. "
+        f"[/voice for terminal] ERROR: Tailscale port 443 already {reason}. No Serve configuration was changed. "
         f"To replace it yourself, run: tailscale serve --bg --https=443 --set-path=/ {target}"
     )
 
@@ -425,8 +425,8 @@ for scope in scopes:
     listener = scope.get("TCP", {}).get("443")
     if listener and not listener.get("HTTPS"):
         sys.exit(
-            "[voicebridge] ERROR: Tailscale port 443 already has a different listener. "
-            "Inspect it with tailscale serve status before configuring VoiceBridge. "
+            "[/voice for terminal] ERROR: Tailscale port 443 already has a different listener. "
+            "Inspect it with tailscale serve status before configuring /voice for terminal. "
             "No Serve configuration was changed."
         )
     for host_port, web in scope.get("Web", {}).items():
@@ -497,7 +497,7 @@ wait_for_health() {
   local n_restarts=""
 
   if ! [[ "$timeout_sec" =~ ^[0-9]+$ ]]; then
-    die "VOICEBRIDGE_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
+    die "VOICE_FOR_TERMINAL_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
   fi
 
   info "Waiting for receiver at $health_url (first run downloads the ~1.6 GB Whisper model and may take a few minutes)..."
@@ -524,12 +524,12 @@ wait_for_health() {
 }
 
 run_install() {
-  local repo_url="${VOICEBRIDGE_REPO_URL:-$DEFAULT_REPO_URL}"
-  local install_dir="$HOME/.local/share/voicebridge"
-  local config_dir="$HOME/.config/voicebridge"
+  local repo_url="${VOICE_FOR_TERMINAL_REPO_URL:-$DEFAULT_REPO_URL}"
+  local install_dir="$HOME/.local/share/voice-for-terminal"
+  local config_dir="$HOME/.config/voice-for-terminal"
   local systemd_dir="$HOME/.config/systemd/user"
-  local health_timeout="${VOICEBRIDGE_HEALTH_TIMEOUT:-300}"
-  local health_interval="${VOICEBRIDGE_HEALTH_INTERVAL:-2}"
+  local health_timeout="${VOICE_FOR_TERMINAL_HEALTH_TIMEOUT:-300}"
+  local health_interval="${VOICE_FOR_TERMINAL_HEALTH_INTERVAL:-2}"
   local venv_python="$install_dir/.venv/bin/python"
   local config_file="$config_dir/config.toml"
 
@@ -549,7 +549,7 @@ run_install() {
 
   configure_tailscale_serve "$local_url" "$venv_python"
 
-  local pair_bin="$install_dir/.venv/bin/voicebridge-pair"
+  local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
   wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
 
   printf '\n'
@@ -558,14 +558,14 @@ run_install() {
   fi
 
   printf '\n'
-  printf 'VoiceBridge laptop receiver is ready.\n'
+  printf '/voice for terminal laptop receiver is ready.\n'
   printf '\n'
   printf 'Config file : %s\n' "$config_file"
   printf 'Pair again  : %s\n' "$pair_bin"
   printf 'Manual token: %s --show-token\n' "$pair_bin"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
-  printf 'Uninstall   : https://github.com/s10ege/voicebridge#uninstall\n'
+  printf 'Uninstall   : https://github.com/s10ege/voice-for-terminal#uninstall\n'
 }
 
 main() {
@@ -576,7 +576,7 @@ main() {
         exit 0
         ;;
       *)
-        printf '[voicebridge] ERROR: Unknown option: %s\n\n' "$1" >&2
+        printf '[/voice for terminal] ERROR: Unknown option: %s\n\n' "$1" >&2
         usage >&2
         exit 2
         ;;

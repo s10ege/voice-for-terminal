@@ -1,8 +1,8 @@
-# VoiceBridge laptop configuration example.
-# Copy to ~/.config/voicebridge/config.toml and lock down permissions:
-#   mkdir -p ~/.config/voicebridge
-#   cp config.example.toml ~/.config/voicebridge/config.toml
-#   chmod 600 ~/.config/voicebridge/config.toml
+# /voice for terminal laptop configuration example.
+# Copy to ~/.config/voice-for-terminal/config.toml and lock down permissions:
+#   mkdir -p ~/.config/voice-for-terminal
+#   cp config.example.toml ~/.config/voice-for-terminal/config.toml
+#   chmod 600 ~/.config/voice-for-terminal/config.toml
 
 # Shared bearer token required on POST /dictate. The server refuses to start while it is empty.
 # Generate with: openssl rand -hex 32
@@ -23,7 +23,7 @@ compute_type = "int8"
 
 # Leave empty for automatic language detection (recommended for mixed Turkish + English).
 # Set an ISO 639-1 code such as "tr" or "en" to pin a single language.
-# Clients can override this per recording with the X-VoiceBridge-Language header (tr or en).
+# Clients can override this per recording with the X-Voice-For-Terminal-Language header (tr or en).
 language = ""
 
 # Optional vocabulary hint for Whisper (helps mixed Turkish/English technical terms).
@@ -32,7 +32,7 @@ initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, com
 # Set to false to return transcripts over HTTP without pasting into the focused window.
 paste_enabled = true
 
-# Optional ntfy topic URL used by `voicebridge-notify` for the laptop shortcut chime.
+# Optional ntfy topic URL used by `voice-for-terminal-notify` for the laptop shortcut chime.
 # Example: "https://ntfy.sh/replace-with-unguessable-topic"
 ntfy_topic_url = ""
 
@@ -40,5 +40,5 @@ ntfy_topic_url = ""
 ntfy_token = ""
 
 # Optional notification tap link and Record action button; empty keeps a cue only.
-# iOS app example: "voicebridge://dictate"
+# iOS app example: "voice-for-terminal://dictate"
 ntfy_click_url = ""

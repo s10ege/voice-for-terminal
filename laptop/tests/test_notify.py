@@ -8,16 +8,16 @@ from pathlib import Path
 from urllib import request as urllib_request
 import pytest
 
-from voicebridge.notify import NotifyError, main, send_speak_now
+from voice_for_terminal.notify import NotifyError, main, send_speak_now
 
 
 @pytest.mark.parametrize(
     "click_url",
     [
         "",
-        "voicebridge://dictate",
-        "shortcuts://run-shortcut?name=VoiceBridge",
-        "shortcuts://run-shortcut?name=VoiceBridge&input=text&text=tr,en;x",
+        "voice-for-terminal://dictate",
+        "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal",
+        "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal&input=text&text=tr,en;x",
     ],
 )
 def test_send_speak_now_posts_headers_and_optional_token(click_url: str) -> None:
@@ -45,7 +45,7 @@ def test_send_speak_now_posts_headers_and_optional_token(click_url: str) -> None
     assert req.get_method() == "POST"
     assert req.data == (b"Speak now - tap to dictate" if click_url else b"Speak now")
     assert req.get_header("Authorization") == "Bearer ntfy-secret"
-    assert req.get_header("Title") == "VoiceBridge"
+    assert req.get_header("Title") == "/voice for terminal"
     assert req.get_header("Priority") == "high"
     assert req.get_header("Tags") == "microphone"
     assert req.get_header("Click") == (click_url or None)
@@ -80,4 +80,4 @@ def test_main_rejects_non_ascii_click_url_before_sending(
     )
 
     assert main(["--config", str(cfg_file)]) == 1
-    assert capsys.readouterr().err.startswith("voicebridge-notify: ntfy_click_url must contain only ASCII")
+    assert capsys.readouterr().err.startswith("voice-for-terminal-notify: ntfy_click_url must contain only ASCII")

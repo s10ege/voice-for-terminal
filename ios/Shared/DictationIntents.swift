@@ -13,14 +13,14 @@ struct ToggleDictationIntent: AudioRecordingIntent, LiveActivityIntent {
     static let openAppWhenRun: Bool = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
-    #if !VOICEBRIDGE_APP
+    #if !VOICE_FOR_TERMINAL_APP
     static let isDiscoverable: Bool = false
     #endif
 
     init() {}
 
     func perform() async throws -> some IntentResult {
-        #if VOICEBRIDGE_APP
+        #if VOICE_FOR_TERMINAL_APP
         try await DictationCoordinator.shared.toggleDictation()
         #endif
         return .result()

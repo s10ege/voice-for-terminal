@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import pytest
 
-from voicebridge.paste import (
+from voice_for_terminal.paste import (
     OMARCHY_PASTE_CMD,
     PasteError,
     paste_text,

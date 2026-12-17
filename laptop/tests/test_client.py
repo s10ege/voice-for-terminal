@@ -1,4 +1,4 @@
-"""Unit tests for the VoiceBridge laptop dictation client and silence detector."""
+"""Unit tests for the /voice for terminal laptop dictation client and silence detector."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import wave
 import numpy as np
 import pytest
 
-from voicebridge.client import (
+from voice_for_terminal.client import (
     AudioCaptureError,
     DictationClientError,
     SAMPLE_RATE,
@@ -28,8 +28,8 @@ from voicebridge.client import (
     record_until_silence,
     select_capture_backend,
 )
-from voicebridge.server import MAX_BODY_BYTES
-from voicebridge.transcribe import AudioDecodeError, TranscriptionError, decode_audio_bytes
+from voice_for_terminal.server import MAX_BODY_BYTES
+from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, decode_audio_bytes
 
 from test_server import running_server
 

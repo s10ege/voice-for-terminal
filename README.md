@@ -1,14 +1,12 @@
-# VoiceBridge
+# /voice for terminal
+
+Say and read in your terminal
 
 Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over Tailscale.
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch clean UTF-8 text paste directly into your terminal (e.g. Claude Code) without pressing Enter.
 
 In-app dictation keeps the screen awake while recording and restores the previous Auto-Lock behavior when recording ends. If you lock the iPhone or switch apps mid-recording, dictation continues in the background.
-
-![VoiceBridge iOS Simulator dictation demo](docs/simulator-demo.gif)
-
-_iOS Simulator recording of a Debug build: a UI test sends a bundled sample audio clip to the localhost `voicebridge-server` Whisper receiver (GitHub Actions macOS runner, CPU `tiny.en`, `--no-paste`)._
 
 ---
 
@@ -20,11 +18,11 @@ The natural first idea for phone-to-laptop dictation is "press a laptop hotkey -
 - Push notifications never auto-expand into a text input box or trigger Shortcuts automatically.
 - Interactive buttons on Lock Screen Live Activities are disabled until Face ID / passcode unlock.
 
-VoiceBridge works *within* iOS's documented lock-screen capabilities instead of fighting them:
+/voice for terminal works *within* iOS's documented lock-screen capabilities instead of fighting them:
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Recording stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voicebridge://dictate"`, tapping it opens the VoiceBridge app and starts in-app dictation immediately.
+3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voice-for-terminal://dictate"`, tapping it opens the /voice for terminal app and starts in-app dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -34,12 +32,12 @@ VoiceBridge works *within* iOS's documented lock-screen capabilities instead of 
 ```mermaid
 flowchart LR
     subgraph LaptopShortcut["Optional Laptop Trigger"]
-        HK["Hyprland Keybind"] --> NTFY["voicebridge-notify (ntfy)"]
+        HK["Hyprland Keybind"] --> NTFY["voice-for-terminal-notify (ntfy)"]
     end
 
-    subgraph iPhone["iPhone (VoiceBridge App)"]
+    subgraph iPhone["iPhone (/voice for terminal App)"]
         AB["Action Button / Lock Screen Control / App Shortcut"] --> INT["AudioRecordingIntent + LiveActivity"]
-        DL["Tap ntfy Link (voicebridge://dictate)"] --> REC
+        DL["Tap ntfy Link (voice-for-terminal://dictate)"] --> REC
         INT --> REC["AVAudioRecorder (16 kHz mono AAC .m4a + silence stop)"]
     end
 
@@ -51,7 +49,7 @@ flowchart LR
     end
 
     subgraph Laptop["Linux Laptop (Wayland / Hyprland)"]
-        SRV["voicebridge-server (127.0.0.1:8765)"]
+        SRV["voice-for-terminal-server (127.0.0.1:8765)"]
         WH["faster-whisper large-v3-turbo (CUDA INT8)"]
         PASTE["omarchy-clipboard-paste-text --universal / wl-copy + wtype"]
         WIN["Focused Window (Claude Code / Terminal / Editor)"]
@@ -69,8 +67,8 @@ flowchart LR
 ### Repository Layout
 
 - [`install.sh`](install.sh) - One-line installer and upgrader for the Linux laptop receiver.
-- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, terminal QR pairing helper (`voicebridge-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, terminal QR pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
 ### Shared HTTP Contract
@@ -78,11 +76,11 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB). Optional header `X-VoiceBridge-Language: tr` or `X-VoiceBridge-Language: en` overrides config `language` for that recording; omit it to use the server config default | `200 {"text": "<transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB). Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that recording; omit it to use the server config default | `200 {"text": "<transcript>"}` |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
-- `400` - Empty body, missing/invalid `Content-Length`, undecodable audio payload, or an `X-VoiceBridge-Language` header other than `tr` or `en`.
+- `400` - Empty body, missing/invalid `Content-Length`, undecodable audio payload, or an `X-Voice-For-Terminal-Language` header other than `tr` or `en`.
 - `413` - Request body exceeds the 25 MB limit.
 - `503` - Whisper model initialization or transcription failure.
 
@@ -92,7 +90,7 @@ Error status codes on `POST /dictate`:
 
 ### Latency & VRAM
 
-Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voicebridge-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
+Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce GTX 1650 Mobile 4 GiB**, Arch Linux / Omarchy) against a temporarily running `voice-for-terminal-server --no-paste` on `127.0.0.1` using `faster-whisper` (`large-v3-turbo`, `device = "cuda"`, `compute_type = "int8"`, `vad_filter = true`).
 
 | Metric | Measured Value | Notes |
 | --- | --- | --- |
@@ -109,7 +107,7 @@ Measured locally on an **ASUS TUF F15** (Intel Core i5-10300H, **NVIDIA GeForce 
 
 ### Turkish Speech Accuracy
 
-Measured through the receiver's own `WhisperTranscriber` + `sanitize_for_paste` path using [`laptop/voicebridge/bench_accuracy.py`](laptop/voicebridge/bench_accuracy.py) on a fixed, seeded 100-utterance subset of **Google FLEURS `tr_tr` (`test` split, CC-BY-4.0)** downloaded at run time (never committed), plus a small **synthetic** mixed Turkish + English set. Raw run summaries: [`laptop/benchmarks/fleurs_tr_tr_summary.json`](laptop/benchmarks/fleurs_tr_tr_summary.json), [`laptop/benchmarks/mixed_tr_en_summary.json`](laptop/benchmarks/mixed_tr_en_summary.json).
+Measured through the receiver's own `WhisperTranscriber` + `sanitize_for_paste` path using [`laptop/voice_for_terminal/bench_accuracy.py`](laptop/voice_for_terminal/bench_accuracy.py) on a fixed, seeded 100-utterance subset of **Google FLEURS `tr_tr` (`test` split, CC-BY-4.0)** downloaded at run time (never committed), plus a small **synthetic** mixed Turkish + English set. Raw run summaries: [`laptop/benchmarks/fleurs_tr_tr_summary.json`](laptop/benchmarks/fleurs_tr_tr_summary.json), [`laptop/benchmarks/mixed_tr_en_summary.json`](laptop/benchmarks/mixed_tr_en_summary.json).
 
 | Metric | Measured Value | Details |
 | --- | --- | --- |
@@ -124,11 +122,11 @@ Measured through the receiver's own `WhisperTranscriber` + `sanitize_for_paste` 
 - **Mixed TR+EN set is synthetic:** No open-license Turkish-English code-switching speech benchmark with reference transcripts was available, so the reference sentences are fixed in `MIXED_TR_EN_SENTENCES` in `bench_accuracy.py` and synthesized at run time with `edge-tts` (`tr-TR-AhmetNeural`, `tr-TR-EmelNeural`, `en-US-AriaNeural`, `en-US-GuyNeural`); no audio is committed. Synthetic speech is cleaner than real speech (no noise, accents or disfluencies), so this number is optimistic. Most remaining errors are English terms that the Turkish TTS voices pronounce with Turkish phonetics and Whisper then spells that way (e.g. `Claude Code` -> `klot kodu`, `shortcut` -> `şortçu`). It is scored through the same normalization and WER/CER path, model and settings as FLEURS. The vocabulary `initial_prompt` in `laptop/config.example.toml` was not benchmarked; it lists several of these terms and is expected to help them. `edge-tts` voices may change server-side, so a rerun can differ slightly.
 - **Reproduce locally:**
   ```bash
-  uv pip install --python ~/.local/share/voicebridge/.venv/bin/python -e 'laptop[bench]'
-  ~/.local/share/voicebridge/.venv/bin/python -m voicebridge.bench_accuracy fleurs \
+  uv pip install --python ~/.local/share/voice-for-terminal/.venv/bin/python -e 'laptop[bench]'
+  ~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.bench_accuracy fleurs \
     --limit 100 --seed 42 --device cpu --compute-type int8 \
     --output laptop/benchmarks/fleurs_tr_tr_summary.json
-  ~/.local/share/voicebridge/.venv/bin/python -m voicebridge.bench_accuracy mixed \
+  ~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.bench_accuracy mixed \
     --device cpu --compute-type int8 \
     --output laptop/benchmarks/mixed_tr_en_summary.json
   ```
@@ -154,32 +152,32 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-
 Run as your normal desktop user (not root):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
 ```
 
 The installer automates the manual steps below:
 
 - Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
-- Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
-- Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
-- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts the configured receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
+- Installs or upgrades the receiver into `~/.local/share/voice-for-terminal`, selecting the `cuda` extra only when an NVIDIA driver is present.
+- Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
+- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, fronts the configured receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voice-for-terminal-pair` to display a terminal QR code and HTTPS URL.
 - Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
 
-`voicebridge-pair` reads `tailscale serve status --json`, including foreground routes. It requires an HTTPS `/` handler whose proxy exactly matches the configured receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers prevent pairing on that HTTPS origin, even if they point to the same receiver. Inspect those handlers before changing them; pairing emits no QR code or token unless it finds a qualifying route.
+`voice-for-terminal-pair` reads `tailscale serve status --json`, including foreground routes. It requires an HTTPS `/` handler whose proxy exactly matches the configured receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers prevent pairing on that HTTPS origin, even if they point to the same receiver. Inspect those handlers before changing them; pairing emits no QR code or token unless it finds a qualifying route.
 
-To pair, open VoiceBridge on your iPhone, tap **Scan pairing code**, scan the terminal QR code, and confirm to save the server URL and bearer token. To pair another iPhone later, run:
+To pair, open /voice for terminal on your iPhone, tap **Scan pairing code**, scan the terminal QR code, and confirm to save the server URL and bearer token. To pair another iPhone later, run:
 
 ```bash
-~/.local/share/voicebridge/.venv/bin/voicebridge-pair
+~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair
 ```
 
 To print the raw bearer token in plain text for manual entry, pass `--show-token`:
 
 ```bash
-~/.local/share/voicebridge/.venv/bin/voicebridge-pair --show-token
+~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair --show-token
 ```
 
-**Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voicebridge/config.toml`.
+**Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voice-for-terminal/config.toml`.
 
 ### Uninstall
 
@@ -188,17 +186,17 @@ Check `tailscale serve status --json` first. Only run the route-removal command 
 Stop and remove the systemd user service, remove the verified receiver route, and remove the install directory:
 
 ```bash
-systemctl --user disable --now voicebridge.service
-rm -f ~/.config/systemd/user/voicebridge.service
+systemctl --user disable --now voice-for-terminal.service
+rm -f ~/.config/systemd/user/voice-for-terminal.service
 systemctl --user daemon-reload
 tailscale serve --https=443 --set-path=/ off
-rm -rf ~/.local/share/voicebridge
+rm -rf ~/.local/share/voice-for-terminal
 ```
 
 Optionally, also remove your config and bearer token:
 
 ```bash
-rm -rf ~/.config/voicebridge
+rm -rf ~/.config/voice-for-terminal
 ```
 
 ### Prerequisites
@@ -215,33 +213,33 @@ Prefer to run each step yourself instead of using [`install.sh`](install.sh)? Fo
 #### 1. Install into a User Virtualenv
 
 ```bash
-git clone https://github.com/s10ege/voicebridge.git ~/.local/share/voicebridge
-uv venv --python 3.12 ~/.local/share/voicebridge/.venv
+git clone https://github.com/s10ege/voice-for-terminal.git ~/.local/share/voice-for-terminal
+uv venv --python 3.12 ~/.local/share/voice-for-terminal/.venv
 
 # With NVIDIA CUDA support (recommended):
-uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
-  -e "$HOME/.local/share/voicebridge/laptop[cuda]"
+uv pip install --python ~/.local/share/voice-for-terminal/.venv/bin/python \
+  -e "$HOME/.local/share/voice-for-terminal/laptop[cuda]"
 
 # Or CPU-only:
-uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
-  -e ~/.local/share/voicebridge/laptop
+uv pip install --python ~/.local/share/voice-for-terminal/.venv/bin/python \
+  -e ~/.local/share/voice-for-terminal/laptop
 ```
 
 #### 2. Configure Outside the Repository
 
-Secrets, tokens, and Tailscale hostnames never belong in git. Copy the example config to `~/.config/voicebridge/config.toml` and lock down its permissions:
+Secrets, tokens, and Tailscale hostnames never belong in git. Copy the example config to `~/.config/voice-for-terminal/config.toml` and lock down its permissions:
 
 ```bash
-mkdir -p ~/.config/voicebridge
-cp ~/.local/share/voicebridge/laptop/config.example.toml ~/.config/voicebridge/config.toml
-chmod 600 ~/.config/voicebridge/config.toml
+mkdir -p ~/.config/voice-for-terminal
+cp ~/.local/share/voice-for-terminal/laptop/config.example.toml ~/.config/voice-for-terminal/config.toml
+chmod 600 ~/.config/voice-for-terminal/config.toml
 
 # Generate a random bearer token and set it as `token` in config.toml
 # (the server refuses to start while `token` is empty):
 openssl rand -hex 32
 ```
 
-Key settings in `~/.config/voicebridge/config.toml`:
+Key settings in `~/.config/voice-for-terminal/config.toml`:
 
 - `token` - Shared bearer token matching the iPhone app settings.
 - `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
@@ -249,7 +247,7 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
-- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voicebridge://dictate"` to open the VoiceBridge iOS app and start recording. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
+- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voice-for-terminal://dictate"` to open the /voice for terminal iOS app and start recording. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
 #### 3. Expose Over Tailscale HTTPS
 
@@ -263,71 +261,71 @@ Pair your iPhone using the command and route requirements in [Quick Install](#qu
 
 #### 4. Run as a systemd User Service
 
-Install the provided unit file from [`laptop/systemd/voicebridge.service`](laptop/systemd/voicebridge.service):
+Install the provided unit file from [`laptop/systemd/voice-for-terminal.service`](laptop/systemd/voice-for-terminal.service):
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp ~/.local/share/voicebridge/laptop/systemd/voicebridge.service ~/.config/systemd/user/
+cp ~/.local/share/voice-for-terminal/laptop/systemd/voice-for-terminal.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now voicebridge.service
+systemctl --user enable --now voice-for-terminal.service
 ```
 
-Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland). After importing the environment into the current session, run `systemctl --user restart voicebridge.service` so the running receiver inherits it.
+Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland). After importing the environment into the current session, run `systemctl --user restart voice-for-terminal.service` so the running receiver inherits it.
 
 ### 5. Optional Laptop Shortcut (`ntfy` Chime)
 
-A laptop keybind can chime your iPhone when you are ready to talk. Configure `ntfy_click_url = "voicebridge://dictate"` so tapping the notification or its **Record** button opens the VoiceBridge iOS app and starts in-app dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
+A laptop keybind can chime your iPhone when you are ready to talk. Configure `ntfy_click_url = "voice-for-terminal://dictate"` so tapping the notification or its **Record** button opens the /voice for terminal iOS app and starts in-app dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
-1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voicebridge/config.toml`.
-2. Set `ntfy_click_url = "voicebridge://dictate"` in `~/.config/voicebridge/config.toml` so tapping the notification or its **Record** button opens VoiceBridge and starts recording immediately. If unset, the notification remains a cue to start recording manually. (If you do not install the app and use the iOS Shortcut fallback instead, see [`docs/ios-shortcut.md`](docs/ios-shortcut.md).)
+1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voice-for-terminal/config.toml`.
+2. Set `ntfy_click_url = "voice-for-terminal://dictate"` in `~/.config/voice-for-terminal/config.toml` so tapping the notification or its **Record** button opens /voice for terminal and starts recording immediately. If unset, the notification remains a cue to start recording manually. (If you do not install the app and use the iOS Shortcut fallback instead, see [`docs/ios-shortcut.md`](docs/ios-shortcut.md).)
 3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 
 ```lua
-o.bind("SUPER + SHIFT + V", "VoiceBridge nudge", "~/.local/share/voicebridge/.venv/bin/voicebridge-notify")
+o.bind("SUPER + SHIFT + V", "/voice for terminal nudge", "~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify")
 ```
 
 **Standard Hyprland (`~/.config/hypr/hyprland.conf`):**
 
 ```ini
-bind = SUPER SHIFT, V, exec, ~/.local/share/voicebridge/.venv/bin/voicebridge-notify
+bind = SUPER SHIFT, V, exec, ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify
 ```
 
 ---
 
 ## Run the demo on the laptop
 
-Try the full dictation flow directly on the laptop without an iPhone app installed yet. `voicebridge-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s 16 kHz mono AAC (`.m4a`) to the local receiver's `/dictate` endpoint with your bearer token.
+Try the full dictation flow directly on the laptop without an iPhone app installed yet. `voice-for-terminal-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s 16 kHz mono AAC (`.m4a`) to the local receiver's `/dictate` endpoint with your bearer token.
 
 1. **Install or update:**
-   - **Already installed** (`~/.local/share/voicebridge` exists): pull the latest code and reinstall so the `voicebridge-demo` command is created:
+   - **Already installed** (`~/.local/share/voice-for-terminal` exists): pull the latest code and reinstall so the `voice-for-terminal-demo` command is created:
 
      ```bash
-     git -C ~/.local/share/voicebridge pull
-     uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
-       -e "$HOME/.local/share/voicebridge/laptop[cuda]"
+     git -C ~/.local/share/voice-for-terminal pull
+     uv pip install --python ~/.local/share/voice-for-terminal/.venv/bin/python \
+       -e "$HOME/.local/share/voice-for-terminal/laptop[cuda]"
      ```
 
-   - **Fresh install:** Complete steps 1 and 2 in [Laptop Setup](#laptop-setup-linux--wayland--hyprland) (`laptop[cuda]` for NVIDIA GPU or `laptop` for CPU-only, plus `~/.config/voicebridge/config.toml` with a non-empty `token`).
+   - **Fresh install:** Complete steps 1 and 2 in [Laptop Setup](#laptop-setup-linux--wayland--hyprland) (`laptop[cuda]` for NVIDIA GPU or `laptop` for CPU-only, plus `~/.config/voice-for-terminal/config.toml` with a non-empty `token`).
 
    Make sure one of `parec` (`pipewire-pulse` / `pulseaudio-utils`), `pw-record` (`pipewire-audio`), or `arecord` (`alsa-utils`) is on `PATH` for microphone capture.
 2. **First-run model download:** On the very first launch with the default `model_path = "large-v3-turbo"`, `faster-whisper` downloads the CTranslate2 model weights (~1.6 GB) to the local Hugging Face cache before `/health` becomes ready. Subsequent runs load from cache in a few seconds.
 3. **Run the one command:**
 
    ```bash
-   ~/.local/share/voicebridge/.venv/bin/voicebridge-demo
+   ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-demo
    ```
 
-   You can also invoke it as `~/.local/share/voicebridge/.venv/bin/python -m voicebridge.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print transcripts without pasting into the focused window). To smoke-test without a microphone, pass `--wav ~/.local/share/voicebridge/laptop/tests/fixtures/sample_dictation.wav --no-paste`.
+   You can also invoke it as `~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print transcripts without pasting into the focused window). To smoke-test without a microphone, pass `--wav ~/.local/share/voice-for-terminal/laptop/tests/fixtures/sample_dictation.wav --no-paste`.
 
 4. **What to expect:**
-   - If the receiver is not already healthy on `GET /health`, `voicebridge-demo` starts `voicebridge.server` for you and waits for Whisper to finish loading (if a receiver is already running, it reuses it).
+   - If the receiver is not already healthy on `GET /health`, `voice-for-terminal-demo` starts `voice_for_terminal.server` for you and waits for Whisper to finish loading (if a receiver is already running, it reuses it).
    - When prompted, press **Enter** to start listening (switch focus to another window if you want the text pasted there), speak, and pause for ~10 seconds. Recording stops automatically, transcribes locally, pastes into the focused window without pressing Enter (unless `--no-paste` is set), prints the transcript and latency, and prompts for the next utterance.
    - While the demo terminal is focused (for example with `--no-paste`), press **Enter** while recording to stop that turn early and send what was recorded (like the phone's second press). When another window is focused for pasting, Enter goes to that window instead, so rely on the silence threshold below.
    - If you do not speak for 8 seconds, the turn cancels without uploading and returns to the prompt.
-   - If recording never stops on its own (noisy mic or GPU fan), raise the silence threshold, for example `voicebridge-demo --silence-threshold-db -35`.
-5. **How to stop:** Type `q` and press **Enter**, or press **Ctrl+C** (or **Ctrl+D**). If `voicebridge-demo` started the receiver, it shuts the receiver down cleanly on exit; an already-running receiver is left running.
+   - If recording never stops on its own (noisy mic or GPU fan), raise the silence threshold, for example `voice-for-terminal-demo --silence-threshold-db -35`.
+5. **How to stop:** Type `q` and press **Enter**, or press **Ctrl+C** (or **Ctrl+D**). If `voice-for-terminal-demo` started the receiver, it shuts the receiver down cleanly on exit; an already-running receiver is left running.
 
 ---
 
@@ -335,16 +333,16 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 ### Native iOS App
 
-The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voicebridge://dictate` for notification taps, scans the laptop's pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
+The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voice-for-terminal://dictate` for notification taps, scans the laptop's pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
 - Pairing the iPhone by scanning the laptop's pairing QR code, or by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually
-- Assigning VoiceBridge to the **Action Button**, **Lock Screen**, or **Control Center**
+- Assigning /voice for terminal to the **Action Button**, **Lock Screen**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so recording works without unlocking
 
 ### No-App Fallback: iOS Shortcut
 
-If you do not install the VoiceBridge iOS app, you can use Apple's built-in **Shortcuts** app as a fallback client talking directly to the same `POST /dictate` endpoint. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
+If you do not install the /voice for terminal iOS app, you can use Apple's built-in **Shortcuts** app as a fallback client talking directly to the same `POST /dictate` endpoint. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
 
 ---
 
@@ -353,15 +351,15 @@ If you do not install the VoiceBridge iOS app, you can use Apple's built-in **Sh
 - **Audio never leaves your tailnet:** Recordings travel directly from your iPhone to your laptop over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary audio files to disk.
 - **Local transcription only:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
-- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voicebridge-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no audio, no transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
-- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voicebridge/config.toml` (`chmod 600`).
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no audio, no transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
+- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`).
 - **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 
 ---
 
 ## Engineering Notes & Design Choices
 
-- **Why `faster-whisper` (CUDA INT8) over `whisper.cpp` (Vulkan Q5_0):** `whisper.cpp` Vulkan Q5_0 uses less VRAM (~600 MiB vs ~1133 MiB peak here), but compiling it from source requires `vulkan-headers` and a C++ toolchain. `faster-whisper` installs cleanly in a user-level Python virtualenv with bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels (preloaded automatically in `voicebridge/transcribe.py` so systemd works without `LD_LIBRARY_PATH` hacks), includes Silero VAD, and leaves ~2.9 GiB VRAM free on a 4 GiB GTX 1650.
+- **Why `faster-whisper` (CUDA INT8) over `whisper.cpp` (Vulkan Q5_0):** `whisper.cpp` Vulkan Q5_0 uses less VRAM (~600 MiB vs ~1133 MiB peak here), but compiling it from source requires `vulkan-headers` and a C++ toolchain. `faster-whisper` installs cleanly in a user-level Python virtualenv with bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels (preloaded automatically in `voice_for_terminal/transcribe.py` so systemd works without `LD_LIBRARY_PATH` hacks), includes Silero VAD, and leaves ~2.9 GiB VRAM free on a 4 GiB GTX 1650.
 - **Why Python stdlib `ThreadingHTTPServer`:** The contract has two endpoints (`GET /health`, `POST /dictate`) and raw binary bodies. Using stdlib `http.server` + `tomllib` + `urllib.request` keeps the receiver small, zero-framework, fast to start, and easy to unit-test.
 - **Why direct PyAV decoding instead of `faster_whisper.audio.decode_audio`:** Recent PyAV (`av>=17`) removed `metadata_errors` from `av.open()`, breaking `faster-whisper`'s internal helper. Decoding directly via `av.open(io.BytesIO(data))` + `av.AudioResampler` avoids that breakage, handles `.m4a` files with end-of-file `moov` atoms in memory without temp files, and cleanly distinguishes corrupt payloads (`400`) from inference errors (`503`).
 - **Why clipboard paste instead of raw `wtype` keystrokes:** Typing raw characters with `wtype` breaks Turkish UTF-8 characters (`ç, ğ, ı, İ, ö, ş, ü`) on non-Turkish XKB layouts and turns newlines into accidental Enter presses in Claude Code's TUI. `omarchy-clipboard-paste-text --universal` (and the `wl-copy` + `wtype` `Shift+Insert` fallback) pastes UTF-8 safely without ever pressing Enter.
@@ -371,9 +369,9 @@ If you do not install the VoiceBridge iOS app, you can use Apple's built-in **Sh
 ## Development & Tests
 
 ```bash
-uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
+uv pip install --python ~/.local/share/voice-for-terminal/.venv/bin/python \
   -e 'laptop[dev]'
-~/.local/share/voicebridge/.venv/bin/pytest -v laptop/tests
+~/.local/share/voice-for-terminal/.venv/bin/pytest -v laptop/tests
 ```
 
 ## License
