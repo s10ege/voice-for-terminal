@@ -152,7 +152,7 @@ final class AppURLRoutingTests: XCTestCase {
     func testParseRecognizesDictateRouteAndRejectsUnknownPaths() {
         XCTAssertEqual(AppURLRoute.parse(URL(string: "voice-for-terminal://dictate")!), .dictate)
         XCTAssertEqual(AppURLRoute.parse(URL(string: "voice-for-terminal://dictate/")!), .dictate)
-        XCTAssertEqual(AppURLRoute.parse(URL(string: "VOICE_FOR_TERMINAL://Dictate")!), .dictate)
+        XCTAssertEqual(AppURLRoute.parse(URL(string: "VOICE-FOR-TERMINAL://Dictate")!), .dictate)
 
         let unsupportedURLs = [
             URL(string: "voice-for-terminal://unknown")!,
