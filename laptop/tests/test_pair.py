@@ -367,7 +367,8 @@ def test_cli_fails_without_token_or_certificate(tmp_path: Path) -> None:
 def test_cli_with_a_network_host_says_how_to_fix_the_config(
     tmp_path: Path, identity: tls.TlsIdentity
 ) -> None:
-    cfg = write_config(tmp_path, extra='host = "0.0.0.0"\n')
+    cfg = tmp_path / "vft.toml"
+    cfg.write_text('token = "secret-bearer-token"\nhost = "0.0.0.0"\n', encoding="utf-8")
     out = io.StringIO()
     err = io.StringIO()
 

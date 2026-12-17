@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import ipaddress
 from pathlib import Path
 import tomllib
@@ -37,12 +37,12 @@ class Config:
     ntfy_topic_url: str = ""
     ntfy_token: str = ""
     ntfy_click_url: str = ""
-    config_dir: Path = field(default_factory=lambda: DEFAULT_CONFIG_PATH.parent)
+    config_path: Path = DEFAULT_CONFIG_PATH
 
     @property
     def tls_dir(self) -> Path:
         """Directory holding the receiver's self-signed certificate and private key."""
-        return self.config_dir / "tls"
+        return self.config_path.parent / "tls"
 
     def validate_for_server(self) -> None:
         if not self.token.strip():
@@ -52,7 +52,7 @@ class Config:
         if not _is_loopback(self.host):
             raise ConfigError(
                 f"host must be a loopback address (127.0.0.1 or ::1), got {self.host!r}. "
-                f'Set `host = "127.0.0.1"` in {self.config_dir / "config.toml"}. '
+                f'Set `host = "127.0.0.1"` in {self.config_path}. '
                 "Plain HTTP now serves this laptop only; your phone on the same Wi-Fi uses "
                 "the HTTPS listener, whose port is set by `lan_port`."
             )
@@ -148,7 +148,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         ntfy_topic_url=str(_require_type(raw, "ntfy_topic_url", str, "")),
         ntfy_token=str(_require_type(raw, "ntfy_token", str, "")),
         ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, "")),
-        config_dir=path.parent,
+        config_path=path,
     )
 
     if cfg.model.startswith("~"):
