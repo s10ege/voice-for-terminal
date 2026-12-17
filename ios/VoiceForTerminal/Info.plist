@@ -38,9 +38,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>/voice for terminal uses the camera only to read the pairing code shown on your laptop.</string>
+	<string>/voice for terminal uses the camera only to read the pairing code the Receiver shows on your computer.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>/voice for terminal records your voice and uploads it to your configured laptop receiver for transcription.</string>
+	<string>/voice for terminal records your voice and sends it to the Receiver on your computer to make a transcript.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

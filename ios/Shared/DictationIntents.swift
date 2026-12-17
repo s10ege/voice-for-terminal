@@ -8,7 +8,7 @@ import Foundation
 struct ToggleDictationIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start or Stop Dictation"
     static let description = IntentDescription(
-        "Press once to start recording to your laptop; press again or pause speaking to send."
+        "Press once to start a dictation to your computer; press again or pause speaking to send."
     )
     static let openAppWhenRun: Bool = false
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed

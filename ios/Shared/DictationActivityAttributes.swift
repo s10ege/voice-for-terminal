@@ -23,7 +23,7 @@ struct DictationActivityAttributes: ActivityAttributes, Sendable {
         }
 
         static func uploading(startedAt: Date) -> ContentState {
-            ContentState(phase: .uploading, startedAt: startedAt, detail: "Sending to laptop...")
+            ContentState(phase: .uploading, startedAt: startedAt, detail: "Sending to Receiver...")
         }
 
         static func sent(startedAt: Date, preview: String) -> ContentState {

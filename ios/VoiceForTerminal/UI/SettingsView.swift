@@ -69,7 +69,7 @@ struct SettingsView: View {
                             .accessibilityIdentifier("pairingErrorLabel")
                     }
 
-                    TextField("https://laptop.tailnet.ts.net", text: $baseURLText)
+                    TextField("https://computer.tailnet.ts.net", text: $baseURLText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -113,9 +113,9 @@ struct SettingsView: View {
 
                     connectionStatusView
                 } header: {
-                    Text("Laptop Receiver")
+                    Text("Receiver")
                 } footer: {
-                    Text("Scan the pairing code shown on your laptop, or enter your Tailscale HTTPS URL from `tailscale serve` and the bearer token. The token is stored in the iOS Keychain so dictation works while locked.")
+                    Text("Scan the pairing code your Receiver shows, or enter your Tailscale HTTPS URL from `tailscale serve` and the bearer token. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
 
                 Section {
@@ -130,7 +130,7 @@ struct SettingsView: View {
                                 ProgressView()
                                     .tint(.red)
                             } else if coordinator.isUploading {
-                                Label("Sending to Laptop...", systemImage: "arrow.up.circle.fill")
+                                Label("Sending to Receiver...", systemImage: "arrow.up.circle.fill")
                                     .foregroundStyle(.blue)
                                 Spacer()
                                 ProgressView()
@@ -164,7 +164,7 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("dictationStatusLabel")
                     } else if coordinator.isUploading {
-                        Label("Transcribing on laptop...", systemImage: "sparkles")
+                        Label("Transcribing on Receiver...", systemImage: "sparkles")
                             .font(.footnote)
                             .foregroundStyle(.blue)
                             .accessibilityIdentifier("dictationStatusLabel")
@@ -180,9 +180,9 @@ struct SettingsView: View {
                     Text("Dictation")
                 } footer: {
                     if isConfigured {
-                        Text("Auto leaves language selection to the laptop (best for mixed Turkish and English). Choose Turkish or English for faster single-language dictation on every recording.")
+                        Text("Auto leaves language selection to the Receiver (best for mixed Turkish and English). Choose Turkish or English for a faster single-language transcript on every dictation.")
                     } else {
-                        Text("Scan your laptop's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a receiver. Language defaults to Auto (mixed Turkish and English), or can be fixed to Turkish or English.")
+                        Text("Scan your Receiver's pairing code or enter its URL and bearer token above to dictate, or use Offline Mic Test below without a Receiver. Language defaults to Auto (mixed Turkish and English), or can be fixed to Turkish or English.")
                     }
                 }
 
@@ -212,11 +212,11 @@ struct SettingsView: View {
                 }
 
                 if coordinator.pendingRecordingURL != nil {
-                    Section("Unsent Recording") {
+                    Section("Unsent Clip") {
                         Text(
                             coordinator.isUploading
-                                ? "Sending the saved recording to your laptop..."
-                                : "The last recording was saved after an upload failure."
+                                ? "Sending the saved clip to your Receiver..."
+                                : "The last clip was saved because sending it failed."
                         )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -225,7 +225,7 @@ struct SettingsView: View {
                             Task { await coordinator.retryPendingRecording() }
                         } label: {
                             HStack {
-                                Text("Retry Upload")
+                                Text("Send Again")
                                 Spacer()
                                 if coordinator.isUploading {
                                     ProgressView()
@@ -234,7 +234,7 @@ struct SettingsView: View {
                         }
                         .disabled(coordinator.isUploading || !settingsStore.isConfigured)
 
-                        Button("Discard Recording", role: .destructive) {
+                        Button("Discard Clip", role: .destructive) {
                             coordinator.discardPendingRecording()
                         }
                         .disabled(coordinator.isUploading)
@@ -307,7 +307,7 @@ struct SettingsView: View {
                                 Label("Stop Playback", systemImage: "stop.fill")
                                     .foregroundStyle(.blue)
                             } else {
-                                Label("Play Recording", systemImage: "play.fill")
+                                Label("Play Clip", systemImage: "play.fill")
                             }
                         }
                         .disabled(coordinator.isRecording || coordinator.isUploading)
@@ -336,7 +336,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Offline Mic Test")
                 } footer: {
-                    Text("Works offline without a laptop receiver. Records with your microphone using the same silence auto-stop and plays back locally.")
+                    Text("Works offline without a Receiver. Records with your microphone using the same silence auto-stop and plays back locally.")
                 }
 
                 Section("Setup & Help") {
@@ -408,7 +408,7 @@ struct SettingsView: View {
                 }
                 .ignoresSafeArea(edges: .bottom)
                 .overlay(alignment: .bottom) {
-                    Text("Point the camera at the pairing code on your laptop.")
+                    Text("Point the camera at the pairing code your Receiver shows.")
                         .font(.footnote)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
@@ -427,7 +427,7 @@ struct SettingsView: View {
             }
         }
         .alert(
-            "Pair with Laptop Receiver?",
+            "Pair with Receiver?",
             isPresented: Binding(
                 get: { coordinator.pendingPairingRequest != nil },
                 set: { isPresented in
@@ -444,9 +444,9 @@ struct SettingsView: View {
             }
         } message: { request in
             if isConfigured || settingsStore.isConfigured {
-                Text("Save \(request.displayServerAddress) and replace your current laptop receiver settings? Your bearer token will be stored in the iOS Keychain.")
+                Text("Save \(request.displayServerAddress) and replace your current Receiver settings? Your bearer token will be stored in the iOS Keychain.")
             } else {
-                Text("Save \(request.displayServerAddress) as your laptop receiver? Your bearer token will be stored in the iOS Keychain.")
+                Text("Save \(request.displayServerAddress) as your Receiver? Your bearer token will be stored in the iOS Keychain.")
             }
         }
     }

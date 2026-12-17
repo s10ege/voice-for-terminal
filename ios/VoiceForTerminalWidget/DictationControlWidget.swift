@@ -13,6 +13,6 @@ struct DictationControlWidget: ControlWidget {
             }
         }
         .displayName("Dictate")
-        .description("Start or stop voice dictation to your laptop.")
+        .description("Start or stop a dictation to your computer.")
     }
 }

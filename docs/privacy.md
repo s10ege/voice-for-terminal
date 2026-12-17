@@ -6,7 +6,7 @@
 
 - **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded, when replaced by a new test clip, or, if iOS closes /voice for terminal while a clip is kept, the next time you open /voice for terminal. Nothing leaves your device.
 - **Dictation to Your Receiver:** When you scan or enter your own receiver URL and bearer token, /voice for terminal uploads your `.m4a` recording directly over HTTPS to the receiver you configured (for example, your own laptop over Tailscale). The /voice for terminal developer never receives or has access to your audio or transcripts.
-- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, the recording stays in local app storage until you tap **Retry Upload** or **Discard Recording**.
+- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, the recording stays in local app storage until you tap **Send Again** or **Discard Clip**.
 
 ## Local Data Stored on Your Device
 

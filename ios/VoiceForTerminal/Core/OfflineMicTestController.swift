@@ -8,7 +8,7 @@ enum AudioPlayerError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .failedToStart:
-            return "Unable to play the test recording."
+            return "Unable to play the test clip."
         }
     }
 }
@@ -259,7 +259,7 @@ final class OfflineMicTestController: ObservableObject {
 
         let url = recorder.stopRecording()
         recordedClipURL = url
-        statusMessage = url != nil ? "Recording saved locally. Tap Play to listen." : nil
+        statusMessage = url != nil ? "Test clip saved locally. Tap Play to listen." : nil
     }
 
     func togglePlayback() {
@@ -276,7 +276,7 @@ final class OfflineMicTestController: ObservableObject {
 
         guard fileManager.fileExists(atPath: url.path) else {
             recordedClipURL = nil
-            errorMessage = "Test recording is no longer available."
+            errorMessage = "Test clip is no longer available."
             return
         }
 

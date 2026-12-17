@@ -98,11 +98,11 @@ struct DictationLiveActivity: Widget {
         case .listening:
             return "Speak now - auto-stops after silence"
         case .uploading:
-            return "Sending to laptop..."
+            return "Sending to Receiver..."
         case .sent:
             return "Transcript sent"
         case .failed:
-            return "Upload failed"
+            return "Sending failed"
         }
     }
 }
