@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        description: Archive and upload a TestFlight build
+        type: boolean
+        default: false
 
 jobs:
   voice-for-terminal-build-and-test:
@@ -197,7 +202,7 @@ jobs:
     needs: voice-for-terminal-build-and-test
     if: >-
       needs.voice-for-terminal-build-and-test.outputs.asc_ready == 'true' &&
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+      github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
     runs-on: macos-26
 
     steps:
