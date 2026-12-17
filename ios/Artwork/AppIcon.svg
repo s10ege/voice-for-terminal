@@ -1,0 +1,187 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Full-bleed dark graphite keycap chassis with top-down studio light -->
+    <linearGradient id="bodyBase" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2E3440"/>
+      <stop offset="15%" stop-color="#222731"/>
+      <stop offset="84%" stop-color="#14171F"/>
+      <stop offset="100%" stop-color="#0B0D12"/>
+    </linearGradient>
+
+    <!-- Subtle horizontal side-slope shading -->
+    <linearGradient id="sideBevel" x1="0" y1="512" x2="1024" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.055"/>
+      <stop offset="13%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="87%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.14"/>
+    </linearGradient>
+
+    <!-- Soft top-edge catchlight -->
+    <linearGradient id="topLipGlow" x1="512" y1="0" x2="512" y2="150" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Concave PBT keycap dish: shadowed upper lip, softly lit lower bowl -->
+    <linearGradient id="dishConcave" x1="512" y1="108" x2="512" y2="916" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E1016"/>
+      <stop offset="38%" stop-color="#141720"/>
+      <stop offset="78%" stop-color="#1A1F29"/>
+      <stop offset="100%" stop-color="#222734"/>
+    </linearGradient>
+
+    <!-- Radial bowl depth inside the concave dish -->
+    <radialGradient id="dishDepth" cx="512" cy="476" r="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0C0E14" stop-opacity="0.46"/>
+      <stop offset="72%" stop-color="#151922" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#2D3445" stop-opacity="0.22"/>
+    </radialGradient>
+
+    <!-- Crisp rim highlight tracing the sculpted keycap dish -->
+    <linearGradient id="dishRim" x1="512" y1="104" x2="512" y2="920" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#586275" stop-opacity="0.72"/>
+      <stop offset="18%" stop-color="#323947" stop-opacity="0.38"/>
+      <stop offset="82%" stop-color="#12151C" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#040507" stop-opacity="0.88"/>
+    </linearGradient>
+
+    <!-- Soft interior shadow beneath the upper dish lip -->
+    <linearGradient id="dishInnerShadow" x1="512" y1="108" x2="512" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.50"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Warm tangerine backlit LED spill inside the concave dish -->
+    <radialGradient id="ledSpillWarm" cx="388" cy="500" r="375" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5526" stop-opacity="0.32"/>
+      <stop offset="48%" stop-color="#FF6333" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#141720" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Soft warm-ivory backlit spill under the voice bars -->
+    <radialGradient id="ledSpillIvory" cx="656" cy="500" r="295" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2E6" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#141720" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Radiant vermilion-orange backlit gradient for "/" -->
+    <linearGradient id="slashFlame" x1="290" y1="238" x2="450" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFA266"/>
+      <stop offset="32%" stop-color="#FF6333"/>
+      <stop offset="76%" stop-color="#F2421D"/>
+      <stop offset="100%" stop-color="#DA2C12"/>
+    </linearGradient>
+
+    <!-- Subtle top-down specular glaze clipped cleanly inside "/" -->
+    <linearGradient id="slashTopRim" x1="340" y1="240" x2="340" y2="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE4D1" stop-opacity="0.55"/>
+      <stop offset="35%" stop-color="#FFD0B2" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#FFD0B2" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Backlit warm ivory-white for voice bars -->
+    <linearGradient id="barGlowIvory" x1="620" y1="278" x2="620" y2="722" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="56%" stop-color="#FBF3EC"/>
+      <stop offset="100%" stop-color="#DED2C7"/>
+    </linearGradient>
+
+    <!-- Subtle top highlight clipped cleanly inside voice bars -->
+    <linearGradient id="barTopRim" x1="620" y1="280" x2="620" y2="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Tactile F/J-style keyboard homing bar -->
+    <linearGradient id="homingRidge" x1="512" y1="818" x2="512" y2="834" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="52%" stop-color="#9BA6BC" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <filter id="dishDropShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+
+    <filter id="glowOrange" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+
+    <filter id="glowIvory" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+
+    <filter id="legendShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.46"/>
+    </filter>
+
+    <filter id="homingShadow" x="-20%" y="-60%" width="140%" height="240%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+
+    <clipPath id="dishClip">
+      <rect x="108" y="108" width="808" height="808" rx="176"/>
+    </clipPath>
+
+    <path id="slashShape" d="M 396 240 L 462 240 Q 484 240 477 261 L 321 737 Q 314 758 292 758 L 226 758 Q 204 758 211 737 L 367 261 Q 374 240 396 240 Z"/>
+    <clipPath id="slashClip">
+      <use href="#slashShape"/>
+    </clipPath>
+
+    <clipPath id="barsClip">
+      <rect x="504" y="386" width="76" height="226" rx="38"/>
+      <rect x="620" y="278" width="76" height="442" rx="38"/>
+      <rect x="736" y="406" width="76" height="186" rx="38"/>
+    </clipPath>
+  </defs>
+
+  <!-- Full-bleed sculpted keycap base (1024x1024 opaque, no baked outer corners) -->
+  <rect width="1024" height="1024" fill="url(#bodyBase)"/>
+  <rect width="1024" height="1024" fill="url(#sideBevel)"/>
+  <rect width="1024" height="1024" fill="url(#topLipGlow)"/>
+
+  <!-- Soft diffused shadow under keycap dish -->
+  <rect x="108" y="116" width="808" height="808" rx="176" fill="#000000" fill-opacity="0.42" filter="url(#dishDropShadow)"/>
+
+  <!-- Concave PBT keycap dish -->
+  <rect x="108" y="108" width="808" height="808" rx="176" fill="url(#dishConcave)"/>
+  <g clip-path="url(#dishClip)">
+    <rect x="108" y="108" width="808" height="808" fill="url(#dishDepth)"/>
+    <rect x="108" y="108" width="808" height="156" fill="url(#dishInnerShadow)"/>
+    <rect x="108" y="108" width="808" height="808" fill="url(#ledSpillWarm)"/>
+    <rect x="108" y="108" width="808" height="808" fill="url(#ledSpillIvory)"/>
+  </g>
+  <rect x="108" y="108" width="808" height="808" rx="176" fill="none" stroke="url(#dishRim)" stroke-width="5"/>
+
+  <!-- Backlit LED glow beneath legends -->
+  <use href="#slashShape" fill="#FF5626" opacity="0.64" filter="url(#glowOrange)"/>
+  <g fill="#FFF0E0" opacity="0.28" filter="url(#glowIvory)">
+    <rect x="504" y="386" width="76" height="226" rx="38"/>
+    <rect x="620" y="278" width="76" height="442" rx="38"/>
+    <rect x="736" y="406" width="76" height="186" rx="38"/>
+  </g>
+
+  <!-- Sculpted backlit "/" slash -->
+  <g filter="url(#legendShadow)">
+    <use href="#slashShape" fill="url(#slashFlame)"/>
+    <!-- Seamless clipped top edge rim (no inner outline seam) -->
+    <g clip-path="url(#slashClip)">
+      <use href="#slashShape" fill="none" stroke="url(#slashTopRim)" stroke-width="8"/>
+    </g>
+  </g>
+
+  <!-- Three chunky, tightly balanced backlit voice bars -->
+  <g filter="url(#legendShadow)">
+    <rect x="504" y="386" width="76" height="226" rx="38" fill="url(#barGlowIvory)"/>
+    <rect x="620" y="278" width="76" height="442" rx="38" fill="url(#barGlowIvory)"/>
+    <rect x="736" y="406" width="76" height="186" rx="38" fill="url(#barGlowIvory)"/>
+    <g clip-path="url(#barsClip)">
+      <rect x="504" y="386" width="76" height="226" rx="38" fill="none" stroke="url(#barTopRim)" stroke-width="6"/>
+      <rect x="620" y="278" width="76" height="442" rx="38" fill="none" stroke="url(#barTopRim)" stroke-width="6"/>
+      <rect x="736" y="406" width="76" height="186" rx="38" fill="none" stroke="url(#barTopRim)" stroke-width="6"/>
+    </g>
+  </g>
+
+  <!-- Tactile keyboard homing bump -->
+  <rect x="444" y="820" width="136" height="14" rx="7" fill="url(#homingRidge)" filter="url(#homingShadow)"/>
+</svg>

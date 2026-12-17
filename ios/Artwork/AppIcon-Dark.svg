@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deeper OLED dark-mode keycap chassis -->
+    <linearGradient id="bodyDark" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191D25"/>
+      <stop offset="18%" stop-color="#11141B"/>
+      <stop offset="85%" stop-color="#090B0F"/>
+      <stop offset="100%" stop-color="#040507"/>
+    </linearGradient>
+
+    <linearGradient id="dishDark" x1="512" y1="108" x2="512" y2="916" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#07080C"/>
+      <stop offset="45%" stop-color="#0B0D12"/>
+      <stop offset="100%" stop-color="#12161E"/>
+    </linearGradient>
+
+    <linearGradient id="dishRimDark" x1="512" y1="104" x2="512" y2="920" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3E4656" stop-opacity="0.70"/>
+      <stop offset="22%" stop-color="#222733" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.90"/>
+    </linearGradient>
+
+    <radialGradient id="ledSpillDarkWarm" cx="388" cy="500" r="395" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF5B2C" stop-opacity="0.38"/>
+      <stop offset="48%" stop-color="#FF6333" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="ledSpillDarkIvory" cx="656" cy="500" r="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2E6" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="slashFlameDark" x1="290" y1="238" x2="450" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFB078"/>
+      <stop offset="32%" stop-color="#FF6E3D"/>
+      <stop offset="76%" stop-color="#F74B24"/>
+      <stop offset="100%" stop-color="#E03216"/>
+    </linearGradient>
+
+    <linearGradient id="barGlowDark" x1="620" y1="278" x2="620" y2="722" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="56%" stop-color="#FAF2EB"/>
+      <stop offset="100%" stop-color="#D8CCC2"/>
+    </linearGradient>
+
+    <linearGradient id="homingRidgeDark" x1="512" y1="818" x2="512" y2="834" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.50"/>
+    </linearGradient>
+
+    <filter id="glowOrangeDark" x="-45%" y="-45%" width="190%" height="190%">
+      <feGaussianBlur stdDeviation="32"/>
+    </filter>
+    <filter id="glowIvoryDark" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+
+    <clipPath id="dishClipDark">
+      <rect x="108" y="108" width="808" height="808" rx="176"/>
+    </clipPath>
+    <path id="slashShapeDark" d="M 396 240 L 462 240 Q 484 240 477 261 L 321 737 Q 314 758 292 758 L 226 758 Q 204 758 211 737 L 367 261 Q 374 240 396 240 Z"/>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bodyDark)"/>
+  <rect x="108" y="108" width="808" height="808" rx="176" fill="url(#dishDark)"/>
+  <g clip-path="url(#dishClipDark)">
+    <rect x="108" y="108" width="808" height="808" fill="url(#ledSpillDarkWarm)"/>
+    <rect x="108" y="108" width="808" height="808" fill="url(#ledSpillDarkIvory)"/>
+  </g>
+  <rect x="108" y="108" width="808" height="808" rx="176" fill="none" stroke="url(#dishRimDark)" stroke-width="5"/>
+
+  <use href="#slashShapeDark" fill="#FF5D2E" opacity="0.72" filter="url(#glowOrangeDark)"/>
+  <g fill="#FFF0E0" opacity="0.34" filter="url(#glowIvoryDark)">
+    <rect x="504" y="386" width="76" height="226" rx="38"/>
+    <rect x="620" y="278" width="76" height="442" rx="38"/>
+    <rect x="736" y="406" width="76" height="186" rx="38"/>
+  </g>
+
+  <use href="#slashShapeDark" fill="url(#slashFlameDark)"/>
+  <g fill="url(#barGlowDark)">
+    <rect x="504" y="386" width="76" height="226" rx="38"/>
+    <rect x="620" y="278" width="76" height="442" rx="38"/>
+    <rect x="736" y="406" width="76" height="186" rx="38"/>
+  </g>
+
+  <rect x="444" y="820" width="136" height="14" rx="7" fill="url(#homingRidgeDark)"/>
+</svg>

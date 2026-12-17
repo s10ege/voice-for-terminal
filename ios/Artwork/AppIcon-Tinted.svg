@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Pure grayscale high-contrast tinted icon for iOS 18+ Tinted Home Screen -->
+    <linearGradient id="tintedBg" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1E1E"/>
+      <stop offset="100%" stop-color="#050505"/>
+    </linearGradient>
+
+    <linearGradient id="tintedDish" x1="512" y1="108" x2="512" y2="916" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#080808"/>
+      <stop offset="100%" stop-color="#161616"/>
+    </linearGradient>
+
+    <linearGradient id="tintedRim" x1="512" y1="104" x2="512" y2="920" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5A5A5A" stop-opacity="0.80"/>
+      <stop offset="40%" stop-color="#2E2E2E" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.90"/>
+    </linearGradient>
+
+    <linearGradient id="tintedSlash" x1="340" y1="240" x2="340" y2="758" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCDCDC"/>
+    </linearGradient>
+
+    <linearGradient id="tintedBars" x1="620" y1="278" x2="620" y2="722" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EBEBEB"/>
+      <stop offset="100%" stop-color="#B8B8B8"/>
+    </linearGradient>
+
+    <filter id="tintedGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+
+    <path id="slashShapeTinted" d="M 396 240 L 462 240 Q 484 240 477 261 L 321 737 Q 314 758 292 758 L 226 758 Q 204 758 211 737 L 367 261 Q 374 240 396 240 Z"/>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#tintedBg)"/>
+  <rect x="108" y="108" width="808" height="808" rx="176" fill="url(#tintedDish)" stroke="url(#tintedRim)" stroke-width="5"/>
+
+  <!-- Soft luminance bloom -->
+  <use href="#slashShapeTinted" fill="#FFFFFF" opacity="0.28" filter="url(#tintedGlow)"/>
+  <g fill="#E0E0E0" opacity="0.20" filter="url(#tintedGlow)">
+    <rect x="504" y="386" width="76" height="226" rx="38"/>
+    <rect x="620" y="278" width="76" height="442" rx="38"/>
+    <rect x="736" y="406" width="76" height="186" rx="38"/>
+  </g>
+
+  <!-- Crisp full-luminance "/" and light-silver voice bars -->
+  <use href="#slashShapeTinted" fill="url(#tintedSlash)"/>
+  <g fill="url(#tintedBars)">
+    <rect x="504" y="386" width="76" height="226" rx="38"/>
+    <rect x="620" y="278" width="76" height="442" rx="38"/>
+    <rect x="736" y="406" width="76" height="186" rx="38"/>
+  </g>
+
+  <rect x="444" y="820" width="136" height="14" rx="7" fill="#6E6E6E" fill-opacity="0.55"/>
+</svg>
