@@ -1,0 +1,136 @@
+"""Announce the receiver on the local network so the phone finds it by name.
+
+The receiver answers to `vft-<id>.local` over multicast DNS (DNS-SD service type
+`_voice-term._tcp`). The phone resolves that name each time it connects, so a changed
+IP address needs no re-pairing. The pure-Python `zeroconf` library does the announcing,
+so no avahi or Bonjour install is needed. A dedicated name (not the machine's own
+hostname) avoids clashing with avahi, systemd-resolved or macOS Bonjour.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+import ipaddress
+import logging
+import socket
+import threading
+from typing import Any
+
+import ifaddr
+from zeroconf import IPVersion, ServiceInfo, Zeroconf
+
+from voice_for_terminal.tls import TlsIdentity
+
+
+logger = logging.getLogger(__name__)
+
+SERVICE_TYPE = "_voice-term._tcp.local."
+ADDRESS_POLL_SECONDS = 30.0
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and carrier-grade NAT
+_VIRTUAL_PREFIXES = ("docker", "br-", "veth", "virbr", "tailscale", "tun", "tap", "wg", "zt", "utun")
+
+
+def lan_addresses(adapters: Iterable[Any]) -> list[str]:
+    """IPv4 addresses of real LAN interfaces: no loopback, link-local, VPN or container ones."""
+    found: set[str] = set()
+    for adapter in adapters:
+        if adapter.nice_name.lower().startswith(_VIRTUAL_PREFIXES):
+            continue
+        for ip in adapter.ips:
+            if not ip.is_IPv4:
+                continue
+            address = ipaddress.IPv4Address(ip.ip)
+            if address.is_loopback or address.is_link_local or address in _CGNAT:
+                continue
+            found.add(str(address))
+    return sorted(found)
+
+
+class LanAdvertiser:
+    """Registers the receiver with mDNS and keeps the announced addresses current."""
+
+    def __init__(
+        self,
+        identity: TlsIdentity,
+        port: int,
+        *,
+        zeroconf_factory: Callable[[], Any] = lambda: Zeroconf(ip_version=IPVersion.V4Only),
+        adapters: Callable[[], Iterable[Any]] = ifaddr.get_adapters,
+        poll_seconds: float = ADDRESS_POLL_SECONDS,
+    ) -> None:
+        self._identity = identity
+        self._port = port
+        self._zeroconf_factory = zeroconf_factory
+        self._adapters = adapters
+        self._poll_seconds = poll_seconds
+        self._zeroconf: Any = None
+        self._info: ServiceInfo | None = None
+        self._announced: list[str] = []
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _service_info(self, addresses: list[str]) -> ServiceInfo:
+        label = self._identity.hostname.removesuffix(".local")
+        return ServiceInfo(
+            SERVICE_TYPE,
+            f"{label}.{SERVICE_TYPE}",
+            port=self._port,
+            addresses=[socket.inet_aton(address) for address in addresses],
+            server=f"{self._identity.hostname}.",
+            properties={"v": "2", "fp": self._identity.fingerprint},
+        )
+
+    def sync(self) -> None:
+        """Announce the current LAN addresses; re-announce when they changed."""
+        addresses = lan_addresses(self._adapters())
+        if addresses == self._announced:
+            return
+        if self._zeroconf is None:
+            self._zeroconf = self._zeroconf_factory()
+        if self._info is not None:
+            self._zeroconf.unregister_service(self._info)
+            self._info = None
+        if addresses:
+            self._info = self._service_info(addresses)
+            self._zeroconf.register_service(self._info)
+            logger.info(
+                "Announced %s on the local network (%s, port %d)",
+                self._identity.hostname,
+                ", ".join(addresses),
+                self._port,
+            )
+        else:
+            logger.warning("No local network address found; not announcing the receiver")
+        self._announced = addresses
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._poll_seconds):
+            try:
+                self.sync()
+            except Exception:
+                logger.exception("Updating the local network announcement failed")
+
+    def start(self) -> None:
+        """Announce now and keep following address changes. Failure is logged, not raised."""
+        try:
+            self.sync()
+        except Exception:
+            logger.exception(
+                "Could not announce the receiver on the local network; "
+                "phones will not find it by name"
+            )
+        self._thread = threading.Thread(target=self._run, name="lan-advertiser", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+        if self._zeroconf is not None:
+            try:
+                if self._info is not None:
+                    self._zeroconf.unregister_service(self._info)
+                self._zeroconf.close()
+            except Exception:
+                logger.exception("Stopping the local network announcement failed")
+            self._zeroconf = None

@@ -1,0 +1,97 @@
+{
+  "description": "Pairing QR payloads shared by the laptop tests (laptop/tests/test_pair.py) and the iOS tests (PairingRequestTests). All values are made up. Valid v2 entries carry the arguments that build exactly this text.",
+  "valid": [
+    {
+      "name": "v2 same Wi-Fi only",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\"}",
+      "build": {
+        "host": "vft-1a2b3c4d.local",
+        "port": 8766,
+        "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "token": "test-token-0001",
+        "tailscale_url": null
+      },
+      "expected": {
+        "version": 2,
+        "localHost": "vft-1a2b3c4d.local",
+        "localPort": 8766,
+        "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "tailscaleURL": null,
+        "token": "test-token-0001"
+      }
+    },
+    {
+      "name": "v2 same Wi-Fi plus Tailscale",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\",\"ts\":\"https://laptop.example.ts.net\"}",
+      "build": {
+        "host": "vft-1a2b3c4d.local",
+        "port": 8766,
+        "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "token": "test-token-0001",
+        "tailscale_url": "https://laptop.example.ts.net"
+      },
+      "expected": {
+        "version": 2,
+        "localHost": "vft-1a2b3c4d.local",
+        "localPort": 8766,
+        "fingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "tailscaleURL": "https://laptop.example.ts.net",
+        "token": "test-token-0001"
+      }
+    },
+    {
+      "name": "v1 Tailscale only (still accepted by the app)",
+      "code": "{\"v\":1,\"url\":\"https://laptop.example.ts.net\",\"token\":\"test-token-0001\"}",
+      "expected": {
+        "version": 1,
+        "localHost": null,
+        "localPort": null,
+        "fingerprint": null,
+        "tailscaleURL": "https://laptop.example.ts.net",
+        "token": "test-token-0001"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "v2 without fingerprint",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "v2 fingerprint too short",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"0123abcd\",\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "v2 fingerprint not hex",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"zz23456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "v2 host is not a plain local name",
+      "code": "{\"v\":2,\"host\":\"evil.example.com/path\",\"port\":8766,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "v2 port out of range",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":70000,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "v2 empty token",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"  \"}"
+    },
+    {
+      "name": "v2 Tailscale URL over plain http",
+      "code": "{\"v\":2,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\",\"ts\":\"http://laptop.example.ts.net\"}"
+    },
+    {
+      "name": "unknown version",
+      "code": "{\"v\":3,\"host\":\"vft-1a2b3c4d.local\",\"port\":8766,\"fp\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "v1 with plain http url",
+      "code": "{\"v\":1,\"url\":\"http://laptop.example.ts.net\",\"token\":\"test-token-0001\"}"
+    },
+    {
+      "name": "not JSON",
+      "code": "https://example.com"
+    }
+  ]
+}

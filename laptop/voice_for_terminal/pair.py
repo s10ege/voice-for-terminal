@@ -13,19 +13,37 @@ from typing import Callable, TextIO
 import segno
 
 from voice_for_terminal.config import ConfigError, load_config
+from voice_for_terminal.tls import load_identity
 
 
 class PairError(RuntimeError):
-    """Raised when pairing configuration or Tailscale HTTPS URL cannot be resolved."""
+    """Raised when pairing configuration or the Tailscale HTTPS URL cannot be resolved."""
 
 
-def build_pairing_payload(base_url: str, token: str) -> str:
-    """Build the shared /voice for terminal QR pairing payload.
+def build_pairing_payload(
+    *,
+    host: str,
+    port: int,
+    fingerprint: str,
+    token: str,
+    tailscale_url: str | None = None,
+) -> str:
+    """Build the shared /voice for terminal QR pairing payload (version 2).
 
     Contract (compact JSON text, scanned by the app's in-app "Scan pairing code" scanner):
-      {"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"<bearer token>"}
+      {"v":2,"host":"vft-1a2b3c4d.local","port":8766,"fp":"<sha256 hex>","token":"<bearer token>"}
+    with an optional "ts":"https://<laptop>.<tailnet>.ts.net" when Tailscale serve is set up.
     """
-    return json.dumps({"v": 1, "url": base_url, "token": token}, separators=(",", ":"))
+    payload: dict[str, object] = {
+        "v": 2,
+        "host": host,
+        "port": port,
+        "fp": fingerprint,
+        "token": token,
+    }
+    if tailscale_url:
+        payload["ts"] = tailscale_url
+    return json.dumps(payload, separators=(",", ":"))
 
 
 def format_local_target(host: str, port: int) -> str:
@@ -134,25 +152,50 @@ def main(
     try:
         config = load_config(config_path=args.config)
         config.validate_for_server()
-        base_url = discover_url(host=config.host, port=config.port)
-        pairing_payload = build_pairing_payload(base_url, config.token)
+        identity = load_identity(config.tls_dir)
+        if identity is None:
+            raise PairError(
+                f"No receiver certificate found in {config.tls_dir}. "
+                "Re-run the installer, or start the receiver once to create it."
+            )
+        try:
+            tailscale_url: str | None = discover_url(host=config.host, port=config.port)
+        except PairError:
+            tailscale_url = None
+        pairing_payload = build_pairing_payload(
+            host=identity.hostname,
+            port=config.lan_port,
+            fingerprint=identity.fingerprint,
+            token=config.token,
+            tailscale_url=tailscale_url,
+        )
         qr_text = render_terminal_qr(pairing_payload)
     except (ConfigError, PairError) as exc:
         print(f"Error: {exc}", file=err)
         return 1
 
     print(
-        'To pair, open /voice for terminal on your iPhone, tap "Scan pairing code", scan this QR code, and confirm:',
+        'To pair, connect your iPhone to the same Wi-Fi as this computer, open /voice for terminal, '
+        'tap "Scan pairing code", scan this QR code, and confirm:',
         file=out,
     )
     print(file=out)
     print(qr_text, end="", file=out)
-    print(f"Receiver URL: {base_url}", file=out)
+    print(f"Receiver on this Wi-Fi: https://{identity.hostname}:{config.lan_port}", file=out)
+    print(f"Certificate fingerprint (SHA-256): {identity.fingerprint}", file=out)
+    if tailscale_url:
+        print(f"Receiver over Tailscale (for use away from this Wi-Fi): {tailscale_url}", file=out)
+    else:
+        print(
+            "Tailscale: not set up (optional, only needed away from this Wi-Fi or on networks "
+            "that block devices from reaching each other).",
+            file=out,
+        )
     if args.show_token:
         print(f"Bearer token: {config.token}", file=out)
     else:
         print(
-            "Bearer token: (hidden; run 'voice-for-terminal-pair --show-token' for manual entry)",
+            "Bearer token: (hidden; run 'voice-for-terminal-pair --show-token' to show it)",
             file=out,
         )
     return 0

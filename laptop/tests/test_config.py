@@ -121,3 +121,38 @@ def test_validate_for_notify_requires_http_url() -> None:
         ntfy_topic_url="https://ntfy.sh/test-topic",
         ntfy_click_url="shortcuts://run-shortcut?name=Yaz%C4%B1",
     ).validate_for_notify()
+
+
+def test_lan_port_defaults_to_8766_and_certificate_dir_sits_next_to_the_config(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('token = "t"\n', encoding="utf-8")
+
+    cfg = load_config(config_path=cfg_file)
+
+    assert cfg.lan_port == 8766
+    assert cfg.tls_dir == tmp_path / "tls"
+
+
+def test_lan_port_is_configurable(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('token = "t"\nlan_port = 9443\n', encoding="utf-8")
+
+    assert load_config(config_path=cfg_file).lan_port == 9443
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "example.com"])
+def test_plain_http_host_must_be_loopback(host: str) -> None:
+    with pytest.raises(ConfigError, match="loopback"):
+        Config(token="t", host=host).validate_for_server()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1", "localhost"])
+def test_loopback_hosts_are_accepted(host: str) -> None:
+    Config(token="t", host=host).validate_for_server()
+
+
+def test_lan_port_must_be_valid_and_differ_from_the_plain_port() -> None:
+    with pytest.raises(ConfigError, match="lan_port"):
+        Config(token="t", lan_port=0).validate_for_server()
+    with pytest.raises(ConfigError, match="lan_port must differ"):
+        Config(token="t", port=9000, lan_port=9000).validate_for_server()

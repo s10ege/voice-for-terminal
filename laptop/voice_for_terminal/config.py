@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import ipaddress
 from pathlib import Path
 import tomllib
 from typing import Mapping
@@ -11,6 +12,7 @@ from typing import Mapping
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "voice-for-terminal" / "config.toml"
 VALID_DEVICES = frozenset({"auto", "cuda", "cpu"})
 VALID_ENGINES = frozenset({"auto", "faster-whisper"})
+DEFAULT_LAN_PORT = 8766
 
 
 class ConfigError(ValueError):
@@ -24,6 +26,7 @@ class Config:
     token: str = ""
     host: str = "127.0.0.1"
     port: int = 8765
+    lan_port: int = DEFAULT_LAN_PORT
     engine: str = "auto"
     model: str = ""
     device: str = "auto"
@@ -34,14 +37,29 @@ class Config:
     ntfy_topic_url: str = ""
     ntfy_token: str = ""
     ntfy_click_url: str = ""
+    config_dir: Path = field(default_factory=lambda: DEFAULT_CONFIG_PATH.parent)
+
+    @property
+    def tls_dir(self) -> Path:
+        """Directory holding the receiver's self-signed certificate and private key."""
+        return self.config_dir / "tls"
 
     def validate_for_server(self) -> None:
         if not self.token.strip():
             raise ConfigError(
                 "Bearer token is required. Set `token` in ~/.config/voice-for-terminal/config.toml."
             )
-        if not (1 <= self.port <= 65535):
-            raise ConfigError(f"port must be between 1 and 65535, got {self.port}")
+        if not _is_loopback(self.host):
+            raise ConfigError(
+                f"host must be a loopback address (127.0.0.1 or ::1), got {self.host!r}. "
+                "Plain HTTP is for localhost only; phones on your network connect to the "
+                "HTTPS receiver on lan_port."
+            )
+        for key, value in (("port", self.port), ("lan_port", self.lan_port)):
+            if not (1 <= value <= 65535):
+                raise ConfigError(f"{key} must be between 1 and 65535, got {value}")
+        if self.lan_port == self.port:
+            raise ConfigError("lan_port must differ from port")
         self.validate_engine()
 
     def validate_engine(self) -> None:
@@ -71,6 +89,15 @@ class Config:
                 "ntfy_click_url must contain only ASCII characters; percent-encode the rest "
                 f"(for example \"Yazı\" as \"Yaz%C4%B1\"), got {click_url!r}"
             )
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _require_type(data: Mapping[str, object], key: str, expected: type, default: object) -> object:
@@ -109,6 +136,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         token=str(_require_type(raw, "token", str, "")),
         host=str(_require_type(raw, "host", str, "127.0.0.1")),
         port=int(_require_type(raw, "port", int, 8765)),
+        lan_port=int(_require_type(raw, "lan_port", int, DEFAULT_LAN_PORT)),
         engine=str(_require_type(raw, "engine", str, "auto")),
         model=str(_require_type(raw, model_key, str, "")),
         device=str(_require_type(raw, "device", str, "auto")),
@@ -119,6 +147,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         ntfy_topic_url=str(_require_type(raw, "ntfy_topic_url", str, "")),
         ntfy_token=str(_require_type(raw, "ntfy_token", str, "")),
         ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, "")),
+        config_dir=path.parent,
     )
 
     if cfg.model.startswith("~"):

@@ -2,7 +2,7 @@
 
 Say and read in your terminal
 
-Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over Tailscale.
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
@@ -27,7 +27,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 /voice for terminal works *within* iOS's documented lock-screen capabilities instead of fighting them:
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
-2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over Tailscale HTTPS and updates/dismisses the Lock Screen Live Activity.
+2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
 3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voice-for-terminal://dictate"`, tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The Receiver makes the Transcript locally with Whisper `large-v3-turbo` (mixed Turkish + English) and pastes it as UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
@@ -50,18 +50,21 @@ flowchart LR
     NTFY -. "Chime cue only (never starts mic)" .-> AB
     NTFY -. "Optional tap link (ntfy_click_url)" .-> DL
 
-    subgraph Tailnet["Tailscale WireGuard Mesh"]
+    subgraph Tailnet["Optional: Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
     end
 
     subgraph Laptop["Linux Laptop (Wayland / Hyprland)"]
+        LAN["HTTPS on the Wi-Fi (self-signed, pinned, :8766)"]
         SRV["Receiver (voice-for-terminal-server, 127.0.0.1:8765)"]
         WH["faster-whisper large-v3-turbo (CUDA INT8)"]
         PASTE["omarchy-clipboard-paste-text --universal / wl-copy + wtype"]
         WIN["Focused Window (Claude Code / Terminal / Editor)"]
     end
 
-    REC -- "POST /dictate (Bearer token, audio/mp4)" --> TS
+    REC -- "POST /dictate (Bearer token, audio/mp4), same Wi-Fi" --> LAN
+    REC -. "Away from Wi-Fi (optional)" .-> TS
+    LAN --> SRV
     TS --> SRV
     SRV --> WH
     WH --> SRV
@@ -89,6 +92,38 @@ Error status codes on `POST /dictate`:
 - `400` - Empty body, missing/invalid `Content-Length`, undecodable audio payload, or an `X-Voice-For-Terminal-Language` header other than `tr` or `en`.
 - `413` - Request body exceeds the 25 MB limit.
 - `503` - Whisper model initialization failed, or the Transcript could not be made.
+
+#### Listeners
+
+| Listener | Address | Used for |
+| --- | --- | --- |
+| Plain HTTP | `127.0.0.1:8765` (`host`, `port`) | This laptop only: health checks and `tailscale serve`. Never reachable from the network. |
+| HTTPS | `0.0.0.0:8766` (`lan_port`) | Your phone on the same Wi-Fi. TLS uses a self-signed certificate that the installer creates once per laptop. `POST /dictate` still needs the bearer token. |
+
+The receiver announces the HTTPS listener with mDNS / DNS-SD (pure Python, no avahi needed) as service type `_voice-term._tcp.local.`. The service is named `vft-<id>`, where `<id>` is 8 hex characters derived from the certificate's public key, so its host name is `vft-<id>.local`. The TXT record carries `v=2` and the certificate fingerprint `fp`. The phone resolves that name every time it connects, so a changed IP address needs no new pairing.
+
+#### Pairing Payload
+
+`voice-for-terminal-pair` prints a QR code holding one compact JSON object, and the iOS app's **Scan pairing code** reads it. Version 2 (written by this release):
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `v` | number | Payload version, `2`. |
+| `host` | string | The laptop's mDNS name, for example `vft-1a2b3c4d.local`. Must end in `.local`. |
+| `port` | number | HTTPS port, `1` to `65535` (default `8766`). |
+| `fp` | string | Lowercase hex SHA-256 of the laptop's DER certificate (64 characters). The app trusts only a certificate with exactly this fingerprint. |
+| `token` | string | Bearer token for `POST /dictate`. |
+| `ts` | string, optional | The `https://` URL from `tailscale serve`. Present only when Tailscale serve is set up. |
+
+Example (all values are made up):
+
+```json
+{"v":2,"host":"vft-1a2b3c4d.local","port":8766,"fp":"abababababababababababababababababababababababababababababababab","token":"example-token","ts":"https://laptop.example.ts.net"}
+```
+
+Version 1 (`{"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"..."}`, Tailscale only) is still accepted by the app. Anything else, including a missing or malformed field, is rejected as a whole. The laptop tests and the iOS tests both run against the same examples in [`docs/pairing-payload-examples.json`](docs/pairing-payload-examples.json).
+
+How the app connects: it tries the same-Wi-Fi address first and rejects any certificate other than the paired one, with no fallback to plain HTTP or to system trust. If it cannot reach the laptop that way and a `ts` URL was paired, it uses Tailscale. It moves on only when the laptop cannot be reached. A laptop that answers with an error (for example `401`) is never retried elsewhere.
 
 ---
 
@@ -163,15 +198,19 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 
 The installer automates the manual steps below:
 
-- Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
+- Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, and a Wayland paste tool) and prints a clear fix if anything is missing. Tailscale is not required.
 - Installs or upgrades the Receiver into `~/.local/share/voice-for-terminal`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
-- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, fronts the configured Receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, and runs `voice-for-terminal-pair` to show the Pairing QR code and HTTPS URL in the terminal.
+- Creates the laptop's own TLS certificate once (EC P-256, valid 10 years) in `~/.config/voice-for-terminal/tls/`. The key is `chmod 600` in a `chmod 700` directory. Re-running the installer reuses the certificate, so already paired phones keep working.
+- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits for `/health`.
+- If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never runs `sudo` without asking. When it cannot ask (no terminal) or the firewall is not `ufw`, it prints the exact commands instead.
+- Runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, then runs `voice-for-terminal-pair` to show the Pairing QR code in the terminal.
+- **Optional Tailscale:** only when Tailscale is installed and signed in, it also fronts the configured Receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission) and puts the resulting HTTPS URL in the Pairing QR code. If Tailscale is missing or the step fails, the installer says so and Pairing covers your Wi-Fi only.
 - Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
 
-`voice-for-terminal-pair` reads `tailscale serve status --json`, including foreground routes. It requires an HTTPS `/` handler whose proxy exactly matches the configured Receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers prevent Pairing on that HTTPS origin, even if they point to the same Receiver. Inspect those handlers before changing them; `voice-for-terminal-pair` emits no QR code or token unless it finds a qualifying route.
+`voice-for-terminal-pair` always includes the Wi-Fi address and certificate fingerprint. It adds the Tailscale URL only when `tailscale serve status --json` (including foreground routes) shows an HTTPS `/` handler whose proxy exactly matches the configured Receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers keep Tailscale out of the Pairing QR code, even if they point to the same Receiver; inspect those handlers before changing them. Without a qualifying route, Pairing still works for your Wi-Fi and prints that Tailscale is not set up.
 
-To pair, open /voice for terminal on your iPhone, tap **Scan Pairing Code**, scan the Pairing QR code in the terminal, and confirm to save the Receiver URL and bearer token. To pair another iPhone later, run:
+To pair, connect your iPhone to the same Wi-Fi as the laptop, open /voice for terminal, tap **Scan Pairing Code**, scan the Pairing QR code in the terminal, and confirm to save the Receiver address and bearer token. The first time the app connects, iOS asks to find devices on your local network; tap **Allow**. To pair another iPhone later, run:
 
 ```bash
 ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair
@@ -187,7 +226,7 @@ To print the raw bearer token in plain text for manual entry, pass `--show-token
 
 ### Uninstall
 
-Check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+If you set up the optional Tailscale route, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
 Stop and remove the systemd user service, remove the verified Receiver route, and remove the install directory:
 
@@ -195,11 +234,13 @@ Stop and remove the systemd user service, remove the verified Receiver route, an
 systemctl --user disable --now voice-for-terminal.service
 rm -f ~/.config/systemd/user/voice-for-terminal.service
 systemctl --user daemon-reload
-tailscale serve --https=443 --set-path=/ off
+tailscale serve --https=443 --set-path=/ off   # skip if you never used Tailscale
 rm -rf ~/.local/share/voice-for-terminal
 ```
 
-Optionally, also remove your config and bearer token:
+If the installer opened a `ufw` rule for the Wi-Fi port, list it with `sudo ufw status numbered` and remove the rule commented `voice-for-terminal` (`sudo ufw delete <number>`).
+
+Optionally, also remove your config, certificate, and bearer token:
 
 ```bash
 rm -rf ~/.config/voice-for-terminal
@@ -208,7 +249,8 @@ rm -rf ~/.config/voice-for-terminal
 ### Prerequisites
 
 - Python 3.11+ (3.12 recommended) and [`uv`](https://docs.astral.sh/uv/) (or `pip` + `venv`)
-- Tailscale installed and signed in on both laptop and iPhone, with **HTTPS Certificates** enabled in the Tailscale Admin Console (DNS tab)
+- iPhone and laptop on the same Wi-Fi (the default way to connect)
+- Optional: Tailscale installed and signed in on both laptop and iPhone, with **HTTPS Certificates** enabled in the Tailscale Admin Console (DNS tab), for dictating away from that Wi-Fi or on networks that stop devices from reaching each other (guest and public Wi-Fi often do)
 - Wayland paste tools: `omarchy-clipboard-paste-text` (built into Omarchy) **or** `wl-copy` (`wl-clipboard`) + `wtype`
 - Optional for GPU acceleration: NVIDIA driver (`libcuda.so.1`); CUDA runtime libraries (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) are installed inside the virtualenv with no system CUDA toolkit required.
 
@@ -248,7 +290,8 @@ openssl rand -hex 32
 Key settings in `~/.config/voice-for-terminal/config.toml`:
 
 - `token` - Shared bearer token matching the iPhone app settings.
-- `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
+- `host` / `port` - Plain HTTP listener. Defaults to `127.0.0.1:8765`; `host` must stay a loopback address, so only this laptop (and `tailscale serve`) reaches it.
+- `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
 - `engine` - `"auto"` picks the speech engine for this computer, or set `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on an NVIDIA GPU, the smaller `small` on the processor), or set a `faster-whisper` model name (auto-downloaded on first run) or a local CTranslate2 model directory path. Older configs may call this `model_path`.
 - `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`).
@@ -257,15 +300,37 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
 - `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voice-for-terminal://dictate"` to open the /voice for terminal iOS app and start a Dictation. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
-#### 3. Expose Over Tailscale HTTPS
+#### 3. Create the Certificate and Open the Wi-Fi Port
 
-Front the localhost Receiver with `tailscale serve` so iOS App Transport Security gets a valid Let's Encrypt certificate with zero ATS exceptions:
+Create the laptop's own certificate (the service also does this on first start, and it is reused afterwards):
+
+```bash
+~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.tls
+```
+
+If a firewall blocks the Wi-Fi port, check it and (after you confirm at the prompt) let the private ranges in:
+
+```bash
+~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.firewall
+```
+
+On `ufw` the equivalent manual commands are:
+
+```bash
+for range in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+  sudo ufw allow from "$range" to any port 8766 proto tcp comment voice-for-terminal
+done
+```
+
+Pair your iPhone with `voice-for-terminal-pair` as described in [Quick Install](#quick-install).
+
+**Optional: Tailscale HTTPS.** To dictate away from your Wi-Fi, front the localhost Receiver with `tailscale serve` so iOS App Transport Security gets a valid Let's Encrypt certificate with zero ATS exceptions:
 
 ```bash
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Pair your iPhone using the command and route requirements in [Quick Install](#quick-install). Or check the resulting HTTPS URL with `tailscale serve status --json`, enter that base URL and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
+Then run `voice-for-terminal-pair` again so the pairing code includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 
@@ -344,7 +409,7 @@ Try a full Dictation directly on the laptop without an iPhone app installed yet.
 The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voice-for-terminal://dictate` for notification taps, scans the Receiver's Pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
-- Pairing the iPhone by scanning the Receiver's Pairing QR code, or by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually
+- Pairing the iPhone on the same Wi-Fi by scanning the Receiver's Pairing QR code (or, for Tailscale only, by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually)
 - Setting up a Trigger on the **Action Button**, **Lock Screen**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so a Dictation can start without unlocking
 
@@ -356,11 +421,12 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 
 ## Privacy & Security
 
-- **Audio never leaves your tailnet:** Clips travel directly from your iPhone to your Receiver over WireGuard-encrypted Tailscale HTTPS (`tailscale serve`) and are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk.
+- **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
-- **Defense in depth:** Even inside your private tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header, rejects payloads over 25 MB, and binds to `127.0.0.1` by default.
+- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
+- **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
-- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`).
+- **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).
 - **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 
 ---

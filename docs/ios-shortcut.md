@@ -1,6 +1,6 @@
 # /voice for terminal iOS Shortcut (Instant Free Client)
 
-Use Apple's built-in **Shortcuts** app as a /voice for terminal iPhone client with no Apple Developer account, Xcode, TestFlight, or sideloading required. It works on any iPhone (including models without an Action Button) and talks directly to the same `POST /dictate` endpoint on your laptop over Tailscale HTTPS.
+Use Apple's built-in **Shortcuts** app as a /voice for terminal iPhone client with no Apple Developer account, Xcode, TestFlight, or sideloading required. It works on any iPhone (including models without an Action Button) and talks directly to the same `POST /dictate` endpoint on your laptop over Tailscale HTTPS. The Shortcut cannot pin the laptop's Wi-Fi certificate, so it needs the optional Tailscale route; for the same-Wi-Fi default, use the app.
 
 ## Quick Install (iCloud Share Link)
 

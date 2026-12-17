@@ -4,13 +4,22 @@ struct SetupGuideView: View {
     var body: some View {
         List {
             Section {
-                GuideStepRow(number: 1, text: "On your computer, run voice-for-terminal-pair to show the pairing QR code.")
-                GuideStepRow(number: 2, text: "In /voice for terminal, tap Scan Pairing Code and point the camera at the code.")
-                GuideStepRow(number: 3, text: "Check the Receiver address, then tap Save & Test.")
+                GuideStepRow(number: 1, text: "Connect your iPhone to the same Wi-Fi as your computer.")
+                GuideStepRow(number: 2, text: "On your computer, run voice-for-terminal-pair to show the pairing QR code.")
+                GuideStepRow(number: 3, text: "In /voice for terminal, tap Scan Pairing Code and point the camera at the code.")
+                GuideStepRow(number: 4, text: "Tap Save & Test. When iOS asks to find devices on your local network, tap Allow.")
             } header: {
                 Label("Pair with Your Receiver", systemImage: "qrcode.viewfinder")
             } footer: {
-                Text("Can't scan? Enter your Receiver's https:// URL and bearer token manually under Receiver.")
+                Text("The same Wi-Fi is all you need. Your Receiver is found by name, so a changed IP address needs no new pairing.")
+            }
+
+            Section {
+                Text("Tailscale is optional. Use it to dictate away from your Wi-Fi, or on a network that blocks devices from reaching each other. Set up Tailscale on your computer and iPhone, re-run the installer on your computer, and scan the new pairing code. You can also enter your Receiver's Tailscale https:// URL and bearer token manually under Receiver.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Label("Away from Your Wi-Fi (Optional)", systemImage: "network")
             }
 
             Section {
