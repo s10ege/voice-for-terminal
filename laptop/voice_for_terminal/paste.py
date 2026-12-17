@@ -1,17 +1,35 @@
-"""Wayland text paste helpers that never press Enter."""
+"""Text paste helpers for Wayland and Windows that never press Enter."""
 
 from __future__ import annotations
 
+import functools
 import re
 import shutil
 import subprocess
+import sys
+import threading
 import time
-from typing import Callable
+from typing import Callable, Protocol, Sequence
+
+from voice_for_terminal.win32 import VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V, Foreground, Win32Desktop
 
 
 OMARCHY_PASTE_CMD = "omarchy-clipboard-paste-text"
 _CLIPBOARD_SETTLE_SECONDS = 0.15
 _PASTE_TIMEOUT_SECONDS = 5.0
+
+# Most Windows apps and terminals paste with Ctrl+V. mintty (Git Bash) does not by default.
+_CTRL_V = (VK_CONTROL, VK_V)
+_SHIFT_INSERT = (VK_SHIFT, VK_INSERT)
+_SHIFT_INSERT_PROGRAMS = {"mintty.exe"}
+# Requests run on separate threads, and two pastes must not interleave clipboard and keys.
+_windows_paste_lock = threading.Lock()
+
+
+class WindowsDesktop(Protocol):
+    def set_clipboard_text(self, text: str) -> None: ...
+    def foreground(self) -> Foreground: ...
+    def send_chord(self, keys: Sequence[int]) -> None: ...
 
 
 class PasteError(RuntimeError):
@@ -38,17 +56,23 @@ def paste_text(
     which: Callable[[str], str | None] = shutil.which,
     run: Callable[..., object] = subprocess.run,
     sleep: Callable[[float], None] = time.sleep,
+    platform: str = sys.platform,
+    desktop: WindowsDesktop | None = None,
 ) -> str:
-    """Paste text into the currently focused Wayland window without pressing Enter.
+    """Paste text into the currently focused window without pressing Enter.
 
-    Prefers `omarchy-clipboard-paste-text --universal` when available (which sends
-    Ctrl+Shift+V to terminals and Ctrl+V elsewhere). Falls back to copying UTF-8 text
-    into both the clipboard and primary selections with `wl-copy` and triggering
-    Shift+Insert via `wtype`.
+    On Windows, copies the text to the clipboard and sends Ctrl+V (Shift+Insert for
+    mintty). Otherwise assumes Wayland: prefers `omarchy-clipboard-paste-text --universal`
+    when available (which sends Ctrl+Shift+V to terminals and Ctrl+V elsewhere), and
+    falls back to copying UTF-8 text into both the clipboard and primary selections
+    with `wl-copy` and triggering Shift+Insert via `wtype`.
     """
     cleaned = sanitize_for_paste(text)
     if not cleaned:
         return "noop"
+
+    if platform == "win32":
+        return _paste_windows(cleaned, desktop or _real_desktop())
 
     backend = select_paste_backend(which)
 
@@ -99,3 +123,28 @@ def paste_text(
         "No supported paste tool found on PATH "
         f"(expected {OMARCHY_PASTE_CMD} or wl-copy + wtype)"
     )
+
+
+@functools.cache
+def _real_desktop() -> WindowsDesktop:
+    return Win32Desktop()
+
+
+def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
+    """Put the Transcript on the clipboard and paste it into the focused window.
+
+    The Transcript stays on the clipboard so it can be pasted again by hand.
+    """
+    try:
+        with _windows_paste_lock:
+            focused = desktop.foreground()
+            if not focused.handle:
+                raise PasteError("Windows paste failed: no window has focus")
+            desktop.set_clipboard_text(cleaned)
+            if desktop.foreground() != focused:
+                raise PasteError("Windows paste cancelled: focus moved to another window")
+            chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
+            desktop.send_chord(chord)
+    except OSError as exc:
+        raise PasteError(f"Windows paste failed: {exc}") from exc
+    return "windows"

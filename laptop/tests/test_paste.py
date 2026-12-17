@@ -52,7 +52,7 @@ def test_paste_uses_omarchy_universal_without_enter() -> None:
         calls.append((cmd, kwargs))
 
     bins = {OMARCHY_PASTE_CMD: "/usr/bin/omarchy-clipboard-paste-text"}
-    backend = paste_text("Merhaba\nworld\n", which=bins.get, run=fake_run, sleep=lambda _: None)
+    backend = paste_text("Merhaba\nworld\n", which=bins.get, run=fake_run, sleep=lambda _: None, platform="linux")
 
     assert backend == "omarchy"
     assert len(calls) == 1
@@ -76,6 +76,7 @@ def test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert() ->
         which=bins.get,
         run=fake_run,
         sleep=sleeps.append,
+        platform="linux",
     )
 
     assert backend == "wayland"
@@ -97,13 +98,13 @@ def test_paste_noop_on_whitespace_only() -> None:
         nonlocal called
         called = True
 
-    assert paste_text("   \n\r\t ", which={}.get, run=fake_run) == "noop"
+    assert paste_text("   \n\r\t ", which={}.get, run=fake_run, platform="linux") == "noop"
     assert not called
 
 
 def test_paste_raises_when_no_backend() -> None:
     with pytest.raises(PasteError, match="No supported paste tool"):
-        paste_text("hello", which={}.get)
+        paste_text("hello", which={}.get, platform="linux")
 
 
 def test_paste_wraps_subprocess_failure() -> None:
@@ -112,4 +113,4 @@ def test_paste_wraps_subprocess_failure() -> None:
 
     bins = {OMARCHY_PASTE_CMD: "/usr/bin/omarchy-clipboard-paste-text"}
     with pytest.raises(PasteError, match="omarchy universal paste failed"):
-        paste_text("hello", which=bins.get, run=failing_run)
+        paste_text("hello", which=bins.get, run=failing_run, platform="linux")
