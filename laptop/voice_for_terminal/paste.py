@@ -137,12 +137,8 @@ def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
     """
     try:
         with _windows_paste_lock:
-            focused = desktop.foreground()
-            if not focused.handle:
-                raise PasteError("Windows paste failed: no window has focus")
             desktop.set_clipboard_text(cleaned)
-            if desktop.foreground() != focused:
-                raise PasteError("Windows paste cancelled: focus moved to another window")
+            focused = desktop.foreground()
             chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
             desktop.send_chord(chord)
     except OSError as exc:

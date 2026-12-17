@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import ntpath
 import sys
 from typing import Sequence
 
@@ -10,26 +11,35 @@ import pytest
 
 from voice_for_terminal import win32
 from voice_for_terminal.paste import PasteError, paste_text
-from voice_for_terminal.win32 import VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V, Foreground
+from voice_for_terminal.win32 import Foreground
 
+# Published Win32 values (WinUser.h virtual-key codes and SendInput flags), kept
+# independent of the code under test so a wrong constant there fails these tests.
 VK_RETURN = 0x0D
-WINDOWS_TERMINAL = Foreground(0x101, r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\wt.exe")
-MINTTY = Foreground(0x202, r"C:\Program Files\Git\usr\bin\MINTTY.EXE")
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_INSERT = 0x2D
+VK_V = 0x56
+KEYEVENTF_EXTENDEDKEY = 0x0001
+KEYEVENTF_KEYUP = 0x0002
+CF_UNICODETEXT = 13
+
+WINDOWS_TERMINAL = Foreground(r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\wt.exe")
+MINTTY = Foreground(r"C:\Program Files\Git\usr\bin\MINTTY.EXE")
 
 
 class FakeDesktop:
     """Records what a paste does, in order, with no real clipboard or keyboard."""
 
-    def __init__(self, *foregrounds: Foreground, clipboard_error: OSError | None = None) -> None:
-        self.foregrounds = list(foregrounds)
+    def __init__(self, focused: Foreground, clipboard_error: OSError | None = None) -> None:
+        self.focused = focused
         self.clipboard_error = clipboard_error
         self.actions: list[tuple[str, object]] = []
         self.clipboard: str | None = None
 
     def foreground(self) -> Foreground:
-        current = self.foregrounds.pop(0) if len(self.foregrounds) > 1 else self.foregrounds[0]
-        self.actions.append(("foreground", current))
-        return current
+        self.actions.append(("foreground", self.focused))
+        return self.focused
 
     def set_clipboard_text(self, text: str) -> None:
         if self.clipboard_error:
@@ -54,7 +64,7 @@ def test_windows_paste_copies_then_sends_ctrl_v() -> None:
     assert paste_on_windows("Merhaba dünya", desktop) == "windows"
 
     assert desktop.kinds() == ["clipboard", "chord"]
-    assert desktop.actions[1] == ("clipboard", "Merhaba dünya")
+    assert desktop.actions[0] == ("clipboard", "Merhaba dünya")
     assert desktop.actions[-1] == ("chord", (VK_CONTROL, VK_V))
 
 
@@ -68,10 +78,11 @@ def test_windows_paste_uses_shift_insert_for_mintty() -> None:
 
 
 def test_windows_paste_defaults_to_ctrl_v_when_the_program_is_unknown() -> None:
-    desktop = FakeDesktop(Foreground(0x303, ""))
+    desktop = FakeDesktop(Foreground(""))
 
     paste_on_windows("hello", desktop)
 
+    assert desktop.kinds() == ["clipboard", "chord"]
     assert desktop.actions[-1] == ("chord", (VK_CONTROL, VK_V))
 
 
@@ -93,24 +104,6 @@ def test_windows_paste_of_silence_touches_nothing() -> None:
     assert paste_on_windows(" \r\n\t ", desktop) == "noop"
 
     assert desktop.actions == []
-
-
-def test_windows_paste_without_a_focused_window_pastes_nothing() -> None:
-    desktop = FakeDesktop(Foreground(0, ""))
-
-    with pytest.raises(PasteError, match="no window has focus"):
-        paste_on_windows("hello", desktop)
-
-    assert desktop.kinds() == []
-
-
-def test_windows_paste_cancels_when_focus_moves_during_the_copy() -> None:
-    desktop = FakeDesktop(WINDOWS_TERMINAL, MINTTY)
-
-    with pytest.raises(PasteError, match="focus moved"):
-        paste_on_windows("hello", desktop)
-
-    assert "chord" not in desktop.kinds()
 
 
 def test_windows_paste_reports_a_clipboard_failure_and_sends_no_keys() -> None:
@@ -135,18 +128,18 @@ def test_key_events_press_in_order_and_release_in_reverse() -> None:
     assert win32._key_events((VK_CONTROL, VK_V)) == [
         (VK_CONTROL, 0),
         (VK_V, 0),
-        (VK_V, win32._KEYEVENTF_KEYUP),
-        (VK_CONTROL, win32._KEYEVENTF_KEYUP),
+        (VK_V, KEYEVENTF_KEYUP),
+        (VK_CONTROL, KEYEVENTF_KEYUP),
     ]
 
 
 def test_key_events_mark_insert_as_an_extended_key() -> None:
-    events = win32._key_events((VK_SHIFT, VK_INSERT))
-
-    extended = win32._KEYEVENTF_EXTENDEDKEY
-    assert (VK_INSERT, extended) in events
-    assert (VK_INSERT, extended | win32._KEYEVENTF_KEYUP) in events
-    assert (VK_SHIFT, 0) in events
+    assert win32._key_events((VK_SHIFT, VK_INSERT)) == [
+        (VK_SHIFT, 0),
+        (VK_INSERT, KEYEVENTF_EXTENDEDKEY),
+        (VK_INSERT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+        (VK_SHIFT, KEYEVENTF_KEYUP),
+    ]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="C long is 4 bytes only on Windows")
@@ -165,10 +158,11 @@ def test_real_clipboard_holds_the_transcript_after_the_copy() -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows desktop")
 def test_real_foreground_lookup_names_a_program() -> None:
-    # A CI runner may have no focused window; the lookup must still answer without raising.
+    # A CI runner may have no focused window, so an empty path is allowed; any path
+    # it does return must be a full path to an executable.
     focused = win32.Win32Desktop().foreground()
 
-    assert focused.handle == 0 or isinstance(focused.exe, str)
+    assert focused.exe == "" or (ntpath.isabs(focused.exe) and focused.exe_name.endswith(".exe"))
 
 
 def _read_clipboard() -> str:
@@ -180,7 +174,7 @@ def _read_clipboard() -> str:
     kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
     assert user32.OpenClipboard(None)
     try:
-        handle = user32.GetClipboardData(win32._CF_UNICODETEXT)
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
         pointer = kernel32.GlobalLock(handle)
         try:
             return ctypes.wstring_at(pointer)

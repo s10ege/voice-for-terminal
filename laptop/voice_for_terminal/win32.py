@@ -68,9 +68,8 @@ class _INPUT(ctypes.Structure):
 
 @dataclass(frozen=True)
 class Foreground:
-    """The focused window: its handle (0 when none) and its program's path ("" when unknown)."""
+    """The focused window's program path ("" when no window has focus or it is unknown)."""
 
-    handle: int
     exe: str
 
     @property
@@ -185,18 +184,18 @@ class Win32Desktop:
     def foreground(self) -> Foreground:
         hwnd = self._user32.GetForegroundWindow()
         if not hwnd:
-            return Foreground(0, "")
+            return Foreground("")
         pid = wintypes.DWORD()
         self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         process = self._kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
         if not process:
-            return Foreground(hwnd, "")
+            return Foreground("")
         try:
             buffer = ctypes.create_unicode_buffer(32768)
             size = wintypes.DWORD(len(buffer))
             if not self._kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
-                return Foreground(hwnd, "")
-            return Foreground(hwnd, buffer.value)
+                return Foreground("")
+            return Foreground(buffer.value)
         finally:
             self._kernel32.CloseHandle(process)
 
