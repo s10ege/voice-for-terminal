@@ -11,7 +11,19 @@ permissions:
 
 jobs:
   voice-for-terminal-test:
-    runs-on: ubuntu-latest
+    name: voice-for-terminal-test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-15
+          - windows-2022
+    env:
+      HF_HOME: ${{ github.workspace }}/.hf-cache
+      HF_HUB_DISABLE_SYMLINKS_WARNING: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -19,15 +31,29 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check Apple Silicon runner
+        if: runner.os == 'macOS'
+        run: test "$(uname -m)" = arm64
+
       - name: Lint install.sh
+        if: runner.os == 'Linux'
         run: |
           bash -n install.sh
           shellcheck -S style install.sh
+
+      - name: Cache Whisper model
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.HF_HOME }}
+          key: hf-whisper-tiny.en
 
       - name: Install laptop package and test dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e "./laptop[dev]"
 
+      - name: Run Receiver end-to-end sample Clip check (pasting off)
+        run: pytest -v laptop/tests/test_receiver_e2e.py
+
       - name: Run laptop unit tests
-        run: pytest -v laptop/tests
+        run: pytest -v laptop/tests --ignore=laptop/tests/test_receiver_e2e.py

@@ -8,6 +8,7 @@ import io
 import logging
 import os
 import site
+import sys
 import threading
 from typing import Any
 
@@ -129,7 +130,7 @@ class WhisperTranscriber:
             return self._model
 
         try:
-            if self._requested_device in {"auto", "cuda"}:
+            if self._requested_device in {"auto", "cuda"} and sys.platform == "linux":
                 _preload_nvidia_libs()
 
             import ctranslate2
