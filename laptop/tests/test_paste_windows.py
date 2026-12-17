@@ -159,10 +159,11 @@ def test_real_clipboard_holds_the_transcript_after_the_copy() -> None:
 @pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows desktop")
 def test_real_foreground_lookup_names_a_program() -> None:
     # A CI runner may have no focused window, so an empty path is allowed; any path
-    # it does return must be a full path to an executable.
+    # it does return must be an absolute path. Windows does not require the image
+    # name to end in .exe (the GitHub runner's agent has no extension).
     focused = win32.Win32Desktop().foreground()
 
-    assert focused.exe == "" or (ntpath.isabs(focused.exe) and focused.exe_name.endswith(".exe"))
+    assert focused.exe == "" or ntpath.isabs(focused.exe)
 
 
 def _read_clipboard() -> str:
