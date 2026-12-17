@@ -227,12 +227,6 @@ private final class StartTaskBox {
     var task: Task<Void, Error>?
 }
 
-@MainActor
-private final class UploadGate {
-    var started = false
-    var continuation: CheckedContinuation<(Data, URLResponse), Error>?
-}
-
 final class DictationCoordinatorTests: XCTestCase {
     private let baseURL = URL(string: "https://laptop.tailnet.ts.net")!
     private var suiteName: String!
@@ -794,218 +788,6 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
-    // MARK: - Background URLSession recovery
-
-    @MainActor
-    func testBackgroundUploadSessionDefersCompletionHandlerUntilPostUploadWorkFinishes() async throws {
-        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [] })
-        let fixture = makeFixture(initialIdleTimerDisabled: false, backgroundUploadSession: uploadSession)
-
-        // Create a recording file that outlived an app relaunch and simulate a recovered 200 response.
-        let fileName = "dictation-recovered.m4a"
-        let fileURL = tempDir.appendingPathComponent(fileName)
-        try Data([0x00, 0x00, 0x00, 0x18]).write(to: fileURL)
-
-        let metadata = BackgroundUploadMetadata(
-            fileName: fileName,
-            startedAt: Date().addingTimeInterval(-300),
-            updateLiveActivity: true,
-            language: .turkish
-        )
-        let encodedMetadata = try JSONEncoder().encode(metadata)
-        let description = String(data: encodedMetadata, encoding: .utf8)
-
-        var completionHandlerCalled = false
-        uploadSession.attachBackgroundCompletionHandler(
-            { completionHandlerCalled = true },
-            reconnectSession: false
-        )
-
-        let chunk1 = Data(#"{"text":"five minute "#.utf8)
-        let chunk2 = Data(#"dictation"}"#.utf8)
-        uploadSession.handleDidReceiveData(chunk1, taskIdentifier: 42)
-        uploadSession.handleDidReceiveData(chunk2, taskIdentifier: 42)
-
-        let response = makeHTTPResponse(statusCode: 200)
-        uploadSession.handleTaskCompleted(
-            taskIdentifier: 42,
-            taskDescription: description,
-            response: response,
-            error: nil
-        )
-        uploadSession.handleDidFinishEvents()
-
-        await waitUntil { completionHandlerCalled }
-
-        XCTAssertTrue(completionHandlerCalled)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Sent: five minute dictation")
-        XCTAssertEqual(fixture.liveActivity.finishSentCount, 1)
-        XCTAssertEqual(fixture.liveActivity.lastSentPreview, "five minute dictation")
-    }
-
-    @MainActor
-    func testRecoveredBackgroundUploadFailureRetainsRecordingAndRecordedLanguageForManualRetry() async throws {
-        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [] })
-        let fixture = makeFixture(
-            initialIdleTimerDisabled: false,
-            language: .english,
-            backgroundUploadSession: uploadSession
-        )
-
-        let fileName = "dictation-failed.m4a"
-        let fileURL = tempDir.appendingPathComponent(fileName)
-        try Data([0x00, 0x00, 0x00, 0x18]).write(to: fileURL)
-
-        let metadata = BackgroundUploadMetadata(
-            fileName: fileName,
-            startedAt: Date().addingTimeInterval(-300),
-            updateLiveActivity: true,
-            language: .turkish
-        )
-        let description = String(data: try JSONEncoder().encode(metadata), encoding: .utf8)
-
-        var completionHandlerCalled = false
-        uploadSession.attachBackgroundCompletionHandler(
-            { completionHandlerCalled = true },
-            reconnectSession: false
-        )
-
-        let response = makeHTTPResponse(statusCode: 503)
-        uploadSession.handleTaskCompleted(
-            taskIdentifier: 99,
-            taskDescription: description,
-            response: response,
-            error: nil
-        )
-        uploadSession.handleDidFinishEvents()
-
-        await waitUntil { completionHandlerCalled }
-
-        XCTAssertTrue(completionHandlerCalled)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
-        XCTAssertEqual(fixture.coordinator.pendingRecordingURL?.lastPathComponent, fileName)
-        XCTAssertEqual(fixture.liveActivity.finishFailedCount, 1)
-
-        // Manual retry must preserve the clip's recorded Turkish language despite the English picker.
-        await fixture.coordinator.retryPendingRecording()
-        XCTAssertEqual(fixture.transport.recordedRequests.count, 1)
-        XCTAssertEqual(
-            fixture.transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
-            "tr"
-        )
-        XCTAssertNil(fixture.coordinator.pendingRecordingURL)
-    }
-
-    @MainActor
-    func testColdLaunchWithInFlightBackgroundUploadPreventsDuplicateRetryAndDiscard() async throws {
-        let fileName = "dictation-inflight.m4a"
-        let fileURL = tempDir.appendingPathComponent(fileName)
-        try Data([0x00, 0x00, 0x00, 0x18]).write(to: fileURL)
-
-        let store = makeSettingsStore(language: .turkish)
-        store.pendingRecordingURL = fileURL
-        store.pendingRecordingLanguage = .turkish
-
-        let metadata = BackgroundUploadMetadata(
-            fileName: fileName,
-            startedAt: Date().addingTimeInterval(-120),
-            updateLiveActivity: true,
-            language: .turkish
-        )
-        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [metadata] })
-        let transport = CoordinatorMockHTTPTransport(defaultHandler: { request in
-            XCTFail("Must not start a duplicate upload while nsurlsessiond transfer is in flight")
-            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        })
-        let liveActivity = CoordinatorTestLiveActivityManager()
-        let recorder = CoordinatorTestRecorder(fileURL: tempDir.appendingPathComponent("new-clip.m4a"))
-        let coordinator = DictationCoordinator(
-            settingsStore: store,
-            client: DictationClient(transport: transport),
-            recorder: recorder,
-            liveActivityManager: liveActivity,
-            observeAudioInterruptions: false,
-            backgroundUploadSession: uploadSession
-        )
-
-        // Calling retry immediately on cold launch waits for reconciliation and must not send a duplicate POST.
-        await coordinator.retryPendingRecording()
-        XCTAssertTrue(coordinator.isUploading)
-        XCTAssertEqual(transport.requestCount, 0)
-
-        // Starting a new recording or discarding the clip while the orphaned upload is in flight is blocked.
-        try await coordinator.startRecording()
-        XCTAssertFalse(coordinator.isRecording)
-        XCTAssertEqual(recorder.startCount, 0)
-
-        coordinator.discardPendingRecording()
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
-        XCTAssertEqual(coordinator.pendingRecordingURL?.lastPathComponent, fileName)
-
-        // Once the orphaned background upload completes, state clears and the clip is removed.
-        let description = String(data: try JSONEncoder().encode(metadata), encoding: .utf8)
-        uploadSession.handleDidReceiveData(Data(#"{"text":"finished in background"}"#.utf8), taskIdentifier: 7)
-        uploadSession.handleTaskCompleted(
-            taskIdentifier: 7,
-            taskDescription: description,
-            response: makeHTTPResponse(statusCode: 200),
-            error: nil
-        )
-        await waitUntil { !coordinator.isUploading }
-
-        XCTAssertFalse(coordinator.isUploading)
-        XCTAssertNil(coordinator.pendingRecordingURL)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
-        XCTAssertEqual(coordinator.lastStatusMessage, "Sent: finished in background")
-        XCTAssertEqual(liveActivity.finishSentCount, 1)
-    }
-
-    @MainActor
-    func testRecoveredUploadCompletionDoesNotClearIsUploadingDuringActiveForegroundUpload() async throws {
-        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [] })
-        let fixture = makeFixture(initialIdleTimerDisabled: false, backgroundUploadSession: uploadSession)
-
-        // Gate the active foreground upload so we can deliver an unrelated recovered upload mid-flight.
-        let gate = UploadGate()
-        fixture.transport.setDefaultHandler { _ in
-            try await withCheckedThrowingContinuation { continuation in
-                Task { @MainActor in
-                    gate.started = true
-                    gate.continuation = continuation
-                }
-            }
-        }
-
-        try await fixture.coordinator.startRecording()
-        let activeUploadTask = Task { @MainActor in
-            await fixture.coordinator.stopAndUpload()
-        }
-        await waitUntil { gate.started }
-        XCTAssertTrue(fixture.coordinator.isUploading)
-
-        let olderMetadata = BackgroundUploadMetadata(
-            fileName: "older-recovered.m4a",
-            startedAt: Date().addingTimeInterval(-300),
-            updateLiveActivity: false,
-            language: .auto
-        )
-        await fixture.coordinator.handleRecoveredBackgroundUpload(
-            metadata: olderMetadata,
-            result: .success((Data(#"{"text":"old"}"#.utf8), makeHTTPResponse(statusCode: 200)))
-        )
-
-        // Active foreground upload is still running, so isUploading must remain true.
-        XCTAssertTrue(fixture.coordinator.isUploading)
-
-        gate.continuation?.resume(
-            returning: (Data(#"{"text":"current"}"#.utf8), makeHTTPResponse(statusCode: 200))
-        )
-        await activeUploadTask.value
-        XCTAssertFalse(fixture.coordinator.isUploading)
-        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Sent: current")
-    }
-
     // MARK: - Helpers
 
     private struct TestFixture {
@@ -1021,8 +803,7 @@ final class DictationCoordinatorTests: XCTestCase {
     @MainActor
     private func makeFixture(
         initialIdleTimerDisabled: Bool,
-        language: DictationLanguage = .auto,
-        backgroundUploadSession: BackgroundUploadSession? = nil
+        language: DictationLanguage = .auto
     ) -> TestFixture {
         let settingsStore = makeSettingsStore(language: language)
         let okResponse = makeHTTPResponse(statusCode: 200)
@@ -1043,7 +824,6 @@ final class DictationCoordinatorTests: XCTestCase {
             recorder: recorder,
             liveActivityManager: liveActivity,
             idleTimerController: idleTimer,
-            backgroundUploadSession: backgroundUploadSession,
             notificationCenter: notificationCenter
         )
 

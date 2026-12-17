@@ -305,20 +305,6 @@ final class DictationClientTests: XCTestCase {
         XCTAssertEqual(retryTransport.recordedRequests[0].timeoutInterval, 600, accuracy: 0.001)
     }
 
-    func testMakeDictateUploadRequestLeavesHTTPBodyNilForBackgroundUploads() throws {
-        let request = try DictationClient.makeDictateUploadRequest(
-            baseURL: baseURL,
-            token: "tok",
-            fileSize: 1_500_000,
-            timeoutInterval: 600
-        )
-        XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
-        XCTAssertEqual(request.timeoutInterval, 600, accuracy: 0.001)
-        XCTAssertNil(request.httpBody)
-    }
-
     private func makeHTTPResponse(path: String, statusCode: Int) -> HTTPURLResponse {
         HTTPURLResponse(
             url: baseURL.appendingPathComponent(path),

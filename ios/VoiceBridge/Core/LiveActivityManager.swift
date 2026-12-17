@@ -39,7 +39,7 @@ final class LiveActivityManager: LiveActivityManaging {
     }
 
     func updateUploading(startedAt: Date) async {
-        guard let activity = activeActivity() else { return }
+        guard let activity = currentActivity else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .uploading(startedAt: startedAt),
             staleDate: nil
@@ -48,7 +48,7 @@ final class LiveActivityManager: LiveActivityManaging {
     }
 
     func finishSent(startedAt: Date, preview: String) async {
-        guard let activity = activeActivity() else { return }
+        guard let activity = currentActivity else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .sent(startedAt: startedAt, preview: preview),
             staleDate: nil
@@ -62,7 +62,7 @@ final class LiveActivityManager: LiveActivityManaging {
     }
 
     func finishFailed(startedAt: Date, message: String) async {
-        guard let activity = activeActivity() else { return }
+        guard let activity = currentActivity else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .failed(startedAt: startedAt, message: message),
             staleDate: nil
@@ -76,12 +76,8 @@ final class LiveActivityManager: LiveActivityManaging {
     }
 
     func endImmediately() async {
-        guard let activity = activeActivity() else { return }
-        currentActivity = nil
+        guard let activity = currentActivity else { return }
         await activity.end(nil, dismissalPolicy: .immediate)
-    }
-
-    private func activeActivity() -> Activity<DictationActivityAttributes>? {
-        currentActivity ?? Activity<DictationActivityAttributes>.activities.first
+        currentActivity = nil
     }
 }

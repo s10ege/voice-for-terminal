@@ -1,6 +1,6 @@
 import Foundation
 
-enum DictationLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
+enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
     case auto
     case turkish = "tr"
     case english = "en"
@@ -45,7 +45,7 @@ final class SettingsStore: @unchecked Sendable {
 
     private let userDefaults: UserDefaults
     private let tokenStore: TokenStoring
-    let recordingsDirectory: URL
+    private let recordingsDirectory: URL
 
     init(
         userDefaults: UserDefaults = .standard,
