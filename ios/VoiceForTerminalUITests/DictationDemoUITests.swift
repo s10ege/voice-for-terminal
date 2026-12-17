@@ -49,14 +49,20 @@ final class DictationDemoUITests: XCTestCase {
         // so XCTest accessibility snapshots do not compete for CI runner CPU.
         Thread.sleep(forTimeInterval: 3.0)
 
-        // Wait for Listening -> Sending -> Sent transcript from the localhost Whisper receiver.
+        // Wait for Listening -> Sending to finish against the localhost Whisper receiver.
+        let dictationStatus = app.staticTexts["dictationStatusLabel"]
+        XCTAssertTrue(dictationStatus.waitForNonExistence(timeout: 95), "Dictation did not finish")
+
+        let errorLabel = app.staticTexts["dictationErrorLabel"]
+        XCTAssertFalse(errorLabel.exists, "Dictation failed: \(errorLabel.label)")
+
+        // The Form only builds the rows that are on screen, and the "Last Dictation" row
+        // sits below the fold, so scroll it into view before reading the transcript.
         let transcriptLabel = app.staticTexts["lastDictationText"]
-        if !transcriptLabel.waitForExistence(timeout: 95) {
-            let errorLabel = app.staticTexts["dictationErrorLabel"]
-            let errorInfo = errorLabel.exists ? " (UI error: \(errorLabel.label))" : ""
-            XCTFail("Returned transcript did not appear on screen\(errorInfo)")
-            return
+        for _ in 0..<3 where !transcriptLabel.exists {
+            app.swipeUp(velocity: .slow)
         }
+        XCTAssertTrue(transcriptLabel.waitForExistence(timeout: 5), "Returned transcript did not appear on screen")
 
         let renderedText = transcriptLabel.label
         XCTAssertTrue(
