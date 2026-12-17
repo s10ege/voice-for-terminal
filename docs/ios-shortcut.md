@@ -77,15 +77,13 @@ Add these five actions in order:
 
 ### 3. Tap the Laptop's `ntfy` Notification
 
-This trigger works once `voicebridge-notify` supports `ntfy_click_url`, which a separate pending change adds; it has landed when `ntfy_click_url` appears in the README's list of config settings. Until then, `voicebridge-notify` ignores the key and tapping the notification only opens the `ntfy` app.
-
 If you use `voicebridge-notify` from a laptop keybind to cue your phone, set `ntfy_click_url` in `~/.config/voicebridge/config.toml`:
 
 ```toml
 ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"
 ```
 
-With that support, pressing your laptop keybind makes `voicebridge-notify` attach `ntfy_click_url` to the notification's `Click` header and **Record** action. Tapping the notification on your iPhone opens the **VoiceBridge** Shortcut directly.
+Pressing your laptop keybind makes `voicebridge-notify` attach `ntfy_click_url` to the notification's `Click` header and **Record** action. Tapping the notification on your iPhone opens the **VoiceBridge** Shortcut directly.
 
 If you name the Shortcut something other than `VoiceBridge`, URL-encode the name in `ntfy_click_url` (for example, replace spaces with `%20`).
 
@@ -94,7 +92,7 @@ If you name the Shortcut something other than `VoiceBridge`, URL-encode the name
 | Capability | iOS Shortcut | Native iOS App ([`ios/`](../ios/)) |
 | --- | --- | --- |
 | Setup | Built-in Shortcuts app, free, ~2 minutes | Requires Apple Developer / TestFlight or sideloading |
-| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap once supported) | Yes (Lock Screen & Control Center controls) |
+| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap) | Yes (Lock Screen & Control Center controls, `ntfy` tap via `voicebridge://dictate`) |
 | Recording while locked | Prompts to unlock | Zero-unlock via `AudioRecordingIntent` |
 | Long dictations (Auto-Lock) | Stops when Auto-Lock turns the screen off | Keeps the screen awake and continues if locked |
 | Auto-stop on silence | No (tap to finish recording) | Yes (~10 s trailing silence auto-stop, 5-minute cap) |

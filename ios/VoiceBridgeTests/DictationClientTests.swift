@@ -45,7 +45,36 @@ final class DictationClientTests: XCTestCase {
         XCTAssertEqual(request.url?.absoluteString, "https://laptop.tailnet.ts.net/dictate")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret-token-123")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "audio/mp4")
+        XCTAssertNil(request.value(forHTTPHeaderField: DictationClient.languageHeaderField))
         XCTAssertEqual(request.httpBody, payload)
+    }
+
+    func testMakeDictateRequestSetsLanguageHeaderForTurkishAndEnglishAndOmitsForAuto() throws {
+        let payload = Data([0x00, 0x01, 0x02, 0x03])
+
+        let autoRequest = try DictationClient.makeDictateRequest(
+            baseURL: baseURL,
+            token: "tok",
+            audioData: payload,
+            language: .auto
+        )
+        XCTAssertNil(autoRequest.value(forHTTPHeaderField: "X-VoiceBridge-Language"))
+
+        let turkishRequest = try DictationClient.makeDictateRequest(
+            baseURL: baseURL,
+            token: "tok",
+            audioData: payload,
+            language: .turkish
+        )
+        XCTAssertEqual(turkishRequest.value(forHTTPHeaderField: "X-VoiceBridge-Language"), "tr")
+
+        let englishRequest = try DictationClient.makeDictateRequest(
+            baseURL: baseURL,
+            token: "tok",
+            audioData: payload,
+            language: .english
+        )
+        XCTAssertEqual(englishRequest.value(forHTTPHeaderField: "X-VoiceBridge-Language"), "en")
     }
 
     func testMakeDictateRequestValidatesTokenAndBodySize() {
@@ -143,7 +172,41 @@ final class DictationClientTests: XCTestCase {
 
         XCTAssertEqual(text, "merhaba")
         XCTAssertEqual(transport.recordedRequests.count, 1)
+        XCTAssertNil(transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+    }
+
+    func testUploadRecordingForwardsLanguageHeaderForTurkishEnglishAndAuto() async throws {
+        let cases: [(DictationLanguage, String?)] = [
+            (.turkish, "tr"),
+            (.english, "en"),
+            (.auto, nil),
+        ]
+
+        for (language, expectedHeader) in cases {
+            let fileURL = try makeTempAudioFile()
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+
+            let transport = MockHTTPTransport(handlers: [
+                { _ in (Data(#"{"text":"ok"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+            ])
+            let client = DictationClient(transport: transport)
+
+            let text = try await client.uploadRecording(
+                at: fileURL,
+                baseURL: baseURL,
+                token: "tok",
+                language: language
+            )
+
+            XCTAssertEqual(text, "ok")
+            XCTAssertEqual(transport.recordedRequests.count, 1)
+            XCTAssertEqual(
+                transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+                expectedHeader
+            )
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        }
     }
 
     func testUploadRecordingDoesNotResendAfterTimeoutOr503AndKeepsFile() async throws {

@@ -4,48 +4,65 @@ import UIKit
 import XCTest
 @testable import VoiceBridge
 
-private final class CoordinatorTestTokenStore: TokenStoring, @unchecked Sendable {
+private final class CoordinatorInMemoryTokenStore: TokenStoring, @unchecked Sendable {
     private let lock = NSLock()
-    private var token: String?
+    private var storedToken: String?
 
     init(token: String? = "test-bearer-token") {
-        self.token = token
+        self.storedToken = token
     }
 
     func loadToken() -> String? {
-        lock.withLock { token }
+        lock.withLock { storedToken }
     }
 
     func saveToken(_ token: String) throws {
         lock.withLock {
-            self.token = token
+            storedToken = token
         }
     }
 }
 
-private final class CoordinatorTestHTTPTransport: HTTPTransport, @unchecked Sendable {
-    typealias Handler = @Sendable (URLRequest) throws -> (Data, URLResponse)
+private final class CoordinatorMockHTTPTransport: HTTPTransport, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     private let lock = NSLock()
-    private var handler: Handler
-    private(set) var requestCount = 0
+    private var handlers: [Handler]
+    private var defaultHandler: Handler?
+    private(set) var recordedRequests: [URLRequest] = []
 
-    init(handler: @escaping Handler) {
-        self.handler = handler
+    var requestCount: Int {
+        lock.withLock { recordedRequests.count }
     }
 
-    func setHandler(_ handler: @escaping Handler) {
+    init(handlers: [Handler]) {
+        self.handlers = handlers
+    }
+
+    init(defaultHandler: @escaping Handler) {
+        self.handlers = []
+        self.defaultHandler = defaultHandler
+    }
+
+    func setDefaultHandler(_ handler: @escaping Handler) {
         lock.withLock {
-            self.handler = handler
+            self.handlers = []
+            self.defaultHandler = handler
         }
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        let currentHandler: Handler = lock.withLock {
-            requestCount += 1
-            return handler
+        let handler: Handler = lock.withLock {
+            recordedRequests.append(request)
+            if !handlers.isEmpty {
+                return handlers.removeFirst()
+            }
+            if let defaultHandler {
+                return defaultHandler
+            }
+            preconditionFailure("Unexpected HTTP request #\(recordedRequests.count)")
         }
-        return try currentHandler(request)
+        return try await handler(request)
     }
 }
 
@@ -210,32 +227,297 @@ private final class StartTaskBox {
     var task: Task<Void, Error>?
 }
 
+@MainActor
+private final class UploadGate {
+    var started = false
+    var continuation: CheckedContinuation<(Data, URLResponse), Error>?
+}
+
 final class DictationCoordinatorTests: XCTestCase {
-    private var tempDir: URL!
+    private let baseURL = URL(string: "https://laptop.tailnet.ts.net")!
     private var suiteName: String!
     private var defaults: UserDefaults!
+    private var tempDir: URL!
 
     override func setUpWithError() throws {
         try super.setUpWithError()
+        suiteName = "VoiceBridgeCoordinatorTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("voicebridge-coordinator-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        suiteName = "VoiceBridgeCoordinatorTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)!
     }
 
     override func tearDownWithError() throws {
-        if let suiteName, let defaults {
-            defaults.removePersistentDomain(forName: suiteName)
+        if let suiteName {
+            defaults?.removePersistentDomain(forName: suiteName)
         }
-        defaults = nil
-        suiteName = nil
         if let tempDir {
             try? FileManager.default.removeItem(at: tempDir)
         }
+        defaults = nil
+        suiteName = nil
         tempDir = nil
         try super.tearDownWithError()
     }
+
+    // MARK: - Language propagation
+
+    @MainActor
+    func testStopAndUploadSendsLanguageHeaderForTurkishEnglishAndOmitsForAuto() async throws {
+        let cases: [(DictationLanguage, String?)] = [
+            (.turkish, "tr"),
+            (.english, "en"),
+            (.auto, nil),
+        ]
+
+        for (index, (language, expectedHeader)) in cases.enumerated() {
+            let store = makeSettingsStore(language: language)
+            let okResponse = makeHTTPResponse(statusCode: 200)
+            let transport = CoordinatorMockHTTPTransport(handlers: [
+                { _ in (Data(#"{"text":"hello"}"#.utf8), okResponse) },
+            ])
+            let clipURL = tempDir.appendingPathComponent("dictation-\(index).m4a")
+            let coordinator = DictationCoordinator(
+                settingsStore: store,
+                client: DictationClient(transport: transport),
+                recorder: CoordinatorTestRecorder(fileURL: clipURL),
+                liveActivityManager: CoordinatorTestLiveActivityManager()
+            )
+
+            try await coordinator.startRecording()
+            await coordinator.stopAndUpload()
+
+            XCTAssertEqual(transport.recordedRequests.count, 1)
+            XCTAssertEqual(
+                transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+                expectedHeader
+            )
+            XCTAssertNil(coordinator.pendingRecordingURL)
+            XCTAssertEqual(coordinator.lastStatusMessage, "Sent: hello")
+        }
+    }
+
+    @MainActor
+    func testRetryPendingRecordingSendsLanguageHeaderForTurkishEnglishAndOmitsForAuto() async throws {
+        let cases: [(DictationLanguage, String?)] = [
+            (.turkish, "tr"),
+            (.english, "en"),
+            (.auto, nil),
+        ]
+
+        for (index, (language, expectedHeader)) in cases.enumerated() {
+            let store = makeSettingsStore(language: language)
+            let failResponse = makeHTTPResponse(statusCode: 503)
+            let okResponse = makeHTTPResponse(statusCode: 200)
+            let transport = CoordinatorMockHTTPTransport(handlers: [
+                { _ in (Data(), failResponse) },
+                { _ in (Data(#"{"text":"retried"}"#.utf8), okResponse) },
+            ])
+            let clipURL = tempDir.appendingPathComponent("retry-\(index).m4a")
+            let coordinator = DictationCoordinator(
+                settingsStore: store,
+                client: DictationClient(transport: transport),
+                recorder: CoordinatorTestRecorder(fileURL: clipURL),
+                liveActivityManager: CoordinatorTestLiveActivityManager()
+            )
+
+            try await coordinator.startRecording()
+            await coordinator.stopAndUpload()
+
+            XCTAssertEqual(coordinator.pendingRecordingURL?.path, clipURL.path)
+            XCTAssertEqual(transport.recordedRequests.count, 1)
+            XCTAssertEqual(
+                transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+                expectedHeader
+            )
+
+            await coordinator.retryPendingRecording()
+
+            XCTAssertNil(coordinator.pendingRecordingURL)
+            XCTAssertEqual(transport.recordedRequests.count, 2)
+            XCTAssertEqual(
+                transport.recordedRequests[1].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+                expectedHeader
+            )
+            XCTAssertEqual(coordinator.lastStatusMessage, "Sent: retried")
+        }
+    }
+
+    @MainActor
+    func testRetryPendingRecordingAfterRelaunchUsesRecordedLanguage() async throws {
+        let store = makeSettingsStore(language: .turkish)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let firstTransport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(), failResponse) },
+        ])
+        let clipURL = tempDir.appendingPathComponent("relaunch-retry.m4a")
+        let firstCoordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: firstTransport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        try await firstCoordinator.startRecording()
+        await firstCoordinator.stopAndUpload()
+        XCTAssertEqual(firstCoordinator.pendingRecordingURL?.path, clipURL.path)
+
+        let reloadedStore = SettingsStore(
+            userDefaults: defaults,
+            tokenStore: CoordinatorInMemoryTokenStore(token: "test-token"),
+            recordingsDirectory: tempDir
+        )
+        reloadedStore.language = .english
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let retryTransport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(#"{"text":"merhaba"}"#.utf8), okResponse) },
+        ])
+        let relaunchedCoordinator = DictationCoordinator(
+            settingsStore: reloadedStore,
+            client: DictationClient(transport: retryTransport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        XCTAssertEqual(relaunchedCoordinator.pendingRecordingURL?.path, clipURL.path)
+        await relaunchedCoordinator.retryPendingRecording()
+
+        XCTAssertNil(relaunchedCoordinator.pendingRecordingURL)
+        XCTAssertEqual(retryTransport.recordedRequests.count, 1)
+        XCTAssertEqual(
+            retryTransport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+    }
+
+    @MainActor
+    func testRetryPendingRecordingUsesRecordedLanguageAfterPickerChanges() async throws {
+        let store = makeSettingsStore(language: .turkish)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(), failResponse) },
+            { _ in (Data(), failResponse) },
+            { _ in (Data(#"{"text":"merhaba"}"#.utf8), okResponse) },
+        ])
+        let clipURL = tempDir.appendingPathComponent("retry-recorded-language.m4a")
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(
+            transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+
+        store.language = .english
+        await coordinator.retryPendingRecording()
+        XCTAssertEqual(
+            transport.recordedRequests[1].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, clipURL.path)
+
+        store.language = .auto
+        await coordinator.retryPendingRecording()
+        XCTAssertEqual(
+            transport.recordedRequests[2].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+        XCTAssertNil(coordinator.pendingRecordingURL)
+        XCTAssertEqual(coordinator.lastStatusMessage, "Sent: merhaba")
+    }
+
+    @MainActor
+    func testSuccessfulNewRecordingKeepsOlderPendingRecordingLanguage() async throws {
+        let store = makeSettingsStore(language: .turkish)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(), failResponse) },
+            { _ in (Data(#"{"text":"hello"}"#.utf8), okResponse) },
+            { _ in (Data(#"{"text":"merhaba"}"#.utf8), okResponse) },
+        ])
+        let olderClipURL = tempDir.appendingPathComponent("older.m4a")
+        let newerClipURL = tempDir.appendingPathComponent("newer.m4a")
+        let recorder = CoordinatorTestRecorder(fileURL: olderClipURL)
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: recorder,
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, olderClipURL.path)
+
+        store.language = .english
+        recorder.nextFileURL = newerClipURL
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(
+            transport.recordedRequests[1].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "en"
+        )
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, olderClipURL.path)
+
+        let relaunchedCoordinator = DictationCoordinator(
+            settingsStore: SettingsStore(
+                userDefaults: defaults,
+                tokenStore: CoordinatorInMemoryTokenStore(token: "test-token"),
+                recordingsDirectory: tempDir
+            ),
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: olderClipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+        XCTAssertEqual(relaunchedCoordinator.pendingRecordingURL?.path, olderClipURL.path)
+        await relaunchedCoordinator.retryPendingRecording()
+
+        XCTAssertEqual(transport.recordedRequests.count, 3)
+        XCTAssertEqual(
+            transport.recordedRequests[2].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+        XCTAssertNil(relaunchedCoordinator.pendingRecordingURL)
+    }
+
+    @MainActor
+    func testRetryPendingRecordingSavedWithoutLanguageSendsNoHeader() async throws {
+        let store = makeSettingsStore(language: .english)
+        let clipURL = tempDir.appendingPathComponent("saved-before-language.m4a")
+        try Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]).write(to: clipURL)
+        store.pendingRecordingURL = clipURL
+
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(#"{"text":"hello"}"#.utf8), okResponse) },
+        ])
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        XCTAssertEqual(coordinator.pendingRecordingURL?.path, clipURL.path)
+        await coordinator.retryPendingRecording()
+
+        XCTAssertEqual(transport.recordedRequests.count, 1)
+        XCTAssertNil(
+            transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language")
+        )
+        XCTAssertNil(coordinator.pendingRecordingURL)
+    }
+
+    // MARK: - Idle timer & recording lifecycle
 
     @MainActor
     func testIdleTimerDisabledWhileRecordingAndRestoredOnManualStop() async throws {
@@ -355,7 +637,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         // 4. Upload fails after recording stops.
         let uploadFail = makeFixture(initialIdleTimerDisabled: false)
-        uploadFail.transport.setHandler { request in
+        uploadFail.transport.setDefaultHandler { request in
             let response = HTTPURLResponse(
                 url: request.url!,
                 statusCode: 503,
@@ -374,20 +656,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testIdleTimerRestoredOnExplicitAndTaskCancellation() async throws {
-        // 1. Explicit cancellation while recording.
-        let explicitCancel = makeFixture(initialIdleTimerDisabled: false)
-        try await explicitCancel.coordinator.startRecording()
-        XCTAssertTrue(explicitCancel.idleTimer.isIdleTimerDisabled)
-
-        await explicitCancel.coordinator.cancelRecording()
-        XCTAssertFalse(explicitCancel.coordinator.isRecording)
-        XCTAssertFalse(explicitCancel.idleTimer.isIdleTimerDisabled)
-        XCTAssertEqual(explicitCancel.recorder.cancelCount, 1)
-        XCTAssertEqual(explicitCancel.transport.requestCount, 0)
-        XCTAssertEqual(explicitCancel.liveActivity.endImmediatelyCount, 1)
-
-        // 2. Task cancellation while startListening is in flight.
+    func testIdleTimerRestoredOnTaskCancellation() async throws {
         let taskCancel = makeFixture(initialIdleTimerDisabled: false)
         let taskBox = StartTaskBox()
         taskCancel.liveActivity.onStartListening = {
@@ -525,9 +794,11 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
+    // MARK: - Background URLSession recovery
+
     @MainActor
     func testBackgroundUploadSessionDefersCompletionHandlerUntilPostUploadWorkFinishes() async throws {
-        let uploadSession = BackgroundUploadSession()
+        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [] })
         let fixture = makeFixture(initialIdleTimerDisabled: false, backgroundUploadSession: uploadSession)
 
         // Create a recording file that outlived an app relaunch and simulate a recovered 200 response.
@@ -538,7 +809,8 @@ final class DictationCoordinatorTests: XCTestCase {
         let metadata = BackgroundUploadMetadata(
             fileName: fileName,
             startedAt: Date().addingTimeInterval(-300),
-            updateLiveActivity: true
+            updateLiveActivity: true,
+            language: .turkish
         )
         let encodedMetadata = try JSONEncoder().encode(metadata)
         let description = String(data: encodedMetadata, encoding: .utf8)
@@ -554,12 +826,7 @@ final class DictationCoordinatorTests: XCTestCase {
         uploadSession.handleDidReceiveData(chunk1, taskIdentifier: 42)
         uploadSession.handleDidReceiveData(chunk2, taskIdentifier: 42)
 
-        let response = HTTPURLResponse(
-            url: URL(string: "https://laptop.tailnet.ts.net/dictate")!,
-            statusCode: 200,
-            httpVersion: "HTTP/1.1",
-            headerFields: nil
-        )!
+        let response = makeHTTPResponse(statusCode: 200)
         uploadSession.handleTaskCompleted(
             taskIdentifier: 42,
             taskDescription: description,
@@ -578,9 +845,13 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testRecoveredBackgroundUploadFailureRetainsRecordingForManualRetry() async throws {
-        let uploadSession = BackgroundUploadSession()
-        let fixture = makeFixture(initialIdleTimerDisabled: false, backgroundUploadSession: uploadSession)
+    func testRecoveredBackgroundUploadFailureRetainsRecordingAndRecordedLanguageForManualRetry() async throws {
+        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [] })
+        let fixture = makeFixture(
+            initialIdleTimerDisabled: false,
+            language: .english,
+            backgroundUploadSession: uploadSession
+        )
 
         let fileName = "dictation-failed.m4a"
         let fileURL = tempDir.appendingPathComponent(fileName)
@@ -589,7 +860,8 @@ final class DictationCoordinatorTests: XCTestCase {
         let metadata = BackgroundUploadMetadata(
             fileName: fileName,
             startedAt: Date().addingTimeInterval(-300),
-            updateLiveActivity: true
+            updateLiveActivity: true,
+            language: .turkish
         )
         let description = String(data: try JSONEncoder().encode(metadata), encoding: .utf8)
 
@@ -599,12 +871,7 @@ final class DictationCoordinatorTests: XCTestCase {
             reconnectSession: false
         )
 
-        let response = HTTPURLResponse(
-            url: URL(string: "https://laptop.tailnet.ts.net/dictate")!,
-            statusCode: 503,
-            httpVersion: "HTTP/1.1",
-            headerFields: nil
-        )!
+        let response = makeHTTPResponse(statusCode: 503)
         uploadSession.handleTaskCompleted(
             taskIdentifier: 99,
             taskDescription: description,
@@ -619,39 +886,149 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
         XCTAssertEqual(fixture.coordinator.pendingRecordingURL?.lastPathComponent, fileName)
         XCTAssertEqual(fixture.liveActivity.finishFailedCount, 1)
+
+        // Manual retry must preserve the clip's recorded Turkish language despite the English picker.
+        await fixture.coordinator.retryPendingRecording()
+        XCTAssertEqual(fixture.transport.recordedRequests.count, 1)
+        XCTAssertEqual(
+            fixture.transport.recordedRequests[0].value(forHTTPHeaderField: "X-VoiceBridge-Language"),
+            "tr"
+        )
+        XCTAssertNil(fixture.coordinator.pendingRecordingURL)
     }
+
+    @MainActor
+    func testColdLaunchWithInFlightBackgroundUploadPreventsDuplicateRetryAndDiscard() async throws {
+        let fileName = "dictation-inflight.m4a"
+        let fileURL = tempDir.appendingPathComponent(fileName)
+        try Data([0x00, 0x00, 0x00, 0x18]).write(to: fileURL)
+
+        let store = makeSettingsStore(language: .turkish)
+        store.pendingRecordingURL = fileURL
+        store.pendingRecordingLanguage = .turkish
+
+        let metadata = BackgroundUploadMetadata(
+            fileName: fileName,
+            startedAt: Date().addingTimeInterval(-120),
+            updateLiveActivity: true,
+            language: .turkish
+        )
+        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [metadata] })
+        let transport = CoordinatorMockHTTPTransport(defaultHandler: { request in
+            XCTFail("Must not start a duplicate upload while nsurlsessiond transfer is in flight")
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        })
+        let liveActivity = CoordinatorTestLiveActivityManager()
+        let recorder = CoordinatorTestRecorder(fileURL: tempDir.appendingPathComponent("new-clip.m4a"))
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: recorder,
+            liveActivityManager: liveActivity,
+            observeAudioInterruptions: false,
+            backgroundUploadSession: uploadSession
+        )
+
+        // Calling retry immediately on cold launch waits for reconciliation and must not send a duplicate POST.
+        await coordinator.retryPendingRecording()
+        XCTAssertTrue(coordinator.isUploading)
+        XCTAssertEqual(transport.requestCount, 0)
+
+        // Starting a new recording or discarding the clip while the orphaned upload is in flight is blocked.
+        try await coordinator.startRecording()
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(recorder.startCount, 0)
+
+        coordinator.discardPendingRecording()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(coordinator.pendingRecordingURL?.lastPathComponent, fileName)
+
+        // Once the orphaned background upload completes, state clears and the clip is removed.
+        let description = String(data: try JSONEncoder().encode(metadata), encoding: .utf8)
+        uploadSession.handleDidReceiveData(Data(#"{"text":"finished in background"}"#.utf8), taskIdentifier: 7)
+        uploadSession.handleTaskCompleted(
+            taskIdentifier: 7,
+            taskDescription: description,
+            response: makeHTTPResponse(statusCode: 200),
+            error: nil
+        )
+        await waitUntil { !coordinator.isUploading }
+
+        XCTAssertFalse(coordinator.isUploading)
+        XCTAssertNil(coordinator.pendingRecordingURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertEqual(coordinator.lastStatusMessage, "Sent: finished in background")
+        XCTAssertEqual(liveActivity.finishSentCount, 1)
+    }
+
+    @MainActor
+    func testRecoveredUploadCompletionDoesNotClearIsUploadingDuringActiveForegroundUpload() async throws {
+        let uploadSession = BackgroundUploadSession(activeUploadsProvider: { [] })
+        let fixture = makeFixture(initialIdleTimerDisabled: false, backgroundUploadSession: uploadSession)
+
+        // Gate the active foreground upload so we can deliver an unrelated recovered upload mid-flight.
+        let gate = UploadGate()
+        fixture.transport.setDefaultHandler { _ in
+            try await withCheckedThrowingContinuation { continuation in
+                Task { @MainActor in
+                    gate.started = true
+                    gate.continuation = continuation
+                }
+            }
+        }
+
+        try await fixture.coordinator.startRecording()
+        let activeUploadTask = Task { @MainActor in
+            await fixture.coordinator.stopAndUpload()
+        }
+        await waitUntil { gate.started }
+        XCTAssertTrue(fixture.coordinator.isUploading)
+
+        let olderMetadata = BackgroundUploadMetadata(
+            fileName: "older-recovered.m4a",
+            startedAt: Date().addingTimeInterval(-300),
+            updateLiveActivity: false,
+            language: .auto
+        )
+        await fixture.coordinator.handleRecoveredBackgroundUpload(
+            metadata: olderMetadata,
+            result: .success((Data(#"{"text":"old"}"#.utf8), makeHTTPResponse(statusCode: 200)))
+        )
+
+        // Active foreground upload is still running, so isUploading must remain true.
+        XCTAssertTrue(fixture.coordinator.isUploading)
+
+        gate.continuation?.resume(
+            returning: (Data(#"{"text":"current"}"#.utf8), makeHTTPResponse(statusCode: 200))
+        )
+        await activeUploadTask.value
+        XCTAssertFalse(fixture.coordinator.isUploading)
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Sent: current")
+    }
+
+    // MARK: - Helpers
 
     private struct TestFixture {
         let coordinator: DictationCoordinator
+        let settingsStore: SettingsStore
         let recorder: CoordinatorTestRecorder
         let liveActivity: CoordinatorTestLiveActivityManager
         let idleTimer: CoordinatorTestIdleTimerController
-        let transport: CoordinatorTestHTTPTransport
+        let transport: CoordinatorMockHTTPTransport
         let notificationCenter: NotificationCenter
     }
 
     @MainActor
     private func makeFixture(
         initialIdleTimerDisabled: Bool,
+        language: DictationLanguage = .auto,
         backgroundUploadSession: BackgroundUploadSession? = nil
     ) -> TestFixture {
-        let tokenStore = CoordinatorTestTokenStore(token: "test-token")
-        let settingsStore = SettingsStore(
-            userDefaults: defaults,
-            tokenStore: tokenStore,
-            recordingsDirectory: tempDir
-        )
-        settingsStore.baseURLString = "https://laptop.tailnet.ts.net"
-
-        let transport = CoordinatorTestHTTPTransport { request in
-            let response = HTTPURLResponse(
-                url: request.url!,
-                statusCode: 200,
-                httpVersion: "HTTP/1.1",
-                headerFields: nil
-            )!
-            return (Data(#"{"text":"hello world"}"#.utf8), response)
-        }
+        let settingsStore = makeSettingsStore(language: language)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(defaultHandler: { _ in
+            (Data(#"{"text":"hello world"}"#.utf8), okResponse)
+        })
         let client = DictationClient(transport: transport)
         let recorder = CoordinatorTestRecorder(
             fileURL: tempDir.appendingPathComponent("dictation-\(UUID().uuidString).m4a")
@@ -672,12 +1049,34 @@ final class DictationCoordinatorTests: XCTestCase {
 
         return TestFixture(
             coordinator: coordinator,
+            settingsStore: settingsStore,
             recorder: recorder,
             liveActivity: liveActivity,
             idleTimer: idleTimer,
             transport: transport,
             notificationCenter: notificationCenter
         )
+    }
+
+    private func makeSettingsStore(language: DictationLanguage) -> SettingsStore {
+        let tokenStore = CoordinatorInMemoryTokenStore(token: "test-token")
+        let store = SettingsStore(
+            userDefaults: defaults,
+            tokenStore: tokenStore,
+            recordingsDirectory: tempDir
+        )
+        store.baseURLString = baseURL.absoluteString
+        store.language = language
+        return store
+    }
+
+    private func makeHTTPResponse(statusCode: Int) -> HTTPURLResponse {
+        HTTPURLResponse(
+            url: baseURL.appendingPathComponent("dictate"),
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: nil
+        )!
     }
 
     @MainActor

@@ -83,6 +83,7 @@ struct DictationClient: Sendable {
     static let defaultDictateTimeout: TimeInterval = 30
     static let maxDictateTimeout: TimeInterval = 600
     static let dictateTimeoutPerAudioSecond: TimeInterval = 2.0
+    static let languageHeaderField = "X-VoiceBridge-Language"
     private static let fallbackEstimatedBytesPerSecond: Double = 4_000.0
 
     private struct HealthResponse: Decodable {
@@ -155,6 +156,7 @@ struct DictationClient: Sendable {
         baseURL: URL,
         token: String,
         fileSize: Int,
+        language: DictationLanguage = .auto,
         timeoutInterval: TimeInterval = defaultDictateTimeout
     ) throws -> URLRequest {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -172,6 +174,9 @@ struct DictationClient: Sendable {
         request.httpMethod = "POST"
         request.setValue("Bearer \(trimmedToken)", forHTTPHeaderField: "Authorization")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
+        if let languageCode = language.headerValue {
+            request.setValue(languageCode, forHTTPHeaderField: Self.languageHeaderField)
+        }
         request.timeoutInterval = timeoutInterval
         return request
     }
@@ -180,12 +185,14 @@ struct DictationClient: Sendable {
         baseURL: URL,
         token: String,
         audioData: Data,
+        language: DictationLanguage = .auto,
         timeoutInterval: TimeInterval = defaultDictateTimeout
     ) throws -> URLRequest {
         var request = try makeDictateUploadRequest(
             baseURL: baseURL,
             token: token,
             fileSize: audioData.count,
+            language: language,
             timeoutInterval: timeoutInterval
         )
         request.httpBody = audioData
@@ -240,6 +247,7 @@ struct DictationClient: Sendable {
         _ data: Data,
         baseURL: URL,
         token: String,
+        language: DictationLanguage = .auto,
         audioDuration: TimeInterval? = nil
     ) async throws -> String {
         let timeout = resolvedDictateTimeout(audioDuration: audioDuration, fileSize: data.count)
@@ -247,6 +255,7 @@ struct DictationClient: Sendable {
             baseURL: baseURL,
             token: token,
             audioData: data,
+            language: language,
             timeoutInterval: timeout
         )
         let (responseData, response): (Data, URLResponse)
@@ -264,6 +273,7 @@ struct DictationClient: Sendable {
         at fileURL: URL,
         baseURL: URL,
         token: String,
+        language: DictationLanguage = .auto,
         audioDuration: TimeInterval? = nil,
         backgroundMetadata: BackgroundUploadMetadata? = nil,
         fileManager: FileManager = .default
@@ -282,6 +292,7 @@ struct DictationClient: Sendable {
             baseURL: baseURL,
             token: token,
             fileSize: fileSize,
+            language: language,
             timeoutInterval: timeout
         )
 

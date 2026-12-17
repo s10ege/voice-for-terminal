@@ -34,9 +34,7 @@ DEFAULT_SILENCE_THRESHOLD_DB = -45.0
 DEFAULT_SILENCE_DURATION = 10.0
 DEFAULT_NO_SPEECH_TIMEOUT = 8.0
 DEFAULT_MAX_DURATION = 300.0
-DEFAULT_DICTATE_TIMEOUT = 30.0
 MAX_DICTATE_TIMEOUT = 600.0
-DICTATE_TIMEOUT_PER_AUDIO_SECOND = 2.0
 DEFAULT_CHUNK_DURATION = 0.1
 _FLOOR_DB = -160.0
 _TIME_EPSILON = 1e-9
@@ -494,14 +492,6 @@ def is_receiver_healthy(
     except DictationClientError:
         return False
     return True
-
-
-def dictate_timeout_for_duration(duration_seconds: float | None) -> float:
-    """Scale `/dictate` HTTP timeout to clip duration, matching `DictationClient.swift`."""
-    if duration_seconds is None or not math.isfinite(duration_seconds) or duration_seconds <= 0:
-        return DEFAULT_DICTATE_TIMEOUT
-    scaled = DEFAULT_DICTATE_TIMEOUT + duration_seconds * DICTATE_TIMEOUT_PER_AUDIO_SECOND
-    return min(MAX_DICTATE_TIMEOUT, max(DEFAULT_DICTATE_TIMEOUT, scaled))
 
 
 def post_dictate(

@@ -21,7 +21,6 @@ from voicebridge.client import (
     WavAudioSource,
     build_capture_command,
     check_health,
-    dictate_timeout_for_duration,
     encode_pcm16_to_m4a,
     is_receiver_healthy,
     pcm16_power_db,
@@ -194,15 +193,6 @@ def test_record_until_silence_with_bundled_sample_and_aac_roundtrip() -> None:
     decoded = decode_audio_bytes(m4a)
     assert decoded.ndim == 1
     assert decoded.size > SAMPLE_RATE * 2
-
-
-def test_dictate_timeout_scales_with_audio_duration() -> None:
-    assert dictate_timeout_for_duration(None) == 30.0
-    assert dictate_timeout_for_duration(0.0) == 30.0
-    assert dictate_timeout_for_duration(5.0) == 40.0
-    assert dictate_timeout_for_duration(60.0) == 150.0
-    assert dictate_timeout_for_duration(300.0) == 600.0
-    assert dictate_timeout_for_duration(900.0) == 600.0
 
 
 def test_record_until_silence_stops_early_on_user_request_and_keeps_audio(tmp_path: Path) -> None:

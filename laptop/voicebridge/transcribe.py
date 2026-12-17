@@ -154,8 +154,9 @@ class WhisperTranscriber:
         except Exception as exc:
             raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
 
-    def transcribe(self, audio_bytes: bytes) -> str:
+    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
         """Decode audio bytes and return the transcribed text."""
+        effective_language = self._language if language is None else language
         audio = decode_audio_bytes(audio_bytes)
 
         with self._lock:
@@ -163,7 +164,7 @@ class WhisperTranscriber:
             try:
                 segments, info = model.transcribe(
                     audio,
-                    language=self._language,
+                    language=effective_language,
                     initial_prompt=self._initial_prompt,
                     vad_filter=VAD_FILTER,
                     beam_size=BEAM_SIZE,

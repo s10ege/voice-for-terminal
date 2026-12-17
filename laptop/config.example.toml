@@ -23,6 +23,7 @@ compute_type = "int8"
 
 # Leave empty for automatic language detection (recommended for mixed Turkish + English).
 # Set an ISO 639-1 code such as "tr" or "en" to pin a single language.
+# Clients can override this per recording with the X-VoiceBridge-Language header (tr or en).
 language = ""
 
 # Optional vocabulary hint for Whisper (helps mixed Turkish/English technical terms).
@@ -39,5 +40,5 @@ ntfy_topic_url = ""
 ntfy_token = ""
 
 # Optional notification tap link and Record action button; empty keeps a cue only.
-# iOS example: "shortcuts://run-shortcut?name=VoiceBridge"
+# iOS app example: "voicebridge://dictate"
 ntfy_click_url = ""

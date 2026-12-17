@@ -42,26 +42,34 @@ final class DictationCoordinator: ObservableObject {
         return DictationCoordinator()
     }
 
+    nonisolated static let unsupportedLinkMessage = "Unsupported link. Use voicebridge://dictate to start dictation."
+    nonisolated static let inAppNotConfiguredMessage = "Scan your laptop's pairing code or enter its URL and bearer token above to dictate."
+
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isUploading: Bool = false
     @Published private(set) var pendingRecordingURL: URL?
     @Published private(set) var lastStatusMessage: String?
-
-    var requiresMicrophonePermission: Bool {
-        recorder.requiresMicrophonePermission
-    }
+    @Published private(set) var dictationErrorMessage: String?
+    @Published private(set) var pendingPairingRequest: PairingRequest?
 
     private let settingsStore: SettingsStore
     private let client: DictationClient
     private let recorder: AudioRecording
     private let liveActivityManager: LiveActivityManaging
+    private let isMicrophonePermissionGranted: @MainActor () -> Bool
+    private let requestMicrophonePermission: @MainActor () async -> Bool
     private let idleTimerController: IdleTimerControlling
     private let backgroundUploadSession: BackgroundUploadSession?
     nonisolated(unsafe) private let notificationCenter: NotificationCenter
+    private var pendingRecordingLanguage: DictationLanguage = .auto
     private var currentStartedAt: Date?
     private var isStarting = false
     private var savedIdleTimerDisabled: Bool?
     private var uploadTask: Task<String, Error>?
+    private var activeUploadFileName: String?
+    private var inFlightRecoveredFileName: String?
+    private var completedRecoveredFileNames: Set<String> = []
+    private var pendingRecoveryCheckTask: Task<Void, Never>?
     private var uploadBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
 
@@ -70,6 +78,9 @@ final class DictationCoordinator: ObservableObject {
         client: DictationClient? = nil,
         recorder: AudioRecording? = nil,
         liveActivityManager: LiveActivityManaging? = nil,
+        isMicrophonePermissionGranted: (@MainActor () -> Bool)? = nil,
+        requestMicrophonePermission: (@MainActor () async -> Bool)? = nil,
+        observeAudioInterruptions: Bool = true,
         idleTimerController: IdleTimerControlling? = nil,
         backgroundUploadSession: BackgroundUploadSession? = nil,
         notificationCenter: NotificationCenter = .default
@@ -87,6 +98,10 @@ final class DictationCoordinator: ObservableObject {
         }
         self.recorder = recorder ?? AudioRecorder()
         self.liveActivityManager = liveActivityManager ?? LiveActivityManager()
+        self.isMicrophonePermissionGranted = isMicrophonePermissionGranted ?? {
+            AVAudioApplication.shared.recordPermission == .granted
+        }
+        self.requestMicrophonePermission = requestMicrophonePermission ?? Self.defaultRequestMicrophonePermission
         self.idleTimerController = idleTimerController ?? ApplicationIdleTimerController()
         self.notificationCenter = notificationCenter
 
@@ -99,25 +114,37 @@ final class DictationCoordinator: ObservableObject {
         if let stored = settingsStore.pendingRecordingURL,
            FileManager.default.fileExists(atPath: stored.path) {
             self.pendingRecordingURL = stored
+            self.pendingRecordingLanguage = settingsStore.pendingRecordingLanguage
+            if let uploadSession = self.backgroundUploadSession {
+                let pendingFileName = stored.lastPathComponent
+                self.pendingRecoveryCheckTask = Task { @MainActor [weak self] in
+                    await self?.reconcileInFlightBackgroundUploads(
+                        fileName: pendingFileName,
+                        uploadSession: uploadSession
+                    )
+                }
+            }
         } else {
             settingsStore.pendingRecordingURL = nil
             self.pendingRecordingURL = nil
         }
 
-        interruptionObserver = notificationCenter.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: AVAudioSession.sharedInstance(),
-            queue: .main
-        ) { [weak self] notification in
-            guard let info = notification.userInfo,
-                  let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: typeValue),
-                  type == .began
-            else {
-                return
-            }
-            Task { @MainActor [weak self] in
-                await self?.stopAndUpload()
+        if observeAudioInterruptions {
+            interruptionObserver = notificationCenter.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] notification in
+                guard let info = notification.userInfo,
+                      let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeValue),
+                      type == .began
+                else {
+                    return
+                }
+                Task { @MainActor [weak self] in
+                    await self?.stopAndUpload()
+                }
             }
         }
     }
@@ -136,26 +163,87 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    func startRecording() async throws {
+    func toggleDictationFromApp() async {
+        dictationErrorMessage = nil
+        if isRecording {
+            await stopAndUpload()
+            return
+        }
+        await startDictationFromApp()
+    }
+
+    func startDictationFromApp() async {
+        await awaitPendingRecoveryCheck()
         guard !isStarting, !isRecording, !isUploading else { return }
+        dictationErrorMessage = nil
+        do {
+            try await startRecording(requestPermissionIfNeeded: true)
+        } catch {
+            dictationErrorMessage = Self.inAppErrorMessage(for: error)
+        }
+    }
+
+    @discardableResult
+    func handleIncomingURL(_ url: URL) async -> AppURLRoute {
+        let route = AppURLRoute.parse(url)
+        switch route {
+        case .dictate:
+            await startDictationFromApp()
+        case .unsupported:
+            dictationErrorMessage = Self.unsupportedLinkMessage
+        }
+        return route
+    }
+
+    func stagePairingCode(_ scannedCode: String) -> Bool {
+        guard let request = PairingRequest.parse(scannedCode) else {
+            return false
+        }
+        pendingPairingRequest = request
+        return true
+    }
+
+    func cancelPendingPairing() {
+        pendingPairingRequest = nil
+    }
+
+    func applyPairing(_ request: PairingRequest) throws {
+        try settingsStore.saveToken(request.token)
+        settingsStore.baseURLString = request.baseURL.absoluteString
+        dictationErrorMessage = nil
+    }
+
+    func startRecording() async throws {
+        try await startRecording(requestPermissionIfNeeded: false)
+    }
+
+    private func startRecording(requestPermissionIfNeeded: Bool) async throws {
+        await awaitPendingRecoveryCheck()
+        guard !isStarting, !isRecording, !isUploading else { return }
+
+        guard settingsStore.isConfigured else {
+            throw VoiceBridgeError.notConfigured
+        }
 
         // Gate before touching AVAudioSession: AudioRecordingIntent requires Live Activities.
         guard liveActivityManager.areActivitiesEnabled else {
             throw VoiceBridgeError.liveActivitiesDisabled
         }
 
+        isStarting = true
+        defer { isStarting = false }
+
         if recorder.requiresMicrophonePermission {
-            guard AVAudioApplication.shared.recordPermission == .granted else {
+            let granted: Bool
+            if requestPermissionIfNeeded {
+                granted = await requestMicrophonePermission()
+            } else {
+                granted = isMicrophonePermissionGranted()
+            }
+            guard granted else {
                 throw VoiceBridgeError.microphonePermissionRequired
             }
         }
-
-        guard settingsStore.isConfigured else {
-            throw VoiceBridgeError.notConfigured
-        }
-
-        isStarting = true
-        defer { isStarting = false }
 
         let startedAt = Date()
         try await liveActivityManager.startListening(startedAt: startedAt)
@@ -173,6 +261,7 @@ final class DictationCoordinator: ObservableObject {
             }
             currentStartedAt = startedAt
             lastStatusMessage = nil
+            dictationErrorMessage = nil
             setRecordingActive(true)
         } catch {
             setRecordingActive(false)
@@ -204,6 +293,7 @@ final class DictationCoordinator: ObservableObject {
         let audioDuration = max(0, Date().timeIntervalSince(startedAt))
         await uploadFile(
             fileURL,
+            language: settingsStore.language,
             startedAt: startedAt,
             audioDuration: audioDuration,
             updateLiveActivity: true
@@ -223,19 +313,8 @@ final class DictationCoordinator: ObservableObject {
         uploadSession.attachBackgroundCompletionHandler(completionHandler)
     }
 
-    func cancelRecording() async {
-        guard isRecording else { return }
-        setRecordingActive(false)
-        currentStartedAt = nil
-
-        beginUploadBackgroundTask()
-        defer { endUploadBackgroundTask() }
-
-        recorder.cancelRecording()
-        await liveActivityManager.endImmediately()
-    }
-
     func retryPendingRecording() async {
+        await awaitPendingRecoveryCheck()
         guard !isStarting, !isRecording, !isUploading, let fileURL = pendingRecordingURL else { return }
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             clearPendingRecordingReference()
@@ -245,6 +324,7 @@ final class DictationCoordinator: ObservableObject {
         defer { endUploadBackgroundTask() }
         await uploadFile(
             fileURL,
+            language: pendingRecordingLanguage,
             startedAt: Date(),
             audioDuration: nil,
             updateLiveActivity: false
@@ -252,6 +332,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func discardPendingRecording() {
+        guard !isUploading, pendingRecoveryCheckTask == nil else { return }
         if let fileURL = pendingRecordingURL {
             try? FileManager.default.removeItem(at: fileURL)
         }
@@ -281,14 +362,16 @@ final class DictationCoordinator: ObservableObject {
 
     private func uploadFile(
         _ fileURL: URL,
+        language: DictationLanguage,
         startedAt: Date,
         audioDuration: TimeInterval?,
         updateLiveActivity: Bool
     ) async {
         settingsStore.pendingRecordingURL = fileURL
+        settingsStore.pendingRecordingLanguage = language
 
         guard let baseURL = settingsStore.resolvedBaseURL else {
-            keepFailedRecording(fileURL)
+            keepFailedRecording(fileURL, language: language)
             let message = DictationClientError.invalidBaseURL.localizedDescription
             lastStatusMessage = message
             if updateLiveActivity {
@@ -299,19 +382,23 @@ final class DictationCoordinator: ObservableObject {
 
         let token = settingsStore.loadToken()
         isUploading = true
+        activeUploadFileName = fileURL.lastPathComponent
+        defer { activeUploadFileName = nil }
         backgroundUploadSession?.beginPostUploadWork()
         defer { backgroundUploadSession?.endPostUploadWork() }
 
         let metadata = BackgroundUploadMetadata(
             fileName: fileURL.lastPathComponent,
             startedAt: startedAt,
-            updateLiveActivity: updateLiveActivity
+            updateLiveActivity: updateLiveActivity,
+            language: language
         )
         let request = Task {
             try await client.uploadRecording(
                 at: fileURL,
                 baseURL: baseURL,
                 token: token,
+                language: language,
                 audioDuration: audioDuration,
                 backgroundMetadata: metadata
             )
@@ -327,23 +414,47 @@ final class DictationCoordinator: ObservableObject {
             let transcript = try await request.value
             if pendingRecordingURL == fileURL {
                 pendingRecordingURL = nil
+                pendingRecordingLanguage = .auto
             }
             settingsStore.pendingRecordingURL = pendingRecordingURL
+            settingsStore.pendingRecordingLanguage = pendingRecordingLanguage
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
             // Clear before ending the Live Activity so the UI never shows "Sending" next to the result.
-            isUploading = false
+            isUploading = (inFlightRecoveredFileName != nil)
             if updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
         } catch {
-            keepFailedRecording(fileURL)
+            keepFailedRecording(fileURL, language: language)
             let message = error.localizedDescription
             lastStatusMessage = message
-            isUploading = false
+            isUploading = (inFlightRecoveredFileName != nil)
             if updateLiveActivity {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
             }
         }
+    }
+
+    private func awaitPendingRecoveryCheck() async {
+        if let checkTask = pendingRecoveryCheckTask {
+            await checkTask.value
+        }
+    }
+
+    private func reconcileInFlightBackgroundUploads(
+        fileName: String,
+        uploadSession: BackgroundUploadSession
+    ) async {
+        defer { pendingRecoveryCheckTask = nil }
+        let activeUploads = await uploadSession.inFlightUploads()
+        guard !completedRecoveredFileNames.contains(fileName),
+              pendingRecordingURL?.lastPathComponent == fileName,
+              activeUploads.contains(where: { $0.fileName == fileName })
+        else {
+            return
+        }
+        inFlightRecoveredFileName = fileName
+        isUploading = true
     }
 
     func handleRecoveredBackgroundUpload(
@@ -351,19 +462,30 @@ final class DictationCoordinator: ObservableObject {
         result: Result<(Data, URLResponse), Error>,
         fileManager: FileManager = .default
     ) async {
+        completedRecoveredFileNames.insert(metadata.fileName)
+        if inFlightRecoveredFileName == metadata.fileName {
+            inFlightRecoveredFileName = nil
+        }
         let fileURL = settingsStore.recordingsDirectory.appendingPathComponent(metadata.fileName)
+        let isSameFileActivelyUploading = (activeUploadFileName == metadata.fileName)
         do {
             let (data, response) = try result.get()
             let transcript = try DictationClient.mapDictateResponse(data: data, response: response)
-            try? fileManager.removeItem(at: fileURL)
+            if !isSameFileActivelyUploading {
+                try? fileManager.removeItem(at: fileURL)
+            }
             if pendingRecordingURL?.lastPathComponent == metadata.fileName {
                 pendingRecordingURL = nil
+                pendingRecordingLanguage = .auto
             }
             if settingsStore.pendingRecordingURL?.lastPathComponent == metadata.fileName {
-                settingsStore.pendingRecordingURL = nil
+                settingsStore.pendingRecordingURL = pendingRecordingURL
+                settingsStore.pendingRecordingLanguage = pendingRecordingLanguage
             }
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
-            isUploading = false
+            if uploadTask == nil && inFlightRecoveredFileName == nil {
+                isUploading = false
+            }
             if metadata.updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: metadata.startedAt, preview: transcript)
             }
@@ -371,29 +493,34 @@ final class DictationCoordinator: ObservableObject {
             let mappedError: Error = (error is DictationClientError)
                 ? error
                 : DictationClientError.networkError(error.localizedDescription)
-            if fileManager.fileExists(atPath: fileURL.path) {
-                keepFailedRecording(fileURL)
+            if !isSameFileActivelyUploading && uploadTask == nil && fileManager.fileExists(atPath: fileURL.path) {
+                keepFailedRecording(fileURL, language: metadata.language)
             }
             let message = mappedError.localizedDescription
             lastStatusMessage = message
-            isUploading = false
+            if uploadTask == nil && inFlightRecoveredFileName == nil {
+                isUploading = false
+            }
             if metadata.updateLiveActivity {
                 await liveActivityManager.finishFailed(startedAt: metadata.startedAt, message: message)
             }
         }
     }
 
-    private func keepFailedRecording(_ fileURL: URL) {
+    private func keepFailedRecording(_ fileURL: URL, language: DictationLanguage) {
         if let previous = pendingRecordingURL, previous != fileURL {
             try? FileManager.default.removeItem(at: previous)
         }
         settingsStore.pendingRecordingURL = fileURL
+        settingsStore.pendingRecordingLanguage = language
         pendingRecordingURL = fileURL
+        pendingRecordingLanguage = language
     }
 
     private func clearPendingRecordingReference() {
         settingsStore.pendingRecordingURL = nil
         pendingRecordingURL = nil
+        pendingRecordingLanguage = .auto
     }
 
     private func setRecordingActive(_ active: Bool) {
@@ -436,6 +563,30 @@ final class DictationCoordinator: ObservableObject {
         if uploadBackgroundTaskID != .invalid {
             UIApplication.shared.endBackgroundTask(uploadBackgroundTaskID)
             uploadBackgroundTaskID = .invalid
+        }
+    }
+
+    private static func inAppErrorMessage(for error: Error) -> String {
+        switch error {
+        case VoiceBridgeError.microphonePermissionRequired:
+            return OfflineMicTestController.microphonePermissionDeniedMessage
+        case VoiceBridgeError.notConfigured:
+            return Self.inAppNotConfiguredMessage
+        default:
+            return error.localizedDescription
+        }
+    }
+
+    private static func defaultRequestMicrophonePermission() async -> Bool {
+        switch AVAudioApplication.shared.recordPermission {
+        case .granted:
+            return true
+        case .undetermined:
+            return await AVAudioApplication.requestRecordPermission()
+        case .denied:
+            return false
+        @unknown default:
+            return false
         }
     }
 }

@@ -3,7 +3,7 @@
 iOS does not allow a remote push to open the microphone or start recording on a
 locked iPhone. This helper simply chimes the phone with a notification as a cue
 to start recording. If a tap link is configured, tapping the notification opens
-it, for example to run an iOS Shortcut that records and dictates.
+it, for example ``voicebridge://dictate`` to open the iOS app and start dictation.
 """
 
 from __future__ import annotations

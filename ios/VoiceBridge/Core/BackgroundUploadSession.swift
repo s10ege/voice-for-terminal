@@ -7,6 +7,34 @@ struct BackgroundUploadMetadata: Codable, Equatable, Sendable {
     let fileName: String
     let startedAt: Date
     let updateLiveActivity: Bool
+    let language: DictationLanguage
+
+    init(
+        fileName: String,
+        startedAt: Date,
+        updateLiveActivity: Bool,
+        language: DictationLanguage = .auto
+    ) {
+        self.fileName = fileName
+        self.startedAt = startedAt
+        self.updateLiveActivity = updateLiveActivity
+        self.language = language
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case fileName
+        case startedAt
+        case updateLiveActivity
+        case language
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fileName = try container.decode(String.self, forKey: .fileName)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        updateLiveActivity = try container.decode(Bool.self, forKey: .updateLiveActivity)
+        language = try container.decodeIfPresent(DictationLanguage.self, forKey: .language) ?? .auto
+    }
 }
 
 /// Manages an out-of-process `URLSessionConfiguration.background` session for `POST /dictate`
@@ -22,8 +50,10 @@ final class BackgroundUploadSession: NSObject {
         _ metadata: BackgroundUploadMetadata,
         _ result: Result<(Data, URLResponse), Error>
     ) async -> Void
+    typealias ActiveUploadsProvider = @MainActor () async -> [BackgroundUploadMetadata]
 
     var onRecoveredUpload: RecoveredUploadHandler?
+    private let activeUploadsProvider: ActiveUploadsProvider?
 
     private lazy var session: URLSession = {
         let configuration = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
@@ -42,8 +72,38 @@ final class BackgroundUploadSession: NSObject {
     private var sessionEventsFinished = false
     private var pendingPostUploadWork = 0
 
-    override init() {
+    init(activeUploadsProvider: ActiveUploadsProvider? = nil) {
+        self.activeUploadsProvider = activeUploadsProvider
         super.init()
+    }
+
+    /// Reconnects the background session (unless overridden in tests) and returns metadata for
+    /// uploads that `nsurlsessiond` is still running or holding suspended.
+    func inFlightUploads() async -> [BackgroundUploadMetadata] {
+        if let activeUploadsProvider {
+            return await activeUploadsProvider()
+        }
+        let backgroundSession = session
+        return await Self.fetchInFlightMetadata(from: backgroundSession)
+    }
+
+    nonisolated private static func fetchInFlightMetadata(
+        from session: URLSession
+    ) async -> [BackgroundUploadMetadata] {
+        let tasks = await session.allTasks
+        return tasks.compactMap { task -> BackgroundUploadMetadata? in
+            guard task.state == .running || task.state == .suspended else { return nil }
+            return decodeMetadata(from: task.taskDescription)
+        }
+    }
+
+    nonisolated private static func decodeMetadata(from taskDescription: String?) -> BackgroundUploadMetadata? {
+        guard let taskDescription,
+              let raw = taskDescription.data(using: .utf8)
+        else {
+            return nil
+        }
+        return try? JSONDecoder().decode(BackgroundUploadMetadata.self, from: raw)
     }
 
     func attachBackgroundCompletionHandler(
@@ -118,9 +178,7 @@ final class BackgroundUploadSession: NSObject {
             return
         }
 
-        guard let taskDescription,
-              let raw = taskDescription.data(using: .utf8),
-              let metadata = try? JSONDecoder().decode(BackgroundUploadMetadata.self, from: raw),
+        guard let metadata = Self.decodeMetadata(from: taskDescription),
               let onRecoveredUpload
         else {
             return

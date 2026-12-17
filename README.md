@@ -22,7 +22,7 @@ VoiceBridge works *within* iOS's documented lock-screen capabilities instead of 
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start background microphone recording while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Recording stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), uploads a small 16 kHz mono AAC (`.m4a`) clip over Tailscale HTTPS, and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url` set, tapping it opens an iOS Shortcut that records and sends the dictation.
+3. **Optional laptop nudge:** If you still want a laptop shortcut, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voicebridge://dictate"`, tapping it opens the VoiceBridge app and starts in-app dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The laptop transcribes mixed Turkish + English locally with Whisper `large-v3-turbo` and pastes UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -35,13 +35,14 @@ flowchart LR
         HK["Hyprland Keybind"] --> NTFY["voicebridge-notify (ntfy)"]
     end
 
-    subgraph iPhone["Locked iPhone (No Unlock / No App Open)"]
-        AB["Action Button / Lock Screen Control"] --> INT["AudioRecordingIntent + LiveActivity"]
+    subgraph iPhone["iPhone (VoiceBridge App)"]
+        AB["Action Button / Lock Screen Control / App Shortcut"] --> INT["AudioRecordingIntent + LiveActivity"]
+        DL["Tap ntfy Link (voicebridge://dictate)"] --> REC
         INT --> REC["AVAudioRecorder (16 kHz mono AAC .m4a + silence stop)"]
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
-    NTFY -. "Optional tap link (ntfy_click_url)" .-> SC["iOS Shortcut 'VoiceBridge' (Record Audio + POST)"]
+    NTFY -. "Optional tap link (ntfy_click_url)" .-> DL
 
     subgraph Tailnet["Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -55,7 +56,6 @@ flowchart LR
     end
 
     REC -- "POST /dictate (Bearer token, audio/mp4)" --> TS
-    SC -- "POST /dictate (Bearer token)" --> TS
     TS --> SRV
     SRV --> WH
     WH --> SRV
@@ -66,8 +66,9 @@ flowchart LR
 
 ### Repository Layout
 
-- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`install.sh`](install.sh) - One-line installer and upgrader for the Linux laptop receiver.
+- [`laptop/`](laptop/) - Python HTTP receiver, local `faster-whisper` transcription, Wayland paste helper, `ntfy` nudge script, terminal QR pairing helper (`voicebridge-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voicebridge://dictate` deep link, in-app pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
 ### Shared HTTP Contract
@@ -75,11 +76,11 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB) | `200 {"text": "<transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | Raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono server-side; max 25 MB). Optional header `X-VoiceBridge-Language: tr` or `X-VoiceBridge-Language: en` overrides config `language` for that recording; omit it to use the server config default | `200 {"text": "<transcript>"}` |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
-- `400` - Empty body, missing/invalid `Content-Length`, or undecodable audio payload.
+- `400` - Empty body, missing/invalid `Content-Length`, undecodable audio payload, or an `X-VoiceBridge-Language` header other than `tr` or `en`.
 - `413` - Request body exceeds the 25 MB limit.
 - `503` - Whisper model initialization or transcription failure.
 
@@ -146,6 +147,58 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-
 
 ## Laptop Setup (Linux / Wayland / Hyprland)
 
+### Quick Install
+
+Run as your normal desktop user (not root):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/s10ege/voicebridge/main/install.sh | bash
+```
+
+The installer automates the manual steps below:
+
+- Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
+- Installs or upgrades the receiver into `~/.local/share/voicebridge`, selecting the `cuda` extra only when an NVIDIA driver is present.
+- Creates `~/.config/voicebridge/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
+- Installs, enables, and starts `voicebridge.service` as a systemd user unit, fronts the configured receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voicebridge-pair` to display a terminal QR code and HTTPS URL.
+- Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
+
+`voicebridge-pair` reads `tailscale serve status --json`, including foreground routes. It requires an HTTPS `/` handler whose proxy exactly matches the configured receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers prevent pairing on that HTTPS origin, even if they point to the same receiver. Inspect those handlers before changing them; pairing emits no QR code or token unless it finds a qualifying route.
+
+To pair, open VoiceBridge on your iPhone, tap **Scan pairing code**, scan the terminal QR code, and confirm to save the server URL and bearer token. To pair another iPhone later, run:
+
+```bash
+~/.local/share/voicebridge/.venv/bin/voicebridge-pair
+```
+
+To print the raw bearer token in plain text for manual entry, pass `--show-token`:
+
+```bash
+~/.local/share/voicebridge/.venv/bin/voicebridge-pair --show-token
+```
+
+**Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voicebridge/config.toml`.
+
+### Uninstall
+
+Check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+
+Stop and remove the systemd user service, remove the verified receiver route, and remove the install directory:
+
+```bash
+systemctl --user disable --now voicebridge.service
+rm -f ~/.config/systemd/user/voicebridge.service
+systemctl --user daemon-reload
+tailscale serve --https=443 --set-path=/ off
+rm -rf ~/.local/share/voicebridge
+```
+
+Optionally, also remove your config and bearer token:
+
+```bash
+rm -rf ~/.config/voicebridge
+```
+
 ### Prerequisites
 
 - Python 3.11+ (3.12 recommended) and [`uv`](https://docs.astral.sh/uv/) (or `pip` + `venv`)
@@ -153,7 +206,11 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) clips (`edge-tts` `tr-TR-
 - Wayland paste tools: `omarchy-clipboard-paste-text` (built into Omarchy) **or** `wl-copy` (`wl-clipboard`) + `wtype`
 - Optional for GPU acceleration: NVIDIA driver (`libcuda.so.1`); CUDA runtime libraries (`nvidia-cublas-cu12`, `nvidia-cudnn-cu12`) are installed inside the virtualenv with no system CUDA toolkit required.
 
-### 1. Install into a User Virtualenv
+### Manual Setup
+
+Prefer to run each step yourself instead of using [`install.sh`](install.sh)? Follow steps 1-4 below:
+
+#### 1. Install into a User Virtualenv
 
 ```bash
 git clone https://github.com/s10ege/voicebridge.git ~/.local/share/voicebridge
@@ -168,7 +225,7 @@ uv pip install --python ~/.local/share/voicebridge/.venv/bin/python \
   -e ~/.local/share/voicebridge/laptop
 ```
 
-### 2. Configure Outside the Repository
+#### 2. Configure Outside the Repository
 
 Secrets, tokens, and Tailscale hostnames never belong in git. Copy the example config to `~/.config/voicebridge/config.toml` and lock down its permissions:
 
@@ -190,9 +247,9 @@ Key settings in `~/.config/voicebridge/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop shortcut chime.
-- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"shortcuts://run-shortcut?name=VoiceBridge"`. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
+- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voicebridge://dictate"` to open the VoiceBridge iOS app and start recording. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
 
-### 3. Expose Over Tailscale HTTPS
+#### 3. Expose Over Tailscale HTTPS
 
 Front the localhost receiver with `tailscale serve` so iOS App Transport Security gets a valid Let's Encrypt certificate with zero ATS exceptions:
 
@@ -200,9 +257,9 @@ Front the localhost receiver with `tailscale serve` so iOS App Transport Securit
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Check the resulting HTTPS URL with `tailscale serve status` (format: `https://<laptop>.<tailnet>.ts.net`). Enter that base URL and your bearer token in the iPhone app settings, and tap Test Connection (`GET /health`).
+Pair your iPhone using the command and route requirements in [Quick Install](#quick-install). Or check the resulting HTTPS URL with `tailscale serve status --json`, enter that base URL and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
 
-### 4. Run as a systemd User Service
+#### 4. Run as a systemd User Service
 
 Install the provided unit file from [`laptop/systemd/voicebridge.service`](laptop/systemd/voicebridge.service):
 
@@ -213,14 +270,14 @@ systemctl --user daemon-reload
 systemctl --user enable --now voicebridge.service
 ```
 
-Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland).
+Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland). After importing the environment into the current session, run `systemctl --user restart voicebridge.service` so the running receiver inherits it.
 
 ### 5. Optional Laptop Shortcut (`ntfy` Chime)
 
-A laptop keybind can chime your iPhone when you are ready to talk. Configure a tap link to open an iOS Shortcut and start recording, including on iPhones without an Action Button. The notification itself does not start the microphone.
+A laptop keybind can chime your iPhone when you are ready to talk. Configure `ntfy_click_url = "voicebridge://dictate"` so tapping the notification or its **Record** button opens the VoiceBridge iOS app and starts in-app dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voicebridge/config.toml`.
-2. To record by tapping the notification or its **Record** button, create an iOS Shortcut named **VoiceBridge**: **Record Audio**, then **Get Contents of URL** with your receiver's `/dictate` URL, Method **POST**, Request Body **File** (the Recorded Audio), and header `Authorization: Bearer <token>`, then **Show Result**. Set `ntfy_click_url = "shortcuts://run-shortcut?name=VoiceBridge"` in the config. If unset, the notification remains a cue to start recording manually.
+2. Set `ntfy_click_url = "voicebridge://dictate"` in `~/.config/voicebridge/config.toml` so tapping the notification or its **Record** button opens VoiceBridge and starts recording immediately. If unset, the notification remains a cue to start recording manually. (If you do not install the app and use the iOS Shortcut fallback instead, see [`docs/ios-shortcut.md`](docs/ios-shortcut.md).)
 3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
@@ -274,18 +331,18 @@ Try the full dictation flow directly on the laptop without an iPhone app install
 
 ## iPhone Setup
 
-### Instant Free Client: iOS Shortcut
-
-Want to dictate from your iPhone right away with no Apple Developer account, TestFlight, or app build? Use Apple's built-in **Shortcuts** app as a VoiceBridge client. It works on any iPhone (including models without an Action Button) via Back Tap or Lock Screen / Control Center, and by tapping the laptop's `ntfy` notification once `voicebridge-notify` supports `ntfy_click_url`. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
-
 ### Native iOS App
 
-The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight. See [`ios/README.md`](ios/README.md) for:
+The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voicebridge://dictate` for notification taps, scans the laptop's pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
-- Pairing the iPhone with `https://<laptop>.<tailnet>.ts.net` and your bearer token
-- Assigning VoiceBridge to the **Action Button** or a **Lock Screen Control**
+- Pairing the iPhone by scanning the laptop's pairing QR code, or by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually
+- Assigning VoiceBridge to the **Action Button**, **Lock Screen**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so recording works without unlocking
+
+### No-App Fallback: iOS Shortcut
+
+If you do not install the VoiceBridge iOS app, you can use Apple's built-in **Shortcuts** app as a fallback client talking directly to the same `POST /dictate` endpoint. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
 
 ---
 

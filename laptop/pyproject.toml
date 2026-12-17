@@ -10,6 +10,7 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "faster-whisper>=1.1.0",
+    "segno>=1.6.0",
 ]
 
 [project.optional-dependencies]
@@ -30,6 +31,7 @@ dev = [
 voicebridge-server = "voicebridge.server:main"
 voicebridge-notify = "voicebridge.notify:main"
 voicebridge-demo = "voicebridge.demo:main"
+voicebridge-pair = "voicebridge.pair:main"
 
 [tool.setuptools.packages.find]
 include = ["voicebridge*"]
