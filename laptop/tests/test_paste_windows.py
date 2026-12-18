@@ -68,8 +68,18 @@ def test_windows_paste_copies_then_sends_ctrl_v() -> None:
     assert desktop.actions[-1] == ("chord", (VK_CONTROL, VK_V))
 
 
-def test_windows_paste_uses_shift_insert_for_mintty() -> None:
-    desktop = FakeDesktop(MINTTY)
+@pytest.mark.parametrize(
+    "focused",
+    [
+        MINTTY,
+        Foreground(r"C:\Program Files\PuTTY\putty.exe"),
+        Foreground(r"C:\Tools\KiTTY\kitty.exe"),
+        Foreground(r"C:\Program Files\Alacritty\alacritty.exe"),
+    ],
+    ids=["mintty", "putty", "kitty", "alacritty"],
+)
+def test_windows_paste_uses_shift_insert_for_terminals_without_ctrl_v(focused: Foreground) -> None:
+    desktop = FakeDesktop(focused)
 
     paste_on_windows("git status", desktop)
 

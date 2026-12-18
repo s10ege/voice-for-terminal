@@ -18,10 +18,11 @@ OMARCHY_PASTE_CMD = "omarchy-clipboard-paste-text"
 _CLIPBOARD_SETTLE_SECONDS = 0.15
 _PASTE_TIMEOUT_SECONDS = 5.0
 
-# Most Windows apps and terminals paste with Ctrl+V. mintty (Git Bash) does not by default.
+# Most Windows apps and terminals paste with Ctrl+V. mintty (Git Bash), PuTTY, KiTTY and
+# Alacritty do not by default, but all four paste with Shift+Insert.
 _CTRL_V = (VK_CONTROL, VK_V)
 _SHIFT_INSERT = (VK_SHIFT, VK_INSERT)
-_SHIFT_INSERT_PROGRAMS = {"mintty.exe"}
+_SHIFT_INSERT_PROGRAMS = {"mintty.exe", "putty.exe", "kitty.exe", "alacritty.exe"}
 # Requests run on separate threads, and two pastes must not interleave clipboard and keys.
 _windows_paste_lock = threading.Lock()
 
@@ -62,10 +63,11 @@ def paste_text(
     """Paste text into the currently focused window without pressing Enter.
 
     On Windows, copies the text to the clipboard and sends Ctrl+V (Shift+Insert for
-    mintty). Otherwise assumes Wayland: prefers `omarchy-clipboard-paste-text --universal`
-    when available (which sends Ctrl+Shift+V to terminals and Ctrl+V elsewhere), and
-    falls back to copying UTF-8 text into both the clipboard and primary selections
-    with `wl-copy` and triggering Shift+Insert via `wtype`.
+    mintty, PuTTY, KiTTY and Alacritty). Otherwise assumes Wayland: prefers
+    `omarchy-clipboard-paste-text --universal` when available (which sends Ctrl+Shift+V
+    to terminals and Ctrl+V elsewhere), and falls back to copying UTF-8 text into both
+    the clipboard and primary selections with `wl-copy` and triggering Shift+Insert via
+    `wtype`.
     """
     cleaned = sanitize_for_paste(text)
     if not cleaned:
