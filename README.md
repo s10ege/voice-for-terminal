@@ -70,7 +70,7 @@ flowchart LR
     WH --> SRV
     SRV --> PASTE
     PASTE --> WIN
-    SRV -- "200 OK {text}" --> TS
+    SRV -- "200 OK {text}" --> LAN
 ```
 
 ### Repository Layout
