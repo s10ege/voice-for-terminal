@@ -85,14 +85,16 @@ class LanAdvertiser:
         addresses = lan_addresses(self._adapters())
         if addresses == self._announced:
             return
-        if self._zeroconf is None:
-            self._zeroconf = self._zeroconf_factory()
-        if self._info is not None:
-            self._zeroconf.unregister_service(self._info)
-            self._info = None
+        self._withdraw()
         if addresses:
-            self._info = self._service_info(addresses)
-            self._zeroconf.register_service(self._info)
+            zeroconf = self._zeroconf_factory()
+            info = self._service_info(addresses)
+            try:
+                zeroconf.register_service(info)
+            except Exception:
+                zeroconf.close()
+                raise
+            self._zeroconf, self._info = zeroconf, info
             logger.info(
                 "Announced %s on the local network (%s, port %d)",
                 self._identity.hostname,
@@ -102,6 +104,17 @@ class LanAdvertiser:
         else:
             logger.warning("No local network address found; not announcing the receiver")
         self._announced = addresses
+
+    def _withdraw(self) -> None:
+        """Say goodbye and close the sockets, which zeroconf binds to the interfaces of the moment."""
+        zeroconf, info = self._zeroconf, self._info
+        self._zeroconf, self._info, self._announced = None, None, []
+        if zeroconf is None or info is None:
+            return
+        try:
+            zeroconf.unregister_service(info)
+        finally:
+            zeroconf.close()
 
     def _run(self) -> None:
         while not self._stop.wait(self._poll_seconds):
@@ -126,11 +139,7 @@ class LanAdvertiser:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
-        if self._zeroconf is not None:
-            try:
-                if self._info is not None:
-                    self._zeroconf.unregister_service(self._info)
-                self._zeroconf.close()
-            except Exception:
-                logger.exception("Stopping the local network announcement failed")
-            self._zeroconf = None
+        try:
+            self._withdraw()
+        except Exception:
+            logger.exception("Stopping the local network announcement failed")

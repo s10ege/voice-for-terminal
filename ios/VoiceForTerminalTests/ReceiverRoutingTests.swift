@@ -146,7 +146,7 @@ final class ReceiverRoutingTests: XCTestCase {
 
         XCTAssertEqual(text, "from tailscale")
         XCTAssertEqual(wifi.recordedPaths, ["/health"])
-        XCTAssertEqual(tailscale.recordedPaths, ["/dictate"])
+        XCTAssertEqual(tailscale.recordedPaths, ["/health", "/dictate"])
     }
 
     func testTailscaleIsUsedWhenTheLocalCertificateDoesNotMatch() async throws {
@@ -206,7 +206,37 @@ final class ReceiverRoutingTests: XCTestCase {
             XCTAssertTrue(message.contains("awake"), message)
             XCTAssertFalse(message.contains("Tailscale"), message)
         }
-        XCTAssertEqual(wifi.recordedPaths, ["/dictate"], "A single route is used directly, without a probe")
+        XCTAssertEqual(wifi.recordedPaths, ["/health"], "Nothing is uploaded to a receiver that did not answer")
+    }
+
+    func testUploadThatReachedTheWiFiOnlyReceiverIsNotReportedAsUnreachable() async throws {
+        let wifi = RoutingTransport.timingOutAfterUpload()
+        let client = makeClient(local: wifi, tailscale: .healthy())
+
+        do {
+            _ = try await upload(client, to: ReceiverEndpoints(local: local))
+            XCTFail("Expected a network error")
+        } catch let error as DictationClientError {
+            guard case .networkError = error else {
+                return XCTFail("Expected networkError, got \(error)")
+            }
+        }
+        XCTAssertEqual(wifi.recordedPaths, ["/health", "/dictate"])
+    }
+
+    func testUploadThatReachedTheTailscaleReceiverIsNotReportedAsUnreachable() async throws {
+        let tailscale = RoutingTransport.timingOutAfterUpload()
+        let client = makeClient(local: .unreachable(), tailscale: tailscale)
+
+        do {
+            _ = try await upload(client, to: ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL))
+            XCTFail("Expected a network error")
+        } catch let error as DictationClientError {
+            guard case .networkError = error else {
+                return XCTFail("Expected networkError, got \(error)")
+            }
+        }
+        XCTAssertEqual(tailscale.recordedPaths, ["/health", "/dictate"])
     }
 
     func testWhenNeitherWiFiNorTailscaleWorksTheErrorSaysSo() async throws {

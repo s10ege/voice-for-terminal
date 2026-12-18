@@ -63,8 +63,19 @@ def identity(tmp_path: Path) -> tls.TlsIdentity:
     return tls.ensure_identity(tmp_path / "tls")
 
 
+class FakeZeroconfFactory:
+    """Hands out a new FakeZeroconf per call, like opening fresh sockets each time."""
+
+    def __init__(self) -> None:
+        self.instances: list[FakeZeroconf] = []
+
+    def __call__(self) -> FakeZeroconf:
+        self.instances.append(FakeZeroconf())
+        return self.instances[-1]
+
+
 def make_advertiser(
-    identity: tls.TlsIdentity, interfaces: list[list[FakeAdapter]], zc: FakeZeroconf
+    identity: tls.TlsIdentity, interfaces: list[list[FakeAdapter]], factory: FakeZeroconfFactory
 ) -> discovery.LanAdvertiser:
     current = iter(interfaces)
     last: list[FakeAdapter] = interfaces[0]
@@ -74,15 +85,16 @@ def make_advertiser(
         last = next(current, last)
         return last
 
-    return discovery.LanAdvertiser(identity, 8766, zeroconf_factory=lambda: zc, adapters=adapters)
+    return discovery.LanAdvertiser(identity, 8766, zeroconf_factory=factory, adapters=adapters)
 
 
 def test_announces_the_receiver_name_port_and_fingerprint(identity: tls.TlsIdentity) -> None:
-    zc = FakeZeroconf()
-    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")]], zc)
+    factory = FakeZeroconfFactory()
+    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")]], factory)
 
     advertiser.sync()
 
+    (zc,) = factory.instances
     (info,) = zc.registered
     assert info.type == "_voice-term._tcp.local."
     assert info.name == f"{identity.hostname.removesuffix('.local')}._voice-term._tcp.local."
@@ -93,49 +105,93 @@ def test_announces_the_receiver_name_port_and_fingerprint(identity: tls.TlsIdent
 
 
 def test_unchanged_addresses_are_not_announced_again(identity: tls.TlsIdentity) -> None:
-    zc = FakeZeroconf()
-    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")]], zc)
+    factory = FakeZeroconfFactory()
+    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")]], factory)
 
     advertiser.sync()
     advertiser.sync()
 
+    (zc,) = factory.instances
     assert zc.events == ["register"]
+    assert not zc.closed
 
 
-def test_new_address_replaces_the_announcement(identity: tls.TlsIdentity) -> None:
-    zc = FakeZeroconf()
+def test_new_address_is_announced_from_fresh_sockets(identity: tls.TlsIdentity) -> None:
+    factory = FakeZeroconfFactory()
     advertiser = make_advertiser(
-        identity, [[wifi("192.168.1.20")], [wifi("192.168.7.55")]], zc
+        identity, [[wifi("192.168.1.20")], [wifi("192.168.7.55")]], factory
     )
 
     advertiser.sync()
     advertiser.sync()
 
-    assert zc.events == ["register", "unregister", "register"]
-    assert zc.registered[-1].addresses == [socket.inet_aton("192.168.7.55")]
+    old, new = factory.instances
+    assert old.events == ["register", "unregister"]
+    assert old.closed
+    assert new.events == ["register"]
+    assert new.registered[0].addresses == [socket.inet_aton("192.168.7.55")]
+    assert not new.closed
 
 
 def test_going_offline_withdraws_the_announcement_until_an_address_returns(
     identity: tls.TlsIdentity,
 ) -> None:
-    zc = FakeZeroconf()
-    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")], [], [wifi("192.168.1.21")]], zc)
+    factory = FakeZeroconfFactory()
+    advertiser = make_advertiser(
+        identity, [[wifi("192.168.1.20")], [], [wifi("192.168.1.21")]], factory
+    )
 
     advertiser.sync()
     advertiser.sync()
+    assert len(factory.instances) == 1
+    assert factory.instances[0].events == ["register", "unregister"]
+    assert factory.instances[0].closed
+
     advertiser.sync()
 
-    assert zc.events == ["register", "unregister", "register"]
+    old, new = factory.instances
+    assert new.events == ["register"]
+    assert new.registered[0].addresses == [socket.inet_aton("192.168.1.21")]
+
+
+def test_failed_announcement_is_retried_even_if_the_old_address_returns(
+    identity: tls.TlsIdentity,
+) -> None:
+    class RefusingZeroconf(FakeZeroconf):
+        def register_service(self, info: discovery.ServiceInfo) -> None:
+            raise OSError("network is unreachable")
+
+    instances: list[FakeZeroconf] = []
+
+    def factory() -> FakeZeroconf:
+        instances.append(RefusingZeroconf() if len(instances) == 1 else FakeZeroconf())
+        return instances[-1]
+
+    home, other = [wifi("192.168.1.20")], [wifi("192.168.7.55")]
+    current = iter([home, other, home])
+    advertiser = discovery.LanAdvertiser(
+        identity, 8766, zeroconf_factory=factory, adapters=lambda: next(current)
+    )
+
+    advertiser.sync()
+    with pytest.raises(OSError):
+        advertiser.sync()
+    advertiser.sync()
+
+    assert instances[1].closed
+    assert instances[2].events == ["register"]
+    assert instances[2].registered[0].addresses == [socket.inet_aton("192.168.1.20")]
 
 
 def test_stop_withdraws_the_announcement_and_closes_zeroconf(identity: tls.TlsIdentity) -> None:
-    zc = FakeZeroconf()
-    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")]], zc)
+    factory = FakeZeroconfFactory()
+    advertiser = make_advertiser(identity, [[wifi("192.168.1.20")]], factory)
     advertiser.start()
 
     advertiser.stop()
 
-    assert zc.events[-1] == "unregister"
+    (zc,) = factory.instances
+    assert zc.events == ["register", "unregister"]
     assert zc.closed
 
 

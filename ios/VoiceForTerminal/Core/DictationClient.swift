@@ -227,7 +227,7 @@ struct DictationClient: Sendable {
     /// Checks that a receiver answers `/health`, trying the same-Wi-Fi address first and Tailscale
     /// second. Returns the path that worked.
     func checkHealth(endpoints: ReceiverEndpoints) async throws -> ReceiverPath {
-        try await perform(on: endpoints, probeBeforeFallback: false) { route in
+        try await perform(on: endpoints, probeBeforeUpload: false) { route in
             try await checkHealth(
                 baseURL: route.baseURL,
                 transport: route.transport,
@@ -244,7 +244,7 @@ struct DictationClient: Sendable {
         language: DictationLanguage = .auto,
         audioDuration: TimeInterval? = nil
     ) async throws -> String {
-        try await perform(on: endpoints, probeBeforeFallback: true) { route in
+        try await perform(on: endpoints, probeBeforeUpload: true) { route in
             try await uploadAudioData(
                 data,
                 baseURL: route.baseURL,
@@ -298,27 +298,28 @@ struct DictationClient: Sendable {
 
     /// Runs `attempt` on the same-Wi-Fi route, then the Tailscale route. Only "could not reach it"
     /// moves on to the next route: a receiver that answers with an error is the right laptop, and
-    /// retrying elsewhere would not change the answer. With `probeBeforeFallback`, a quick `/health`
-    /// probe picks the route before an upload: only a failed probe moves on. Once the probe answers,
-    /// the upload's outcome is final, so a laptop that may already have pasted the text never gets
-    /// the same recording twice.
+    /// retrying elsewhere would not change the answer. With `probeBeforeUpload` and a same-Wi-Fi
+    /// receiver paired, a `/health` probe checks each route before the upload: only a failed probe
+    /// moves on or reads as "can't reach". Once the probe answers, the upload's outcome is final, so
+    /// a laptop that may already have pasted the text never gets the same recording twice.
     private func perform<Output>(
         on endpoints: ReceiverEndpoints,
-        probeBeforeFallback: Bool,
+        probeBeforeUpload: Bool,
         _ attempt: (Route) async throws -> Output
     ) async throws -> Output {
         let routes = routes(for: endpoints)
         guard !routes.isEmpty else {
             throw DictationClientError.invalidBaseURL
         }
+        let probes = probeBeforeUpload && endpoints.local != nil
         var failures: [DictationClientError] = []
-        for (index, route) in routes.enumerated() {
-            if probeBeforeFallback && index < routes.count - 1 {
+        for route in routes {
+            if probes {
                 do {
                     try await checkHealth(
                         baseURL: route.baseURL,
                         transport: route.transport,
-                        timeoutInterval: Self.localProbeTimeout
+                        timeoutInterval: healthTimeout(for: route, endpoints: endpoints)
                     )
                 } catch let error as DictationClientError where error.isConnectionFailure {
                     failures.append(error)
