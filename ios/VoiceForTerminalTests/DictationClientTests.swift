@@ -24,6 +24,7 @@ private final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
 
 final class DictationClientTests: XCTestCase {
     private let baseURL = URL(string: "https://laptop.tailnet.ts.net")!
+    private var endpoints: ReceiverEndpoints { ReceiverEndpoints(tailscaleURL: baseURL) }
 
     func testMakeHealthRequestBuildsUnauthenticatedGET() {
         let request = DictationClient.makeHealthRequest(baseURL: baseURL)
@@ -144,7 +145,8 @@ final class DictationClientTests: XCTestCase {
             { _ in (Data(#"{"ok":true}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
         ])
         let okClient = DictationClient(transport: okTransport)
-        try await okClient.checkHealth(baseURL: baseURL)
+        let path = try await okClient.checkHealth(endpoints: endpoints)
+        XCTAssertEqual(path, .tailscale)
         XCTAssertEqual(okTransport.recordedRequests.count, 1)
 
         let badBodyTransport = MockHTTPTransport(handlers: [
@@ -152,7 +154,7 @@ final class DictationClientTests: XCTestCase {
         ])
         let badBodyClient = DictationClient(transport: badBodyTransport)
         do {
-            try await badBodyClient.checkHealth(baseURL: baseURL)
+            _ = try await badBodyClient.checkHealth(endpoints: endpoints)
             XCTFail("Expected invalidResponse error")
         } catch let error as DictationClientError {
             XCTAssertEqual(error, .invalidResponse)
@@ -168,7 +170,7 @@ final class DictationClientTests: XCTestCase {
         ])
         let client = DictationClient(transport: transport)
 
-        let text = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
+        let text = try await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "tok")
 
         XCTAssertEqual(text, "merhaba")
         XCTAssertEqual(transport.recordedRequests.count, 1)
@@ -194,7 +196,7 @@ final class DictationClientTests: XCTestCase {
 
             let text = try await client.uploadRecording(
                 at: fileURL,
-                baseURL: baseURL,
+                endpoints: endpoints,
                 token: "tok",
                 language: language
             )
@@ -227,7 +229,7 @@ final class DictationClientTests: XCTestCase {
             let client = DictationClient(transport: transport)
 
             do {
-                _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "tok")
+                _ = try await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "tok")
                 XCTFail("Expected the first failure to surface")
             } catch is DictationClientError {
                 // expected
@@ -248,7 +250,7 @@ final class DictationClientTests: XCTestCase {
         let client = DictationClient(transport: transport)
 
         do {
-            _ = try await client.uploadRecording(at: fileURL, baseURL: baseURL, token: "wrong")
+            _ = try await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "wrong")
             XCTFail("Expected unauthorized")
         } catch let error as DictationClientError {
             XCTAssertEqual(error, .unauthorized)
@@ -280,7 +282,7 @@ final class DictationClientTests: XCTestCase {
 
         let text = try await client.uploadRecording(
             at: fileURL,
-            baseURL: baseURL,
+            endpoints: endpoints,
             token: "tok",
             audioDuration: 300
         )
@@ -301,7 +303,7 @@ final class DictationClientTests: XCTestCase {
         ])
         let retryClient = DictationClient(transport: retryTransport)
 
-        _ = try await retryClient.uploadRecording(at: largeRetryURL, baseURL: baseURL, token: "tok")
+        _ = try await retryClient.uploadRecording(at: largeRetryURL, endpoints: endpoints, token: "tok")
         XCTAssertEqual(retryTransport.recordedRequests[0].timeoutInterval, 600, accuracy: 0.001)
     }
 

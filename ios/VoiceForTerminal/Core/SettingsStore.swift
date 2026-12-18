@@ -31,11 +31,15 @@ enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Persists base URL, language choice, and pending-recording file name and language in UserDefaults
-/// and the bearer token in Keychain (accessible after first unlock).
+/// Persists the Tailscale base URL, the paired same-Wi-Fi receiver, language choice, and
+/// pending-recording file name and language in UserDefaults and the bearer token in Keychain
+/// (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voice-for-terminal.baseURL"
+        static let localHost = "voice-for-terminal.localHost"
+        static let localPort = "voice-for-terminal.localPort"
+        static let localFingerprint = "voice-for-terminal.localFingerprint"
         static let pendingRecordingFileName = "voice-for-terminal.pendingRecordingFileName"
         static let language = "voice-for-terminal.language"
         static let pendingRecordingLanguage = "voice-for-terminal.pendingRecordingLanguage"
@@ -71,6 +75,37 @@ final class SettingsStore: @unchecked Sendable {
 
     var resolvedBaseURL: URL? {
         Self.normalizeBaseURL(baseURLString)
+    }
+
+    /// The laptop on the same Wi-Fi, from a version 2 pairing code.
+    var localReceiver: LocalReceiver? {
+        get {
+            guard let host = userDefaults.string(forKey: Keys.localHost),
+                  let fingerprint = userDefaults.string(forKey: Keys.localFingerprint)
+            else {
+                return nil
+            }
+            return LocalReceiver(
+                host: host,
+                port: userDefaults.integer(forKey: Keys.localPort),
+                fingerprint: fingerprint
+            )
+        }
+        set {
+            if let newValue {
+                userDefaults.set(newValue.host, forKey: Keys.localHost)
+                userDefaults.set(newValue.port, forKey: Keys.localPort)
+                userDefaults.set(newValue.fingerprint, forKey: Keys.localFingerprint)
+            } else {
+                userDefaults.removeObject(forKey: Keys.localHost)
+                userDefaults.removeObject(forKey: Keys.localPort)
+                userDefaults.removeObject(forKey: Keys.localFingerprint)
+            }
+        }
+    }
+
+    var receiverEndpoints: ReceiverEndpoints {
+        ReceiverEndpoints(local: localReceiver, tailscaleURL: resolvedBaseURL)
     }
 
     var language: DictationLanguage {
@@ -126,7 +161,7 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     var isConfigured: Bool {
-        resolvedBaseURL != nil && !loadToken().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !receiverEndpoints.isEmpty && !loadToken().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     static func normalizeBaseURL(_ raw: String) -> URL? {

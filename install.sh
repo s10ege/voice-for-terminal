@@ -124,8 +124,6 @@ grant_tailscale_operator() {
 
 check_install_prerequisites() {
   local -a failures=()
-  local ts_status_out=""
-  local ts_status_rc=0
   local has_uv=0
   local has_py311=0
 
@@ -187,27 +185,6 @@ check_install_prerequisites() {
     )
   fi
 
-  if ! command -v tailscale >/dev/null 2>&1; then
-    failures+=(
-      "Tailscale is not installed. Install it from https://tailscale.com/download/linux and sign in with: sudo tailscale up"
-    )
-  else
-    set +e
-    ts_status_out="$(tailscale status --json </dev/null 2>&1)"
-    ts_status_rc=$?
-    set -e
-
-    if [[ "$ts_status_rc" -ne 0 ]]; then
-      failures+=(
-        "Tailscale is not running or reachable (${ts_status_out%%$'\n'*}). Start tailscaled and sign in: sudo systemctl enable --now tailscaled && sudo tailscale up"
-      )
-    elif ! grep -Eq '"BackendState"[[:space:]]*:[[:space:]]*"Running"' <<<"$ts_status_out"; then
-      failures+=(
-        "Tailscale is installed but not signed in or connected. Sign in with: sudo tailscale up"
-      )
-    fi
-  fi
-
   if [[ "${#failures[@]}" -gt 0 ]]; then
     printf '[/voice for terminal] Prerequisite check failed:\n' >&2
     local item
@@ -216,6 +193,15 @@ check_install_prerequisites() {
     done
     exit 1
   fi
+}
+
+# Tailscale is optional (only for use away from the local Wi-Fi). Succeeds when it is
+# installed, running and signed in.
+tailscale_is_ready() {
+  local status_out=""
+  command -v tailscale >/dev/null 2>&1 || return 1
+  status_out="$(tailscale status --json </dev/null 2>/dev/null)" || return 1
+  grep -Eq '"BackendState"[[:space:]]*:[[:space:]]*"Running"' <<<"$status_out"
 }
 
 sync_repository() {
@@ -332,6 +318,24 @@ PY
   mv "$TMP_CONFIG" "$config_file"
   TMP_CONFIG=""
   info "Created $config_file (mode 600) with a freshly generated bearer token."
+}
+
+ensure_certificate() {
+  local venv_python="$1"
+  local config_file="$2"
+
+  "$venv_python" -m voice_for_terminal.tls --config "$config_file" </dev/null \
+    || die "Could not create the receiver certificate. Check the output above and re-run."
+}
+
+# Explains and, with the user's agreement, opens the receiver's port for the local network
+# only. Never fatal: when it cannot be done it prints the exact commands to run.
+open_firewall_for_local_network() {
+  local venv_python="$1"
+  local config_file="$2"
+
+  "$venv_python" -m voice_for_terminal.firewall --config "$config_file" || \
+    warn "The firewall may still block your iPhone. Run the commands above, then pair."
 }
 
 read_local_url() {
@@ -486,6 +490,24 @@ configure_tailscale_serve() {
   fi
 }
 
+tailscale_routes_to_receiver() {
+  local python_bin="$1"
+  local config_file="$2"
+
+  "$python_bin" - "$config_file" <<'PY'
+import sys
+
+from voice_for_terminal.config import load_config
+from voice_for_terminal.pair import PairError, discover_tailscale_https_url
+
+config = load_config(sys.argv[1])
+try:
+    discover_tailscale_https_url(host=config.host, port=config.port)
+except PairError:
+    sys.exit(1)
+PY
+}
+
 wait_for_health() {
   local local_url="$1"
   local timeout_sec="$2"
@@ -555,9 +577,27 @@ run_install() {
     exit 1
   fi
 
+  # Before the service starts, so the installer and the receiver never both create it.
+  ensure_certificate "$venv_python" "$config_file"
+
   install_systemd_service "$install_dir" "$systemd_dir"
 
-  configure_tailscale_serve "$local_url" "$venv_python"
+  open_firewall_for_local_network "$venv_python" "$config_file"
+
+  local tailscale_serving=0
+  if tailscale_is_ready; then
+    if ( configure_tailscale_serve "$local_url" "$venv_python" ); then
+      if tailscale_routes_to_receiver "$venv_python" "$config_file"; then
+        tailscale_serving=1
+      else
+        warn "Tailscale Serve is not routing HTTPS to $local_url, so pairing covers your local Wi-Fi only. If tailscale serve status shows separate /health or /dictate handlers, remove them. $TAILSCALE_ENABLE_HINT"
+      fi
+    else
+      warn "Tailscale was not set up, so pairing covers your local Wi-Fi only. Fix the problem above and re-run this installer to add it."
+    fi
+  else
+    info "Tailscale is not installed or not signed in; skipping it (optional, see the end of this output)."
+  fi
 
   local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
   wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
@@ -567,7 +607,7 @@ run_install() {
 
   printf '\n'
   if ! "$pair_bin" --config "$config_file" </dev/null; then
-    die "Could not show the pairing QR code because Tailscale Serve is not routing HTTPS to $local_url. $TAILSCALE_ENABLE_HINT"
+    die "Could not show the pairing QR code. Check the error above."
   fi
 
   printf '\n'
@@ -579,6 +619,15 @@ run_install() {
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
   printf 'Uninstall   : https://github.com/s10ege/voice-for-terminal#uninstall\n'
+  printf '\n'
+  printf 'Dictate with your iPhone on the same Wi-Fi as this computer. Nothing else to install.\n'
+  if [[ "$tailscale_serving" -eq 1 ]]; then
+    printf 'Tailscale is set up too, so dictation also works away from this Wi-Fi.\n'
+  else
+    printf 'Optional: to dictate away from this Wi-Fi, or on a network that blocks devices from\n'
+    printf 'reaching each other, install Tailscale on this computer and your iPhone, sign in, and\n'
+    printf 're-run this installer.\n'
+  fi
 }
 
 main() {

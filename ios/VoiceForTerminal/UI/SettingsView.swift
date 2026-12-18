@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var micTest = OfflineMicTestController()
     @State private var baseURLText: String = ""
+    @State private var localReceiverAddress: String?
     @State private var tokenText: String = ""
     @State private var selectedLanguage: DictationLanguage
     @State private var connectionStatus: ConnectionStatus = .idle
@@ -25,18 +26,18 @@ struct SettingsView: View {
         case setupGuide
     }
 
-    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter the URL and token below."
-    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter the URL and token below."
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token below."
+    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token below."
 
     private var isConfigured: Bool {
-        SettingsStore.normalizeBaseURL(baseURLText) != nil
+        (localReceiverAddress != nil || SettingsStore.normalizeBaseURL(baseURLText) != nil)
             && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private enum ConnectionStatus: Equatable {
         case idle
         case testing
-        case connected
+        case connected(ReceiverPath)
         case failed(String)
     }
 
@@ -69,7 +70,12 @@ struct SettingsView: View {
                             .accessibilityIdentifier("pairingErrorLabel")
                     }
 
-                    TextField("https://computer.tailnet.ts.net", text: $baseURLText)
+                    if let localReceiverAddress {
+                        LabeledContent("Same Wi-Fi", value: localReceiverAddress)
+                            .accessibilityIdentifier("localReceiverRow")
+                    }
+
+                    TextField("Tailscale URL (optional)", text: $baseURLText)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -115,7 +121,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Receiver")
                 } footer: {
-                    Text("Scan the pairing code your Receiver shows, or enter your Tailscale HTTPS URL from `tailscale serve` and the bearer token. The token is stored in the iOS Keychain so dictation works while locked.")
+                    Text("Scan the pairing code your Receiver shows while your iPhone and computer are on the same Wi-Fi. Tailscale is optional: enter your Tailscale HTTPS URL from `tailscale serve` to also dictate away from that Wi-Fi. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
 
                 Section {
@@ -365,6 +371,7 @@ struct SettingsView: View {
             }
             .onAppear {
                 baseURLText = settingsStore.baseURLString
+                localReceiverAddress = settingsStore.localReceiver?.displayAddress
                 tokenText = settingsStore.loadToken()
                 selectedLanguage = settingsStore.language
                 refreshPermissionState()
@@ -456,8 +463,8 @@ struct SettingsView: View {
         switch connectionStatus {
         case .idle, .testing:
             EmptyView()
-        case .connected:
-            Label("Connected (/health ok)", systemImage: "checkmark.circle.fill")
+        case .connected(let path):
+            Label("Connected over \(path.displayName) (/health ok)", systemImage: "checkmark.circle.fill")
                 .font(.footnote)
                 .foregroundStyle(.green)
                 .accessibilityIdentifier("connectionStatusLabel")
@@ -536,7 +543,8 @@ struct SettingsView: View {
     private func confirmPairing(_ request: PairingRequest) async {
         do {
             try coordinator.applyPairing(request)
-            baseURLText = request.baseURL.absoluteString
+            baseURLText = request.tailscaleURL?.absoluteString ?? ""
+            localReceiverAddress = request.local?.displayAddress
             tokenText = settingsStore.loadToken()
             saveError = nil
             await testConnection()
@@ -546,15 +554,20 @@ struct SettingsView: View {
     }
 
     private func testConnection() async {
-        guard let url = SettingsStore.normalizeBaseURL(baseURLText) else {
+        let tailscaleText = baseURLText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tailscaleText.isEmpty && SettingsStore.normalizeBaseURL(tailscaleText) == nil {
             connectionStatus = .failed("Enter a valid https:// URL.")
             return
         }
         settingsStore.baseURLString = baseURLText
+        let endpoints = settingsStore.receiverEndpoints
+        guard !endpoints.isEmpty else {
+            connectionStatus = .failed("Scan the pairing code shown on your laptop, or enter your Tailscale URL.")
+            return
+        }
         connectionStatus = .testing
         do {
-            try await client.checkHealth(baseURL: url)
-            connectionStatus = .connected
+            connectionStatus = .connected(try await client.checkHealth(endpoints: endpoints))
         } catch {
             connectionStatus = .failed(error.localizedDescription)
         }

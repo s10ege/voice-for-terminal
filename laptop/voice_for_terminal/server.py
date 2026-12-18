@@ -9,19 +9,28 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import signal
+import socket
+import socketserver
+import ssl
 import sys
+import threading
 import time
 from typing import Callable, Protocol
 from urllib.parse import urlsplit
 
 from voice_for_terminal.config import Config, ConfigError, load_config
+from voice_for_terminal.discovery import LanAdvertiser
 from voice_for_terminal.engine import load_transcriber
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
+from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 
 
 logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
+TLS_HANDSHAKE_TIMEOUT = 10.0
+LAN_IDLE_TIMEOUT = 60.0
+LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
 
@@ -53,13 +62,37 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         paste_enabled: bool = True,
         paster: Callable[[str], str] = paste_text,
         max_body_bytes: int = MAX_BODY_BYTES,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self.token = token
         self.transcriber = transcriber
         self.paste_enabled = paste_enabled
         self.paster = paster
         self.max_body_bytes = max_body_bytes
+        self.ssl_context = ssl_context
         super().__init__(server_address, VoiceForTerminalHandler)
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind resolves the bind address with getfqdn(), which can stall for
+        # seconds on 0.0.0.0 when reverse DNS is slow; the name is never used.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def get_request(self) -> tuple[socket.socket, object]:
+        conn, addr = super().get_request()
+        if self.ssl_context is not None:
+            # The handshake runs in the handler thread so a stalled client cannot block accept().
+            conn = self.ssl_context.wrap_socket(
+                conn, server_side=True, do_handshake_on_connect=False
+            )
+        return conn, addr
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, ConnectionError, TimeoutError)):
+            logger.info("Connection from %s dropped: %s", client_address, exc)
+            return
+        super().handle_error(request, client_address)
 
 
 class VoiceForTerminalHandler(BaseHTTPRequestHandler):
@@ -67,6 +100,13 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
     server: VoiceForTerminalServer
+
+    def setup(self) -> None:
+        if isinstance(self.request, ssl.SSLSocket):
+            self.request.settimeout(TLS_HANDSHAKE_TIMEOUT)
+            self.request.do_handshake()
+            self.request.settimeout(LAN_IDLE_TIMEOUT)
+        super().setup()
 
     def log_message(self, format: str, *args: object) -> None:
         logger.info("%s - %s", self.address_string(), format % args)
@@ -206,6 +246,24 @@ def create_server(
     )
 
 
+def create_lan_server(
+    config: Config,
+    identity: TlsIdentity,
+    *,
+    transcriber: Transcriber,
+    paster: Callable[[str], str] = paste_text,
+) -> VoiceForTerminalServer:
+    """Create the HTTPS receiver that phones on the same network connect to."""
+    return VoiceForTerminalServer(
+        (LAN_BIND_HOST, config.lan_port),
+        token=config.token,
+        transcriber=transcriber,
+        paste_enabled=config.paste_enabled,
+        paster=paster,
+        ssl_context=server_ssl_context(identity),
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="voice-for-terminal-server",
@@ -232,30 +290,52 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_paste:
             config.paste_enabled = False
         server = create_server(config)
+        identity = ensure_identity(config.tls_dir)
+        lan_server = create_lan_server(
+            config, identity, transcriber=server.transcriber, paster=server.paster
+        )
     except (ConfigError, TranscriptionError) as exc:
         logger.error("Startup failed: %s", exc)
         return 1
+    except OSError as exc:
+        logger.error(
+            "Startup failed: %s (is another receiver already using port %d or %d?)",
+            exc,
+            config.port,
+            config.lan_port,
+        )
+        return 1
+
+    servers = (server, lan_server)
 
     def _handle_signal(signum: int, _frame: object) -> None:
         logger.info("Received signal %d; shutting down", signum)
         # shutdown() must be called from another thread than serve_forever().
-        import threading
-
-        threading.Thread(target=server.shutdown, daemon=True).start()
+        for running in servers:
+            threading.Thread(target=running.shutdown, daemon=True).start()
 
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
 
-    bound_host, bound_port = server.server_address[:2]
     logger.info(
-        "/voice for terminal listening on http://%s:%d (paste=%s)",
-        bound_host,
-        bound_port,
+        "/voice for terminal listening on http://%s:%d (this laptop only) and "
+        "https://%s:%d (local network, paste=%s)",
+        *server.server_address[:2],
+        identity.hostname,
+        lan_server.server_address[1],
         "on" if config.paste_enabled else "off",
     )
+    advertiser = LanAdvertiser(identity, lan_server.server_address[1])
+    advertiser.start()
+    lan_thread = threading.Thread(target=lan_server.serve_forever, name="lan-server", daemon=True)
+    lan_thread.start()
     try:
         server.serve_forever()
     finally:
+        lan_server.shutdown()
+        lan_thread.join(timeout=2)
+        advertiser.stop()
+        lan_server.server_close()
         server.server_close()
     return 0
 

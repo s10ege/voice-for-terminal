@@ -12,8 +12,11 @@
 
 ### Connection test fails (`Test Connection`)
 - Confirm the laptop receiver (`voice-for-terminal-server`) is running and reachable at `GET /health`.
-- Confirm you entered an `https://` URL (for example from `tailscale serve status`) with no typos.
-- Confirm both your iPhone and laptop are connected to the same Tailscale tailnet.
+- Confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often stop devices from reaching each other, and a sleeping laptop does not answer.
+- Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
+- If you use a firewall on the laptop, re-run the installer (or `python -m voice_for_terminal.firewall`) so the Wi-Fi port is open for your local network.
+- If the app says the device on this Wi-Fi is not the laptop you paired, scan a fresh pairing code with `voice-for-terminal-pair`.
+- Away from your Wi-Fi, the optional Tailscale route needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your laptop.

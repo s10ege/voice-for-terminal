@@ -20,7 +20,7 @@ enum VoiceForTerminalError: Error, LocalizedError {
 }
 
 /// Coordinates lock-screen recording, silence auto-stop, Live Activity updates,
-/// and Tailscale upload with failed-recording retention.
+/// and upload (same Wi-Fi first, then Tailscale) with failed-recording retention.
 @MainActor
 final class DictationCoordinator: ObservableObject {
     static let shared: DictationCoordinator = makeShared()
@@ -177,7 +177,8 @@ final class DictationCoordinator: ObservableObject {
 
     func applyPairing(_ request: PairingRequest) throws {
         try settingsStore.saveToken(request.token)
-        settingsStore.baseURLString = request.baseURL.absoluteString
+        settingsStore.localReceiver = request.local
+        settingsStore.baseURLString = request.tailscaleURL?.absoluteString ?? ""
         dictationErrorMessage = nil
     }
 
@@ -323,7 +324,8 @@ final class DictationCoordinator: ObservableObject {
         settingsStore.pendingRecordingURL = fileURL
         settingsStore.pendingRecordingLanguage = language
 
-        guard let baseURL = settingsStore.resolvedBaseURL else {
+        let endpoints = settingsStore.receiverEndpoints
+        guard !endpoints.isEmpty else {
             keepFailedRecording(fileURL, language: language)
             let message = DictationClientError.invalidBaseURL.localizedDescription
             lastStatusMessage = message
@@ -339,7 +341,7 @@ final class DictationCoordinator: ObservableObject {
         let request = Task {
             try await client.uploadRecording(
                 at: fileURL,
-                baseURL: baseURL,
+                endpoints: endpoints,
                 token: token,
                 language: language,
                 audioDuration: audioDuration

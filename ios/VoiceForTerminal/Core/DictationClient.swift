@@ -28,6 +28,8 @@ enum DictationClientError: Error, Equatable, LocalizedError {
     case serverError(statusCode: Int)
     case invalidResponse
     case networkError(String)
+    case certificateMismatch
+    case localNetworkUnreachable(tailscalePaired: Bool)
 
     var errorDescription: String? {
         switch self {
@@ -52,6 +54,23 @@ enum DictationClientError: Error, Equatable, LocalizedError {
             return "Unexpected response from Receiver."
         case .networkError(let detail):
             return "Cannot reach Receiver: \(detail)"
+        case .certificateMismatch:
+            return "The device answering on this Wi-Fi is not the Receiver you paired with. Scan a new pairing code from your computer."
+        case .localNetworkUnreachable(let tailscalePaired):
+            if tailscalePaired {
+                return "Can't reach your Receiver on Wi-Fi or over Tailscale. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other, that the computer is awake, and that Tailscale is connected on both."
+            }
+            return "Can't reach your Receiver. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other (guest and public networks often block this), that the computer is awake, and that Local Network access is on for /voice for terminal in iOS Settings."
+        }
+    }
+
+    /// The receiver could not be reached at all, as opposed to answering with an error.
+    var isConnectionFailure: Bool {
+        switch self {
+        case .networkError, .certificateMismatch:
+            return true
+        default:
+            return false
         }
     }
 }
@@ -72,14 +91,30 @@ struct DictationClient: Sendable {
         let text: String
     }
 
+    /// How long the same-Wi-Fi receiver gets to answer before the Tailscale address is tried instead.
+    static let localProbeTimeout: TimeInterval = 4
+
+    private struct Route {
+        let baseURL: URL
+        let transport: HTTPTransport
+        let path: ReceiverPath
+    }
+
     private let transport: HTTPTransport
+    private let pinnedTransport: @Sendable (LocalReceiver) -> HTTPTransport
     private let dictateTimeoutOverride: TimeInterval?
 
+    /// `transport` reaches the Tailscale address; `pinnedTransport` makes the transport for the
+    /// same-Wi-Fi receiver, which must accept only that laptop's certificate.
     init(
         transport: HTTPTransport = URLSessionTransport(),
+        pinnedTransport: @escaping @Sendable (LocalReceiver) -> HTTPTransport = {
+            PinnedURLSessionTransport(expectedFingerprint: $0.fingerprint)
+        },
         dictateTimeout: TimeInterval? = nil
     ) {
         self.transport = transport
+        self.pinnedTransport = pinnedTransport
         self.dictateTimeoutOverride = dictateTimeout
     }
 
@@ -119,10 +154,10 @@ struct DictationClient: Sendable {
         return Self.defaultDictateTimeout
     }
 
-    static func makeHealthRequest(baseURL: URL) -> URLRequest {
+    static func makeHealthRequest(baseURL: URL, timeoutInterval: TimeInterval = 10) -> URLRequest {
         var request = URLRequest(url: baseURL.appendingPathComponent("health"))
         request.httpMethod = "GET"
-        request.timeoutInterval = 10
+        request.timeoutInterval = timeoutInterval
         return request
     }
 
@@ -189,46 +224,43 @@ struct DictationClient: Sendable {
         }
     }
 
-    func checkHealth(baseURL: URL) async throws {
-        let request = Self.makeHealthRequest(baseURL: baseURL)
-        let (data, response): (Data, URLResponse)
-        do {
-            (data, response) = try await transport.data(for: request)
-        } catch {
-            throw DictationClientError.networkError(error.localizedDescription)
+    /// Checks that a receiver answers `/health`, trying the same-Wi-Fi address first and Tailscale
+    /// second. Returns the path that worked.
+    func checkHealth(endpoints: ReceiverEndpoints) async throws -> ReceiverPath {
+        try await perform(on: endpoints, probeBeforeUpload: false) { route in
+            try await checkHealth(
+                baseURL: route.baseURL,
+                transport: route.transport,
+                timeoutInterval: healthTimeout(for: route, endpoints: endpoints)
+            )
+            return route.path
         }
-        try Self.mapHealthResponse(data: data, response: response)
     }
 
     func uploadAudioData(
         _ data: Data,
-        baseURL: URL,
+        endpoints: ReceiverEndpoints,
         token: String,
         language: DictationLanguage = .auto,
         audioDuration: TimeInterval? = nil
     ) async throws -> String {
-        let timeout = resolvedDictateTimeout(audioDuration: audioDuration, fileSize: data.count)
-        let request = try Self.makeDictateRequest(
-            baseURL: baseURL,
-            token: token,
-            audioData: data,
-            language: language,
-            timeoutInterval: timeout
-        )
-        let (responseData, response): (Data, URLResponse)
-        do {
-            (responseData, response) = try await transport.data(for: request)
-        } catch {
-            throw DictationClientError.networkError(error.localizedDescription)
+        try await perform(on: endpoints, probeBeforeUpload: true) { route in
+            try await uploadAudioData(
+                data,
+                baseURL: route.baseURL,
+                transport: route.transport,
+                token: token,
+                language: language,
+                audioDuration: audioDuration
+            )
         }
-        return try Self.mapDictateResponse(data: responseData, response: response)
     }
 
     /// Uploads the recording at `fileURL` once.
     /// Deletes the file on success; keeps the file on disk if upload fails.
     func uploadRecording(
         at fileURL: URL,
-        baseURL: URL,
+        endpoints: ReceiverEndpoints,
         token: String,
         language: DictationLanguage = .auto,
         audioDuration: TimeInterval? = nil,
@@ -244,12 +276,119 @@ struct DictationClient: Sendable {
         let measuredDuration = audioDuration ?? Self.audioDuration(at: fileURL)
         let transcript = try await uploadAudioData(
             audioData,
-            baseURL: baseURL,
+            endpoints: endpoints,
             token: token,
             language: language,
             audioDuration: measuredDuration
         )
         try? fileManager.removeItem(at: fileURL)
         return transcript
+    }
+
+    private func routes(for endpoints: ReceiverEndpoints) -> [Route] {
+        var routes: [Route] = []
+        if let local = endpoints.local {
+            routes.append(Route(baseURL: local.baseURL, transport: pinnedTransport(local), path: .localNetwork))
+        }
+        if let tailscaleURL = endpoints.tailscaleURL {
+            routes.append(Route(baseURL: tailscaleURL, transport: transport, path: .tailscale))
+        }
+        return routes
+    }
+
+    /// Runs `attempt` on the same-Wi-Fi route, then the Tailscale route. Only "could not reach it"
+    /// moves on to the next route: a receiver that answers with an error is the right laptop, and
+    /// retrying elsewhere would not change the answer. With `probeBeforeUpload` and a same-Wi-Fi
+    /// receiver paired, a `/health` probe checks each route before the upload: only a failed probe
+    /// moves on or reads as "can't reach". Once the probe answers, the upload's outcome is final, so
+    /// a laptop that may already have pasted the text never gets the same recording twice.
+    private func perform<Output>(
+        on endpoints: ReceiverEndpoints,
+        probeBeforeUpload: Bool,
+        _ attempt: (Route) async throws -> Output
+    ) async throws -> Output {
+        let routes = routes(for: endpoints)
+        guard !routes.isEmpty else {
+            throw DictationClientError.invalidBaseURL
+        }
+        let probes = probeBeforeUpload && endpoints.local != nil
+        var failures: [DictationClientError] = []
+        for route in routes {
+            if probes {
+                do {
+                    try await checkHealth(
+                        baseURL: route.baseURL,
+                        transport: route.transport,
+                        timeoutInterval: healthTimeout(for: route, endpoints: endpoints)
+                    )
+                } catch let error as DictationClientError where error.isConnectionFailure {
+                    failures.append(error)
+                    continue
+                }
+                return try await attempt(route)
+            }
+            do {
+                return try await attempt(route)
+            } catch let error as DictationClientError where error.isConnectionFailure {
+                failures.append(error)
+            }
+        }
+        throw Self.unreachableError(failures: failures, endpoints: endpoints)
+    }
+
+    private static func unreachableError(
+        failures: [DictationClientError],
+        endpoints: ReceiverEndpoints
+    ) -> DictationClientError {
+        guard endpoints.local != nil else {
+            return failures.last ?? .invalidResponse
+        }
+        if endpoints.tailscaleURL == nil, failures.first == .certificateMismatch {
+            return .certificateMismatch
+        }
+        return .localNetworkUnreachable(tailscalePaired: endpoints.tailscaleURL != nil)
+    }
+
+    /// Without a fallback the receiver gets the full health timeout: the first Wi-Fi connection can
+    /// wait on the Local Network permission prompt.
+    private func healthTimeout(for route: Route, endpoints: ReceiverEndpoints) -> TimeInterval {
+        let hasFallback = route.path == .localNetwork && endpoints.tailscaleURL != nil
+        return hasFallback ? Self.localProbeTimeout : 10
+    }
+
+    private func checkHealth(baseURL: URL, transport: HTTPTransport, timeoutInterval: TimeInterval) async throws {
+        let request = Self.makeHealthRequest(baseURL: baseURL, timeoutInterval: timeoutInterval)
+        let (data, response) = try await send(request, using: transport)
+        try Self.mapHealthResponse(data: data, response: response)
+    }
+
+    private func uploadAudioData(
+        _ data: Data,
+        baseURL: URL,
+        transport: HTTPTransport,
+        token: String,
+        language: DictationLanguage,
+        audioDuration: TimeInterval?
+    ) async throws -> String {
+        let timeout = resolvedDictateTimeout(audioDuration: audioDuration, fileSize: data.count)
+        let request = try Self.makeDictateRequest(
+            baseURL: baseURL,
+            token: token,
+            audioData: data,
+            language: language,
+            timeoutInterval: timeout
+        )
+        let (responseData, response) = try await send(request, using: transport)
+        return try Self.mapDictateResponse(data: responseData, response: response)
+    }
+
+    private func send(_ request: URLRequest, using transport: HTTPTransport) async throws -> (Data, URLResponse) {
+        do {
+            return try await transport.data(for: request)
+        } catch CertificatePinningError.mismatch {
+            throw DictationClientError.certificateMismatch
+        } catch {
+            throw DictationClientError.networkError(error.localizedDescription)
+        }
     }
 }

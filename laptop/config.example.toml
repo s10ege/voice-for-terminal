@@ -8,9 +8,14 @@
 # Generate with: openssl rand -hex 32
 token = ""
 
-# Bind on localhost by default so `tailscale serve` fronts the receiver with HTTPS.
+# Plain HTTP listens on this laptop only (loopback). `tailscale serve` fronts it with HTTPS
+# when you use the optional Tailscale path. Only loopback addresses are accepted.
 host = "127.0.0.1"
 port = 8765
+
+# HTTPS port for phones on the same Wi-Fi. The receiver creates its own certificate in
+# ~/.config/voice-for-terminal/tls and announces itself on the local network (mDNS).
+lan_port = 8766
 
 # Speech engine: "auto" picks one for this computer, or set "faster-whisper".
 # The Receiver logs its engine, model and device choice at startup.

@@ -39,6 +39,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>/voice for terminal uses the camera only to read the pairing code the Receiver shows on your computer.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>/voice for terminal connects to the Receiver on your computer over your Wi-Fi to send it your dictation. Nothing else on your network is accessed.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>/voice for terminal records your voice and sends it to the Receiver on your computer to make a transcript.</string>
 	<key>NSSupportsLiveActivities</key>

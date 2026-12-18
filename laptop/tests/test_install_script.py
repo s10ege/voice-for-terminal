@@ -15,6 +15,7 @@ import threading
 
 import pytest
 
+from voice_for_terminal import tls
 from voice_for_terminal.config import load_config
 
 
@@ -126,6 +127,10 @@ class InstallerHarness:
         self.set_tailscale()
         self.set_sudo(passwordless=True)
         self.set_curl(ok_after=1)
+
+    @property
+    def tls_dir(self) -> Path:
+        return self.home / ".config" / "voice-for-terminal" / "tls"
 
     def remove_bin(self, name: str) -> None:
         target = self.bin_dir / name
@@ -275,12 +280,16 @@ exec "{sys.executable}" "$@"
         user_bus_ok: bool = True,
         wayland_in_env: bool = True,
         crash_looping: bool = False,
+        active_services: tuple[str, ...] = (),
     ) -> None:
         """Configure stubbed systemctl behavior.
 
         crash_looping models voice-for-terminal.service with Restart=on-failure and
         RestartSec=3 crashing on start: systemd keeps restarting it (NRestarts
         grows) and it never reaches the failed state.
+
+        active_services names units that `systemctl is-active` reports as active
+        (for example "ufw").
         """
         self.remove_bin("systemctl")
         if not enabled:
@@ -299,6 +308,14 @@ for arg in "$@"; do
         printf '%s\\n' "{show_env_out}"
       fi
       exit {show_env_rc}
+      ;;
+    is-active)
+      if [[ " {" ".join(active_services)} " == *" ${{@: -1}} "* ]]; then
+        echo active
+        exit 0
+      fi
+      echo inactive
+      exit 3
       ;;
     is-failed)
       exit 1
@@ -613,15 +630,25 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert "systemctl --user restart voice-for-terminal.service" in calls
     assert "tailscale serve --bg http://127.0.0.1:8765" in calls
 
-    assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+    identity = tls.load_identity(h.tls_dir)
+    assert identity is not None
+    assert f"Receiver on this Wi-Fi: https://{identity.hostname}:8766" in res.stdout
+    assert f"(SHA-256): {identity.fingerprint}" in res.stdout
+    assert "Receiver over Tailscale (for use away from this Wi-Fi): https://test-laptop.example.ts.net" in res.stdout
     assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
     assert cfg.token not in res.stdout
     assert cfg.token not in res.stderr
     assert "--show-token" in res.stdout
     assert f"voice-for-terminal-pair --config {config_file}" in calls
-    assert res.stdout.index("Receiver URL:") < res.stdout.index("/voice for terminal laptop receiver is ready.")
+    assert res.stdout.index("Receiver on this Wi-Fi:") < res.stdout.index(
+        "/voice for terminal laptop receiver is ready."
+    )
     assert f"voice-for-terminal-speed --config {config_file}" in calls
-    assert res.stdout.index(SPEED_ESTIMATE) < res.stdout.index("Receiver URL:")
+    assert res.stdout.index(SPEED_ESTIMATE) < res.stdout.index("Receiver on this Wi-Fi:")
+    assert "same Wi-Fi" in res.stdout
+    assert "Tailscale is set up too" in res.stdout
+    assert stat.S_IMODE(identity.key_path.stat().st_mode) == 0o600
+    assert not any("tailscale" in line.lower() for line in res.stderr.splitlines() if "ERROR" in line)
 
     assert any(c.startswith("venv-python ") for c in calls)
     assert not any(cfg.token in c for c in calls)
@@ -637,7 +664,7 @@ def test_failed_speed_estimate_warns_and_still_shows_pairing_qr(tmp_path: Path) 
     speed_bin = h.home / ".local" / "share" / "voice-for-terminal" / ".venv" / "bin" / "voice-for-terminal-speed"
     assert f"Could not measure the expected speed. Try again later with: {speed_bin}" in res.stderr
     assert SPEED_ESTIMATE not in res.stdout
-    assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+    assert "Receiver on this Wi-Fi:" in res.stdout
 
 
 def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:
@@ -687,6 +714,8 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
     config_file.chmod(0o600)
     first = h.run()
     assert first.returncode == 0, first.stderr
+    first_identity = tls.load_identity(h.tls_dir)
+    assert first_identity is not None
 
     # Push a new commit in the local origin repo so upgrade pulls it.
     (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
@@ -712,7 +741,9 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
     assert not any(c.startswith("tailscale serve --bg") for c in calls)
     assert any("http://127.0.0.1:8777/health" in c for c in calls)
     assert "systemctl --user restart voice-for-terminal.service" in calls
-    assert "Receiver URL: https://test-laptop.example.ts.net" in second.stdout
+    # The certificate is created once per laptop: a reinstall keeps it, so paired phones stay paired.
+    assert tls.load_identity(h.tls_dir) == first_identity
+    assert f"https://{first_identity.hostname}:8766" in second.stdout
     assert any(ch in second.stdout for ch in ("▀", "▄", "█"))
     assert "existing-user-secret-token" not in second.stdout
     assert "existing-user-secret-token" not in second.stderr
@@ -745,7 +776,7 @@ def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path)
     assert "sudo tailscale set --operator=testuser" in calls
     assert "tailscale set --operator=testuser" in calls
     assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
-    assert calls.count("tailscale serve status --json") == 3
+    assert calls.count("tailscale serve status --json") == 4
 
 
 @pytest.mark.parametrize(
@@ -773,16 +804,19 @@ def test_tailscale_conflicting_root_is_preserved(
 
     res = h.run(piped=True)
 
-    assert res.returncode != 0
+    assert res.returncode == 0, res.stderr
     assert "already" in res.stderr
     assert "tailscale serve --bg --https=443 --set-path=/ http://127.0.0.1:8765" in res.stderr
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+    assert "Tailscale was not set up" in res.stderr
+    assert "Tailscale: not set up" in res.stdout
+    assert "/voice for terminal laptop receiver is ready." in res.stdout
 
 
 @pytest.mark.parametrize("mount", ["/health", "/health/", "/dictate", "/dictate/"])
 @pytest.mark.parametrize("foreground", [False, True])
-def test_install_refuses_pairing_when_an_endpoint_is_overridden(
+def test_pairing_leaves_out_tailscale_when_an_endpoint_is_overridden(
     tmp_path: Path, mount: str, foreground: bool
 ) -> None:
     h = InstallerHarness(tmp_path)
@@ -803,10 +837,13 @@ def test_install_refuses_pairing_when_an_endpoint_is_overridden(
 
     res = h.run(piped=True)
 
-    assert res.returncode != 0
-    assert "/voice for terminal laptop receiver is ready." not in res.stdout
-    assert "Receiver URL:" not in res.stdout
-    assert not any(ch in res.stdout for ch in ("▀", "▄", "█"))
+    assert res.returncode == 0, res.stderr
+    assert "Receiver on this Wi-Fi:" in res.stdout
+    assert "Receiver over Tailscale" not in res.stdout
+    assert "Tailscale: not set up" in res.stdout
+    assert "Tailscale is set up too" not in res.stdout
+    assert "separate /health or /dictate handlers" in res.stderr
+    assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
 
@@ -833,10 +870,10 @@ def test_tailscale_matching_root_is_left_untouched(tmp_path: Path, foreground: b
     res = h.run()
 
     assert res.returncode == 0, res.stderr
-    assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+    assert "Receiver over Tailscale (for use away from this Wi-Fi): https://test-laptop.example.ts.net" in res.stdout
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
-    assert h.calls().count("tailscale serve status --json") == 2
+    assert h.calls().count("tailscale serve status --json") == 3
 
 
 def test_tailscale_adds_root_without_changing_other_paths_or_ports(tmp_path: Path) -> None:
@@ -881,10 +918,11 @@ def test_tailscale_rechecks_root_after_operator_grant(tmp_path: Path, matching: 
 
     res = h.run()
 
-    assert (res.returncode == 0) is matching, res.stderr
+    assert res.returncode == 0, res.stderr
+    assert ("Receiver over Tailscale" in res.stdout) is matching
     assert json.loads(h.serve_config_file.read_text()) == config
     assert h.calls().count("tailscale serve --bg http://127.0.0.1:8765") == 1
-    assert h.calls().count("tailscale serve status --json") == (3 if matching else 2)
+    assert h.calls().count("tailscale serve status --json") == (4 if matching else 3)
 
 
 @pytest.mark.parametrize("mode", ["status-error", "status-invalid"])
@@ -894,9 +932,12 @@ def test_tailscale_unreadable_config_prevents_route_changes(tmp_path: Path, mode
 
     res = h.run()
 
-    assert res.returncode != 0
+    assert res.returncode == 0, res.stderr
     assert "serve status" in res.stderr
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+    assert "Tailscale was not set up" in res.stderr
+    assert "Tailscale: not set up" in res.stdout
+    assert "/voice for terminal laptop receiver is ready." in res.stdout
 
 
 @pytest.mark.parametrize(
@@ -921,9 +962,12 @@ def test_tailscale_preserves_other_port_443_settings(tmp_path: Path, config: dic
 
     res = h.run()
 
-    assert res.returncode != 0
+    assert res.returncode == 0, res.stderr
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
+    assert "Tailscale was not set up" in res.stderr
+    assert "Tailscale: not set up" in res.stdout
+    assert "/voice for terminal laptop receiver is ready." in res.stdout
 
 
 def test_tailscale_operator_permission_noninteractive_without_sudo_prints_fix(tmp_path: Path) -> None:
@@ -932,8 +976,10 @@ def test_tailscale_operator_permission_noninteractive_without_sudo_prints_fix(tm
     h.set_sudo(enabled=True, passwordless=False)
 
     res = h.run()
-    assert res.returncode != 0
+    assert res.returncode == 0, res.stderr
     assert "sudo tailscale set --operator=testuser" in res.stderr
+    assert "Receiver on this Wi-Fi:" in res.stdout
+    assert "Tailscale: not set up" in res.stdout
 
 
 def test_tailscale_https_not_enabled_prints_clear_fix(tmp_path: Path) -> None:
@@ -941,23 +987,27 @@ def test_tailscale_https_not_enabled_prints_clear_fix(tmp_path: Path) -> None:
     h.set_tailscale(serve_mode="https-disabled")
 
     res = h.run()
-    assert res.returncode != 0
+    assert res.returncode == 0, res.stderr
     assert "https://login.tailscale.com/admin/dns" in res.stderr
     assert "HTTPS Certificates" in res.stderr
+    assert "Tailscale: not set up" in res.stdout
 
 
-def test_tailscale_serve_exit0_without_route_shows_enable_link_and_fails(tmp_path: Path) -> None:
+def test_tailscale_serve_exit0_without_route_shows_enable_link_and_pairs_without_tailscale(
+    tmp_path: Path,
+) -> None:
     h = InstallerHarness(tmp_path)
     h.set_tailscale(serve_mode="enable-link-exit0")
 
     res = h.run()
-    assert res.returncode != 0
+    assert res.returncode == 0, res.stderr
     assert ENABLE_SERVE_LINK in res.stderr
-    assert "tailscale serve --bg http://127.0.0.1:8765" in res.stderr
-    assert "Tailscale Serve is not routing HTTPS to http://127.0.0.1:8765" in res.stderr
     assert "https://login.tailscale.com/admin/dns" in res.stderr
-    assert "/voice for terminal laptop receiver is ready." not in res.stdout
-    assert not any(ch in res.stdout for ch in ("▀", "▄", "█"))
+    assert "Receiver on this Wi-Fi:" in res.stdout
+    assert "Receiver over Tailscale" not in res.stdout
+    assert "Tailscale: not set up" in res.stdout
+    assert "Tailscale is set up too" not in res.stdout
+    assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
     config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
     assert f"voice-for-terminal-pair --config {config_file}" in h.calls()
 
@@ -987,7 +1037,7 @@ def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Pa
 
     assert any(ENABLE_SERVE_LINK in line for line in seen_before_enable), rest_stderr
     assert proc.returncode == 0, rest_stderr
-    assert "Receiver URL: https://test-laptop.example.ts.net" in stdout
+    assert "Receiver over Tailscale (for use away from this Wi-Fi): https://test-laptop.example.ts.net" in stdout
 
 
 def test_install_log_redirected_to_file_keeps_earlier_output(tmp_path: Path) -> None:
@@ -1037,9 +1087,6 @@ def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> Non
         ("wl-copy-only", "wtype"),
         ("wtype-only", "wl-copy"),
         ("no-python-or-uv", "Python 3.11+ or uv"),
-        ("no-tailscale", "https://tailscale.com/download/linux"),
-        ("tailscale-logged-out", "sudo tailscale up"),
-        ("tailscale-daemon-down", "tailscaled"),
         ("non-linux", "requires Linux"),
     ],
 )
@@ -1062,12 +1109,6 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     elif setup_case == "no-python-or-uv":
         h.set_uv(enabled=False)
         h.set_python3(enabled=True, fake_old_version=True)
-    elif setup_case == "no-tailscale":
-        h.set_tailscale(enabled=False)
-    elif setup_case == "tailscale-logged-out":
-        h.set_tailscale(backend_state="NeedsLogin")
-    elif setup_case == "tailscale-daemon-down":
-        h.set_tailscale(status_rc=1)
     elif setup_case == "non-linux":
         h.remove_bin("uname")
         _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho Darwin\n")
@@ -1077,6 +1118,64 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     assert expected_snippet in res.stderr
     assert not (h.home / ".local" / "share" / "voice-for-terminal").exists()
     assert not (h.home / ".config" / "voice-for-terminal").exists()
+
+
+@pytest.mark.parametrize(
+    "tailscale_setup",
+    [
+        pytest.param({"enabled": False}, id="not-installed"),
+        pytest.param({"backend_state": "NeedsLogin"}, id="logged-out"),
+        pytest.param({"status_rc": 1}, id="daemon-down"),
+    ],
+)
+def test_install_without_tailscale_sets_up_the_local_network_path_only(
+    tmp_path: Path, tailscale_setup: dict
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(**tailscale_setup)
+
+    res = h.run(piped=True)
+
+    assert res.returncode == 0, res.stderr
+    assert not any(c.startswith("tailscale serve") and "status" not in c for c in h.calls())
+    identity = tls.load_identity(h.tls_dir)
+    assert identity is not None
+    assert f"Receiver on this Wi-Fi: https://{identity.hostname}:8766" in res.stdout
+    assert "Receiver over Tailscale" not in res.stdout
+    assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
+    assert "Optional: to dictate away from this Wi-Fi" in res.stdout
+    assert "Nothing else to install" in res.stdout
+    assert "Tailscale is required" not in res.stdout + res.stderr
+    assert "/voice for terminal laptop receiver is ready." in res.stdout
+
+
+def test_install_prints_no_firewall_text_when_no_firewall_is_active(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "firewall" not in (res.stdout + res.stderr).lower()
+
+
+def test_install_explains_an_active_ufw_and_prints_exact_commands_without_a_terminal(
+    tmp_path: Path,
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("ufw",))
+    _write_exec(h.bin_dir / "ufw", f'#!/usr/bin/env bash\necho "ufw $*" >> "{h.log_file}"\n')
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "ufw firewall is active" in res.stdout
+    assert "TCP port 8766" in res.stdout
+    for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
+        assert f"sudo ufw allow from {cidr} to any port 8766 proto tcp" in res.stdout
+    assert "To open it yourself, run:" in res.stdout
+    # With no terminal to ask on, nothing is changed.
+    assert not any(c.startswith(("sudo ufw", "ufw ")) for c in h.calls())
+    assert "Receiver on this Wi-Fi:" in res.stdout
 
 
 def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
@@ -1187,7 +1286,7 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
 
         res = h.run()
         assert res.returncode == 0, res.stderr
-        assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
+        assert "Receiver on this Wi-Fi: https://vft-" in res.stdout
         assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
         assert "real-curl-test-token" not in res.stdout
     finally:
