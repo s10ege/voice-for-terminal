@@ -11,7 +11,7 @@ from typing import Mapping
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "voice-for-terminal" / "config.toml"
 VALID_DEVICES = frozenset({"auto", "cuda", "cpu"})
-VALID_ENGINES = frozenset({"auto", "faster-whisper"})
+VALID_ENGINES = frozenset({"auto", "faster-whisper", "mlx"})
 DEFAULT_LAN_PORT = 8766
 DEFAULT_NTFY_CLICK_URL = "voice-for-terminal://dictate"
 

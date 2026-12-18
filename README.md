@@ -76,7 +76,7 @@ flowchart LR
 ### Repository Layout
 
 - [`install.sh`](install.sh) - One-line installer and upgrader for the Linux Receiver.
-- [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local `faster-whisper` engine, Wayland and Windows paste helper), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
+- [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland and Windows paste helper), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -186,6 +186,22 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) Clips (`edge-tts` `tr-TR-
 
 ---
 
+## Receiver speech engine on macOS
+
+On Apple Silicon with macOS 14 or newer, the Receiver automatically loads MLX Whisper with the multilingual [large-v3-turbo model](https://huggingface.co/mlx-community/whisper-large-v3-turbo) in FP16. The first run downloads about 1.6 GB. If MLX fails to load, the Receiver logs the error and tries `faster-whisper` on the CPU. Set `engine = "mlx"` to require MLX and see any startup error directly.
+
+Intel Macs and Apple Silicon Macs running macOS 13 use `faster-whisper` on the CPU with the smaller multilingual `small` model. Mixed Turkish and English may be less accurate on the smaller model. Both engines accept `tr` and `en` for a single Dictation. For mixed speech, leave `language = ""` and omit the language header.
+
+This is a personal project. Testing on older and Intel Macs is limited to the maintainer's own hardware, and speed may vary. Python 3.12 wheels resolve for Intel macOS 13. A native Intel run is still pending. Run the check from the repository root with native Python 3.12.
+
+```bash
+python3.12 -m venv laptop/.venv
+laptop/.venv/bin/python -m pip install ./laptop
+laptop/.venv/bin/voice-for-terminal-speed --config /dev/null
+```
+
+The speed check uses the bundled sample Clip with default settings and never pastes. On Intel, look for `engine=faster-whisper model=small device=cpu` and a time in seconds per Dictation. To compare `base`, put `model = "base"` in a TOML file and pass its path to `--config`. The maintainer will keep `small` if it takes about five seconds or less on the Intel Mac running macOS 13 and switch to `base` if it takes longer.
+
 ## Receiver Setup (Linux / Wayland / Hyprland)
 
 ### Quick Install
@@ -294,9 +310,9 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `token` - Shared bearer token matching the iPhone app settings.
 - `host` / `port` - Plain HTTP listener. Defaults to `127.0.0.1:8765`; `host` must stay a loopback address, so only this laptop (and `tailscale serve`) reaches it.
 - `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
-- `engine` - `"auto"` picks the speech engine for this computer, or set `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
-- `model` - Leave `""` to pick for this computer (`large-v3-turbo` on an NVIDIA GPU, the smaller `small` on the processor), or set a `faster-whisper` model name (auto-downloaded on first run) or a local CTranslate2 model directory path. Older configs may call this `model_path`.
-- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
+- `engine` - `"auto"` picks the speech engine for this computer, or set `"mlx"` (Apple Silicon on macOS 14+) or `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
+- `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.

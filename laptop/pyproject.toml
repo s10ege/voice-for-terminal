@@ -10,6 +10,8 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "faster-whisper>=1.1.0",
+    # Darwin 23 is macOS 14. Pin the ModelHolder API used to preload MLX Whisper.
+    "mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64' and platform_release >= '23'",
     "segno>=1.6.0",
     "cryptography>=42.0",
     "zeroconf>=0.130",

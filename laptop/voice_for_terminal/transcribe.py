@@ -1,7 +1,9 @@
-"""Local Whisper transcription backed by faster-whisper (CTranslate2)."""
+"""Local Whisper transcription with faster-whisper or MLX Whisper."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import gc
 import glob
@@ -245,3 +247,55 @@ class WhisperTranscriber:
             getattr(info, "language_probability", 0.0),
         )
         return " ".join(parts).strip()
+
+
+def _has_speech(audio: np.ndarray) -> bool:
+    """True when faster-whisper's default voice activity detection finds speech."""
+    from faster_whisper.vad import get_speech_timestamps
+
+    return bool(get_speech_timestamps(audio))
+
+
+class MLXTranscriber:
+    """Transcribe Clips with MLX Whisper's process-wide model cache."""
+
+    # MLX streams belong to their thread. Keep loading and inference on the
+    # same thread even though the Receiver handles each Dictation on a new one.
+    _worker = ThreadPoolExecutor(max_workers=1)
+
+    def __init__(self, model_path: str, *, language: str = "", initial_prompt: str = "") -> None:
+        self._model_path = model_path
+        self._language = language.strip() or None
+        self._initial_prompt = initial_prompt.strip() or None
+        try:
+            self._transcribe, self.device = self._worker.submit(self._load).result()
+        except Exception as exc:
+            raise TranscriptionError(f"Failed to load MLX Whisper model {model_path}: {exc}") from exc
+
+    def _load(self) -> tuple[Callable[..., dict[str, Any]], str]:
+        from mlx.core import cpu, default_device, float16
+        from mlx_whisper.transcribe import ModelHolder, transcribe
+
+        # Populate the same cache transcribe() uses before /health becomes ready.
+        ModelHolder.get_model(self._model_path, float16)
+        return transcribe, "cpu" if default_device() == cpu else "gpu"
+
+    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
+        audio = decode_audio_bytes(audio_bytes)
+        # MLX Whisper has no vad_filter and invents text from silence. Apply the
+        # same voice activity detection faster-whisper uses and skip silent Clips.
+        if not _has_speech(audio):
+            logger.info("No speech detected in Clip; skipping MLX transcription")
+            return ""
+        try:
+            result = self._worker.submit(
+                self._transcribe,
+                audio,
+                path_or_hf_repo=self._model_path,
+                language=self._language if language is None else language,
+                initial_prompt=self._initial_prompt,
+                condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
+            ).result()
+            return result["text"].strip()
+        except Exception as exc:
+            raise TranscriptionError(f"MLX Whisper inference failed: {exc}") from exc

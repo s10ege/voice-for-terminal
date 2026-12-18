@@ -1,7 +1,7 @@
 """End-to-end Receiver check: a real server process transcribes the bundled sample Clip.
 
-Downloads a small Whisper model on first run. Pasting is switched off, so no desktop
-session is required and the test runs the same on Linux, macOS and Windows.
+Downloads MLX turbo on supported Macs and a tiny CPU model elsewhere.
+Pasting is switched off, so no desktop session is required.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 import os
 from pathlib import Path
+import platform
 import re
 import socket
 import subprocess
@@ -31,7 +32,11 @@ from voice_for_terminal.speed import SAMPLE_CLIP
 FIXTURE_WAV = SAMPLE_CLIP
 EXPECTED_TRANSCRIPT = "testing local dictation one two three"
 MAX_WORD_ERROR_RATE = 0.25
-MODEL = "tiny.en"
+EXPECT_MLX = (
+    sys.platform == "darwin"
+    and platform.machine() == "arm64"
+    and int(platform.mac_ver()[0].split(".")[0]) >= 14
+)
 STARTUP_TIMEOUT_SECONDS = 600.0
 TOKEN = "e2e-test-token"
 
@@ -57,15 +62,14 @@ def _read_log(path: Path) -> str:
 def receiver_url(tmp_path: Path) -> Iterator[str]:
     port = _free_port()
     config_path = tmp_path / "config.toml"
+    overrides = [] if EXPECT_MLX else ['model = "tiny.en"', 'device = "cpu"']
     config_path.write_text(
         "\n".join(
             [
                 f'token = "{TOKEN}"',
                 'host = "127.0.0.1"',
                 f"port = {port}",
-                f'model = "{MODEL}"',
-                'device = "cpu"',
-                'compute_type = "int8"',
+                *overrides,
                 "paste_enabled = false",
                 "",
             ]
@@ -90,6 +94,9 @@ def receiver_url(tmp_path: Path) -> Iterator[str]:
                 if time.monotonic() > deadline:
                     pytest.fail(f"Receiver not healthy after {STARTUP_TIMEOUT_SECONDS:.0f}s:\n{_read_log(log_path)}")
                 time.sleep(0.5)
+            if EXPECT_MLX:
+                log_text = _read_log(log_path)
+                assert "Speech engine: engine=mlx model=mlx-community/whisper-large-v3-turbo " in log_text, log_text
             yield url
         finally:
             proc.terminate()

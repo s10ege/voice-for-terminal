@@ -105,8 +105,7 @@ def test_validate_for_server_requires_token_and_valid_port() -> None:
     with pytest.raises(ConfigError, match="engine"):
         Config(token="secret", engine="whisper.cpp").validate_for_server()
 
-    with pytest.raises(ConfigError, match="engine"):
-        Config(token="secret", engine="mlx").validate_for_server()
+    Config(token="secret", engine="mlx").validate_for_server()
 
     Config(token="secret").validate_for_server()
 
