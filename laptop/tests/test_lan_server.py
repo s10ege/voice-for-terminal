@@ -190,6 +190,7 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
     monkeypatch.setattr(server_module, "LanAdvertiser", FakeAdvertiser)
     monkeypatch.setattr(server_module, "load_transcriber", lambda _config: (_LoadableStub(), None))
     results: dict[str, object] = {}
+    original_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
 
     def probe_then_stop() -> None:
         identity = tls.load_identity(tmp_path / "tls")
@@ -207,14 +208,17 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
             except (OSError, AttributeError):
                 threading.Event().wait(0.1)
                 identity = tls.load_identity(tmp_path / "tls")
-        os.kill(os.getpid(), signal.SIGTERM)
+        if signal.getsignal(signal.SIGTERM) is not original_handlers[signal.SIGTERM]:
+            os.kill(os.getpid(), signal.SIGTERM)
 
-    prober = threading.Thread(target=probe_then_stop)
+    prober = threading.Thread(target=probe_then_stop, daemon=True)
     prober.start()
     try:
         assert server_module.main(["--config", str(config_file)]) == 0
     finally:
         prober.join(timeout=5)
+        for sig, handler in original_handlers.items():
+            signal.signal(sig, handler)
 
     assert results == {"plain": 200, "lan": 200}
     assert announced[0].startswith("start vft-") and announced[0].endswith(f":{lan_port}")
