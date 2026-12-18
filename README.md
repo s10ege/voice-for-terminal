@@ -10,6 +10,10 @@ A Dictation started in the app keeps the screen awake while you speak and restor
 
 The capitalized words Dictation, Clip, Transcript, Receiver, Pairing and Trigger are defined in [`GLOSSARY.md`](GLOSSARY.md).
 
+![/voice for terminal iOS Simulator dictation demo](docs/simulator-demo.gif)
+
+_iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip to the localhost `voice-for-terminal-server` Receiver and shows the returned Transcript (GitHub Actions macOS runner, CPU `tiny.en`, `--no-paste`)._
+
 ---
 
 ## Why This Architecture Exists (The iOS Lock-Screen Limit)
