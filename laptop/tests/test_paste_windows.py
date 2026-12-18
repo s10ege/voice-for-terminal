@@ -75,8 +75,9 @@ def test_windows_paste_copies_then_sends_ctrl_v() -> None:
         Foreground(r"C:\Program Files\PuTTY\putty.exe"),
         Foreground(r"C:\Tools\KiTTY\kitty.exe"),
         Foreground(r"C:\Program Files\Alacritty\alacritty.exe"),
+        Foreground(r"C:\Program Files\WezTerm\wezterm-gui.exe"),
     ],
-    ids=["mintty", "putty", "kitty", "alacritty"],
+    ids=["mintty", "putty", "kitty", "alacritty", "wezterm"],
 )
 def test_windows_paste_uses_shift_insert_for_terminals_without_ctrl_v(focused: Foreground) -> None:
     desktop = FakeDesktop(focused)
