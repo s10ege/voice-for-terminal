@@ -776,7 +776,7 @@ def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path)
     assert "sudo tailscale set --operator=testuser" in calls
     assert "tailscale set --operator=testuser" in calls
     assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
-    assert calls.count("tailscale serve status --json") == 3
+    assert calls.count("tailscale serve status --json") == 4
 
 
 @pytest.mark.parametrize(
@@ -841,6 +841,8 @@ def test_pairing_leaves_out_tailscale_when_an_endpoint_is_overridden(
     assert "Receiver on this Wi-Fi:" in res.stdout
     assert "Receiver over Tailscale" not in res.stdout
     assert "Tailscale: not set up" in res.stdout
+    assert "Tailscale is set up too" not in res.stdout
+    assert "separate /health or /dictate handlers" in res.stderr
     assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
@@ -871,7 +873,7 @@ def test_tailscale_matching_root_is_left_untouched(tmp_path: Path, foreground: b
     assert "Receiver over Tailscale (for use away from this Wi-Fi): https://test-laptop.example.ts.net" in res.stdout
     assert json.loads(h.serve_config_file.read_text()) == config
     assert not any(c.startswith("tailscale serve --bg") for c in h.calls())
-    assert h.calls().count("tailscale serve status --json") == 2
+    assert h.calls().count("tailscale serve status --json") == 3
 
 
 def test_tailscale_adds_root_without_changing_other_paths_or_ports(tmp_path: Path) -> None:
@@ -920,7 +922,7 @@ def test_tailscale_rechecks_root_after_operator_grant(tmp_path: Path, matching: 
     assert ("Receiver over Tailscale" in res.stdout) is matching
     assert json.loads(h.serve_config_file.read_text()) == config
     assert h.calls().count("tailscale serve --bg http://127.0.0.1:8765") == 1
-    assert h.calls().count("tailscale serve status --json") == 3
+    assert h.calls().count("tailscale serve status --json") == (4 if matching else 3)
 
 
 @pytest.mark.parametrize("mode", ["status-error", "status-invalid"])
@@ -1000,9 +1002,11 @@ def test_tailscale_serve_exit0_without_route_shows_enable_link_and_pairs_without
     res = h.run()
     assert res.returncode == 0, res.stderr
     assert ENABLE_SERVE_LINK in res.stderr
+    assert "https://login.tailscale.com/admin/dns" in res.stderr
     assert "Receiver on this Wi-Fi:" in res.stdout
     assert "Receiver over Tailscale" not in res.stdout
     assert "Tailscale: not set up" in res.stdout
+    assert "Tailscale is set up too" not in res.stdout
     assert any(ch in res.stdout for ch in ("▀", "▄", "█"))
     config_file = h.home / ".config" / "voice-for-terminal" / "config.toml"
     assert f"voice-for-terminal-pair --config {config_file}" in h.calls()

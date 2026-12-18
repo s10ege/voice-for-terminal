@@ -490,6 +490,24 @@ configure_tailscale_serve() {
   fi
 }
 
+tailscale_routes_to_receiver() {
+  local python_bin="$1"
+  local config_file="$2"
+
+  "$python_bin" - "$config_file" <<'PY'
+import sys
+
+from voice_for_terminal.config import load_config
+from voice_for_terminal.pair import PairError, discover_tailscale_https_url
+
+config = load_config(sys.argv[1])
+try:
+    discover_tailscale_https_url(host=config.host, port=config.port)
+except PairError:
+    sys.exit(1)
+PY
+}
+
 wait_for_health() {
   local local_url="$1"
   local timeout_sec="$2"
@@ -569,7 +587,11 @@ run_install() {
   local tailscale_serving=0
   if tailscale_is_ready; then
     if ( configure_tailscale_serve "$local_url" "$venv_python" ); then
-      tailscale_serving=1
+      if tailscale_routes_to_receiver "$venv_python" "$config_file"; then
+        tailscale_serving=1
+      else
+        warn "Tailscale Serve is not routing HTTPS to $local_url, so pairing covers your local Wi-Fi only. If tailscale serve status shows separate /health or /dictate handlers, remove them. $TAILSCALE_ENABLE_HINT"
+      fi
     else
       warn "Tailscale was not set up, so pairing covers your local Wi-Fi only. Fix the problem above and re-run this installer to add it."
     fi
