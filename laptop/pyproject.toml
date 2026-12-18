@@ -32,9 +32,13 @@ voice-for-terminal-server = "voice_for_terminal.server:main"
 voice-for-terminal-notify = "voice_for_terminal.notify:main"
 voice-for-terminal-demo = "voice_for_terminal.demo:main"
 voice-for-terminal-pair = "voice_for_terminal.pair:main"
+voice-for-terminal-speed = "voice_for_terminal.speed:main"
 
 [tool.setuptools.packages.find]
 include = ["voice_for_terminal*"]
+
+[tool.setuptools.package-data]
+voice_for_terminal = ["samples/*.wav"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

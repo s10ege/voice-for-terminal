@@ -53,6 +53,7 @@ CORE_BINARIES = (
 )
 
 ENABLE_SERVE_LINK = "https://login.tailscale.com/f/serve?node=nTestNode123"
+SPEED_ESTIMATE = "Expected speed: about 1.2 s per typical Dictation (timed on the bundled 6-second sample Clip)."
 
 
 def _write_exec(path: Path, content: str) -> Path:
@@ -195,6 +196,10 @@ echo "voice-for-terminal-pair $*" >> "{self.log_file}"
 PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voice_for_terminal.pair "$@"
 PAIR
       chmod +x "$bin_dir/voice-for-terminal-pair"
+      cat > "$bin_dir/voice-for-terminal-speed" <<'SPEED'
+{self.speed_stub()}
+SPEED
+      chmod +x "$bin_dir/voice-for-terminal-speed"
     fi
     ;;
   *)
@@ -203,6 +208,18 @@ PAIR
 esac
 """,
         )
+
+    def speed_stub(self) -> str:
+        """Speed command stub: prints the estimate, or fails when speed-fails exists."""
+        fail_flag = self.state_dir / "speed-fails"
+        return f"""#!/usr/bin/env bash
+echo "voice-for-terminal-speed $*" >> "{self.log_file}"
+if [[ -f "{fail_flag}" ]]; then
+  echo "voice-for-terminal-speed: Failed to initialize Whisper model" >&2
+  exit 1
+fi
+echo "{SPEED_ESTIMATE}"
+"""
 
     def set_python3(self, *, enabled: bool, fake_old_version: bool = False) -> None:
         self.remove_bin("python3")
@@ -236,6 +253,10 @@ echo "voice-for-terminal-pair $*" >> "{self.log_file}"
 PYTHONPATH="{laptop_dir}" exec "{sys.executable}" -m voice_for_terminal.pair "$@"
 PAIR
   chmod +x "$bin_dir/voice-for-terminal-pair"
+  cat > "$bin_dir/voice-for-terminal-speed" <<'SPEED'
+{self.speed_stub()}
+SPEED
+  chmod +x "$bin_dir/voice-for-terminal-speed"
   exit 0
 fi
 PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
@@ -599,9 +620,24 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert "--show-token" in res.stdout
     assert f"voice-for-terminal-pair --config {config_file}" in calls
     assert res.stdout.index("Receiver URL:") < res.stdout.index("/voice for terminal laptop receiver is ready.")
+    assert f"voice-for-terminal-speed --config {config_file}" in calls
+    assert res.stdout.index(SPEED_ESTIMATE) < res.stdout.index("Receiver URL:")
 
     assert any(c.startswith("venv-python ") for c in calls)
     assert not any(cfg.token in c for c in calls)
+
+
+def test_failed_speed_estimate_warns_and_still_shows_pairing_qr(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    (h.state_dir / "speed-fails").touch()
+
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+
+    speed_bin = h.home / ".local" / "share" / "voice-for-terminal" / ".venv" / "bin" / "voice-for-terminal-speed"
+    assert f"Could not measure the expected speed. Try again later with: {speed_bin}" in res.stderr
+    assert SPEED_ESTIMATE not in res.stdout
+    assert "Receiver URL: https://test-laptop.example.ts.net" in res.stdout
 
 
 def test_fresh_install_cuda_when_nvidia_driver_present(tmp_path: Path) -> None:

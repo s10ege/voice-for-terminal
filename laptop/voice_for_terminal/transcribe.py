@@ -60,6 +60,17 @@ def _preload_nvidia_libs() -> None:
         _CUDA_LIBS_LOADED = True
 
 
+def cuda_device_count() -> int:
+    """Count the NVIDIA GPUs faster-whisper can use; 0 when CUDA is unavailable."""
+    try:
+        _preload_nvidia_libs()
+        import ctranslate2
+
+        return ctranslate2.get_cuda_device_count()
+    except Exception:
+        return 0
+
+
 def decode_audio_bytes(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
     """Decode raw audio bytes (e.g. audio/mp4 AAC .m4a) into 16 kHz mono float32."""
     if not data:

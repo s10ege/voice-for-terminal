@@ -15,8 +15,9 @@ from typing import Callable, Protocol
 from urllib.parse import urlsplit
 
 from voice_for_terminal.config import Config, ConfigError, load_config
+from voice_for_terminal.engine import load_transcriber
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
-from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
+from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 
 
 logger = logging.getLogger(__name__)
@@ -194,15 +195,7 @@ def create_server(
     """Create a configured VoiceForTerminalServer ready to serve requests."""
     config.validate_for_server()
     if transcriber is None:
-        whisper = WhisperTranscriber(
-            model_path=config.model_path,
-            device=config.device,
-            compute_type=config.compute_type,
-            language=config.language,
-            initial_prompt=config.initial_prompt,
-        )
-        whisper.load()
-        transcriber = whisper
+        transcriber, _choice = load_transcriber(config)
 
     return VoiceForTerminalServer(
         (config.host, config.port),

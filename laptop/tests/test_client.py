@@ -29,12 +29,13 @@ from voice_for_terminal.client import (
     select_capture_backend,
 )
 from voice_for_terminal.server import MAX_BODY_BYTES
+from voice_for_terminal.speed import SAMPLE_CLIP
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, decode_audio_bytes
 
 from test_server import running_server
 
 
-FIXTURE_WAV = Path(__file__).resolve().parent / "fixtures" / "sample_dictation.wav"
+FIXTURE_WAV = SAMPLE_CLIP
 
 
 def _sine_pcm16(duration_s: float, *, amplitude: float = 0.5, sample_rate: int = SAMPLE_RATE) -> bytes:

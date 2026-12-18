@@ -10,6 +10,7 @@ from typing import Mapping
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "voice-for-terminal" / "config.toml"
 VALID_DEVICES = frozenset({"auto", "cuda", "cpu"})
+VALID_ENGINES = frozenset({"auto", "faster-whisper"})
 
 
 class ConfigError(ValueError):
@@ -23,7 +24,8 @@ class Config:
     token: str = ""
     host: str = "127.0.0.1"
     port: int = 8765
-    model_path: str = "large-v3-turbo"
+    engine: str = "auto"
+    model: str = ""
     device: str = "auto"
     compute_type: str = "int8"
     language: str = ""
@@ -40,12 +42,17 @@ class Config:
             )
         if not (1 <= self.port <= 65535):
             raise ConfigError(f"port must be between 1 and 65535, got {self.port}")
+        self.validate_engine()
+
+    def validate_engine(self) -> None:
+        if self.engine not in VALID_ENGINES:
+            raise ConfigError(
+                f"engine must be one of {sorted(VALID_ENGINES)}, got {self.engine!r}"
+            )
         if self.device not in VALID_DEVICES:
             raise ConfigError(
                 f"device must be one of {sorted(VALID_DEVICES)}, got {self.device!r}"
             )
-        if not self.model_path.strip():
-            raise ConfigError("model_path must not be empty")
 
     def validate_for_notify(self) -> None:
         url = self.ntfy_topic_url.strip()
@@ -93,11 +100,17 @@ def load_config(config_path: str | Path | None = None) -> Config:
     elif explicit:
         raise ConfigError(f"Config file not found: {path}")
 
+    # `model_path` is the older name of `model`, kept so existing config files still load.
+    if "model" in raw and "model_path" in raw:
+        raise ConfigError("Set only `model`: `model_path` is its older name")
+    model_key = "model_path" if "model_path" in raw else "model"
+
     cfg = Config(
         token=str(_require_type(raw, "token", str, "")),
         host=str(_require_type(raw, "host", str, "127.0.0.1")),
         port=int(_require_type(raw, "port", int, 8765)),
-        model_path=str(_require_type(raw, "model_path", str, "large-v3-turbo")),
+        engine=str(_require_type(raw, "engine", str, "auto")),
+        model=str(_require_type(raw, model_key, str, "")),
         device=str(_require_type(raw, "device", str, "auto")),
         compute_type=str(_require_type(raw, "compute_type", str, "int8")),
         language=str(_require_type(raw, "language", str, "")),
@@ -108,7 +121,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, "")),
     )
 
-    if cfg.model_path.startswith("~"):
-        cfg.model_path = str(Path(cfg.model_path).expanduser())
+    if cfg.model.startswith("~"):
+        cfg.model = str(Path(cfg.model).expanduser())
 
     return cfg

@@ -121,7 +121,7 @@ Measured through the Receiver's own `WhisperTranscriber` + `sanitize_for_paste` 
 | **Character Error Rate (CER)** | **`1.56%`** | FLEURS: `13,395` hits, `85` sub, `65` del, `61` ins (`13,545` ref chars) |
 | **Mixed TR+EN WER / CER (synthetic TTS speech)** | **`14.74%`** / **`5.12%`** | `18` fixed sentences (`14` Turkish with English tech terms, `4` English), `83.1 s` audio: `133` word hits, `21` sub, `2` del, `0` ins (`156` ref words; `5/18` exact-match utterances, all `4` English ones exact) |
 | Dataset & subset | `google/fleurs` `tr_tr` `test` (`n = 100`) | Pinned rev `70bb2e84b976b7e960aa89f1c648e09c59f894dd`, `--seed 42` (`95` unique sentences, `21.4 min` audio, CC-BY-4.0) |
-| Model & decoding | `large-v3-turbo`, `int8`, `language = ""` | Code defaults (`Config()`), without the example config's `initial_prompt` (`vad_filter = true`, `beam_size = 5`, `condition_on_previous_text = false`, `initial_prompt = ""`) |
+| Model & decoding | `large-v3-turbo`, `int8`, `language = ""` | `bench_accuracy.py` defaults, without the example config's `initial_prompt` (`vad_filter = true`, `beam_size = 5`, `condition_on_previous_text = false`, `initial_prompt = ""`) |
 | Device & hardware | `device = "cpu"` (Intel Core i7-7820HQ, 4 logical CPUs, Linux x86_64) | Measured on CPU with the same model and `int8` quantization; GPU vs. CPU changes latency, not Transcript accuracy (`1.58x` RTF on CPU for FLEURS) |
 
 - **Text normalization (`turkish_lower_no_punct_v1`):** Applied identically to reference texts and Transcripts before `jiwer` scoring: Unicode NFC -> Turkish-aware lowercasing (`İ` -> `i`, `I` -> `ı`, `.lower()`, strip stray combining dot `U+0307`) -> remove apostrophes (`'`, `’`, `‘`, `ʼ`) so Turkish proper-noun suffixes remain attached to their stem -> replace remaining Unicode punctuation/symbols with spaces -> collapse whitespace.
@@ -166,7 +166,7 @@ The installer automates the manual steps below:
 - Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, Tailscale installed and signed in, and a Wayland paste tool) and prints a clear fix if anything is missing.
 - Installs or upgrades the Receiver into `~/.local/share/voice-for-terminal`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
-- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, fronts the configured Receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, and runs `voice-for-terminal-pair` to show the Pairing QR code and HTTPS URL in the terminal.
+- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, fronts the configured Receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission), waits for `/health`, runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, and runs `voice-for-terminal-pair` to show the Pairing QR code and HTTPS URL in the terminal.
 - Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
 
 `voice-for-terminal-pair` reads `tailscale serve status --json`, including foreground routes. It requires an HTTPS `/` handler whose proxy exactly matches the configured Receiver URL, with no upstream path suffix. Separate `/health`, `/health/`, `/dictate`, or `/dictate/` handlers prevent Pairing on that HTTPS origin, even if they point to the same Receiver. Inspect those handlers before changing them; `voice-for-terminal-pair` emits no QR code or token unless it finds a qualifying route.
@@ -249,7 +249,9 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 
 - `token` - Shared bearer token matching the iPhone app settings.
 - `host` / `port` - Defaults to `127.0.0.1:8765` so only `tailscale serve` reaches it.
-- `model_path` - `"large-v3-turbo"` (auto-downloaded on first run) or a local CTranslate2 model directory path.
+- `engine` - `"auto"` picks the speech engine for this computer, or set `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
+- `model` - Leave `""` to pick for this computer (`large-v3-turbo` on an NVIDIA GPU, the smaller `small` on the processor), or set a `faster-whisper` model name (auto-downloaded on first run) or a local CTranslate2 model directory path. Older configs may call this `model_path`.
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`).
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
@@ -316,14 +318,14 @@ Try a full Dictation directly on the laptop without an iPhone app installed yet.
    - **Fresh install:** Complete steps 1 and 2 in [Receiver Setup](#receiver-setup-linux--wayland--hyprland) (`laptop[cuda]` for NVIDIA GPU or `laptop` for CPU-only, plus `~/.config/voice-for-terminal/config.toml` with a non-empty `token`).
 
    Make sure one of `parec` (`pipewire-pulse` / `pulseaudio-utils`), `pw-record` (`pipewire-audio`), or `arecord` (`alsa-utils`) is on `PATH` for microphone capture.
-2. **First-run model download:** On the very first launch with the default `model_path = "large-v3-turbo"`, `faster-whisper` downloads the CTranslate2 model weights (~1.6 GB) to the local Hugging Face cache before `/health` becomes ready. Subsequent runs load from cache in a few seconds.
+2. **First-run model download:** On the very first launch, `faster-whisper` downloads the CTranslate2 model weights (~1.6 GB for `large-v3-turbo` on an NVIDIA GPU) to the local Hugging Face cache before `/health` becomes ready. Subsequent runs load from cache in a few seconds.
 3. **Run the one command:**
 
    ```bash
    ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-demo
    ```
 
-   You can also invoke it as `~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print Transcripts without pasting into the focused window). To smoke-test without a microphone, pass `--wav ~/.local/share/voice-for-terminal/laptop/tests/fixtures/sample_dictation.wav --no-paste`.
+   You can also invoke it as `~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print Transcripts without pasting into the focused window). To smoke-test without a microphone, pass `--wav ~/.local/share/voice-for-terminal/laptop/voice_for_terminal/samples/sample_dictation.wav --no-paste`.
 
 4. **What to expect:**
    - If the Receiver is not already healthy on `GET /health`, `voice-for-terminal-demo` starts `voice_for_terminal.server` for you and waits for Whisper to finish loading (if a Receiver is already running, it reuses it).

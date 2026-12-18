@@ -30,11 +30,12 @@ from voice_for_terminal.demo import (
     run_demo_loop,
     wait_for_receiver,
 )
+from voice_for_terminal.speed import SAMPLE_CLIP
 
 from test_server import running_server
 
 
-FIXTURE_WAV = Path(__file__).resolve().parent / "fixtures" / "sample_dictation.wav"
+FIXTURE_WAV = SAMPLE_CLIP
 
 
 def _free_port() -> int:
@@ -159,7 +160,7 @@ def test_managed_receiver_starts_and_stops_child_process() -> None:
         return proc
 
     out = io.StringIO()
-    cfg = Config(token="secret", host="127.0.0.1", port=8765, model_path="tiny.en")
+    cfg = Config(token="secret", host="127.0.0.1", port=8765, model="tiny.en")
     with managed_receiver(
         cfg,
         config_path="/tmp/demo.toml",
@@ -298,7 +299,7 @@ def test_demo_e2e_starts_real_receiver_with_tiny_cpu_model_and_no_paste(
                 'token = "e2e-demo-token"',
                 'host = "127.0.0.1"',
                 f"port = {port}",
-                'model_path = "tiny.en"',
+                'model = "tiny.en"',
                 'device = "cpu"',
                 'compute_type = "int8"',
                 'language = "en"',

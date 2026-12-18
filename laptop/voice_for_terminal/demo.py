@@ -137,7 +137,7 @@ def managed_receiver(
     paste_label = "off" if (no_paste or not config.paste_enabled) else "on"
     print(
         f"Starting local receiver at {base_url} "
-        f"(model={config.model_path}, device={config.device}, paste={paste_label})...",
+        f"(model={config.model or 'auto'}, device={config.device}, paste={paste_label})...",
         file=out_stream,
         flush=True,
     )

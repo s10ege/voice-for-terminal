@@ -25,9 +25,10 @@ from voice_for_terminal.client import (
     is_receiver_healthy,
     post_dictate,
 )
+from voice_for_terminal.speed import SAMPLE_CLIP
 
 
-FIXTURE_WAV = Path(__file__).resolve().parent / "fixtures" / "sample_dictation.wav"
+FIXTURE_WAV = SAMPLE_CLIP
 EXPECTED_TRANSCRIPT = "testing local dictation one two three"
 MAX_WORD_ERROR_RATE = 0.25
 MODEL = "tiny.en"
@@ -62,7 +63,7 @@ def receiver_url(tmp_path: Path) -> Iterator[str]:
                 f'token = "{TOKEN}"',
                 'host = "127.0.0.1"',
                 f"port = {port}",
-                f'model_path = "{MODEL}"',
+                f'model = "{MODEL}"',
                 'device = "cpu"',
                 'compute_type = "int8"',
                 "paste_enabled = false",
