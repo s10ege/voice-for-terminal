@@ -1,8 +1,9 @@
-"""Text paste helpers for Wayland and Windows that never press Enter."""
+"""Text paste helpers for Wayland, macOS and Windows that never press Enter."""
 
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import threading
 import time
 from typing import Callable, Protocol, Sequence
 
+from voice_for_terminal.macos import MacKeyboard
 from voice_for_terminal.win32 import VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V, Foreground, Win32Desktop
 
 
@@ -65,9 +67,11 @@ def paste_text(
     sleep: Callable[[float], None] = time.sleep,
     platform: str = sys.platform,
     desktop: WindowsDesktop | None = None,
+    keyboard: MacKeyboard | None = None,
 ) -> str:
     """Paste text into the currently focused window without pressing Enter.
 
+    On macOS, copies the text to the clipboard and sends Cmd+V via Quartz.
     On Windows, copies the text to the clipboard and sends Ctrl+V (Shift+Insert for
     mintty, PuTTY, KiTTY, Alacritty and WezTerm). Otherwise assumes Wayland: prefers
     `omarchy-clipboard-paste-text --universal` when available (which sends Ctrl+Shift+V
@@ -81,7 +85,13 @@ def paste_text(
 
     with _paste_lock:
         backend = _paste_cleaned(
-            cleaned, which=which, run=run, sleep=sleep, platform=platform, desktop=desktop
+            cleaned,
+            which=which,
+            run=run,
+            sleep=sleep,
+            platform=platform,
+            desktop=desktop,
+            keyboard=keyboard,
         )
         # The focused app reads the clipboard only after it handles the keystroke, so keep
         # the lock briefly or the next paste could replace this Transcript first.
@@ -97,10 +107,13 @@ def _paste_cleaned(
     sleep: Callable[[float], None],
     platform: str,
     desktop: WindowsDesktop | None,
+    keyboard: MacKeyboard | None,
 ) -> str:
     """Copy the Transcript and send the paste keystroke; the caller holds `_paste_lock`."""
     if platform == "win32":
         return _paste_windows(cleaned, desktop or _real_desktop())
+    if platform == "darwin":
+        return _paste_macos(cleaned, run, keyboard)
 
     backend = select_paste_backend(which)
 
@@ -151,6 +164,34 @@ def _paste_cleaned(
         "No supported paste tool found on PATH "
         f"(expected {OMARCHY_PASTE_CMD} or wl-copy + wtype)"
     )
+
+
+@functools.cache
+def _real_keyboard() -> MacKeyboard:
+    return MacKeyboard()
+
+
+def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard | None) -> str:
+    try:
+        keyboard = keyboard or _real_keyboard()
+        if not keyboard.can_post_events():
+            raise PasteError(
+                "macOS paste blocked. In System Settings > Privacy & Security > Accessibility, "
+                f"enable the Receiver's Python ({os.path.realpath(sys.executable)}). "
+                "Restart the Receiver if pasting is still blocked."
+            )
+        # A LaunchAgent may have no locale. Make pbcopy interpret stdin as UTF-8.
+        run(
+            ["/usr/bin/pbcopy"],
+            input=cleaned.encode("utf-8"),
+            env={**os.environ, "LC_ALL": "en_US.UTF-8"},
+            check=True,
+            timeout=_PASTE_TIMEOUT_SECONDS,
+        )
+        keyboard.send_cmd_v()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PasteError(f"macOS paste failed: {exc}") from exc
+    return "macos"
 
 
 @functools.cache
