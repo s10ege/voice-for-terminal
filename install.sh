@@ -576,7 +576,6 @@ run_install() {
   printf 'Config file : %s\n' "$config_file"
   printf 'Pair again  : %s\n' "$pair_bin"
   printf 'Manual token: %s --show-token\n' "$pair_bin"
-  printf 'Speed check : %s\n' "$speed_bin"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
   printf 'Uninstall   : https://github.com/s10ege/voice-for-terminal#uninstall\n'

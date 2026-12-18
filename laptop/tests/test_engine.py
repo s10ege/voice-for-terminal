@@ -10,18 +10,15 @@ import pytest
 
 from voice_for_terminal.config import Config
 from voice_for_terminal.engine import EngineChoice, Facts, choose_engine, load_transcriber
-from voice_for_terminal.transcribe import TranscriptionError
 
 
-APPLE_SILICON = Facts("Darwin", "arm64", macos_major=15, mlx_installed=True)
-APPLE_SILICON_VENTURA = Facts("Darwin", "arm64", macos_major=13)
-INTEL_MAC = Facts("Darwin", "x86_64", macos_major=13)
+APPLE_SILICON = Facts("Darwin", "arm64")
+INTEL_MAC = Facts("Darwin", "x86_64")
 LINUX_NVIDIA = Facts("Linux", "x86_64", nvidia_gpu=True)
 LINUX_CPU = Facts("Linux", "x86_64")
 WINDOWS_NVIDIA = Facts("Windows", "x86_64", nvidia_gpu=True)
 WINDOWS_CPU = Facts("Windows", "x86_64")
 
-MLX_TURBO = ("mlx", "mlx-community/whisper-large-v3-turbo", "gpu", "float16")
 CUDA_TURBO = ("faster-whisper", "large-v3-turbo", "cuda", "int8")
 CPU_SMALL = ("faster-whisper", "small", "cpu", "int8")
 
@@ -29,12 +26,7 @@ CPU_SMALL = ("faster-whisper", "small", "cpu", "int8")
 @pytest.mark.parametrize(
     ("facts", "overrides", "expected"),
     [
-        pytest.param(APPLE_SILICON, {}, MLX_TURBO, id="apple-silicon"),
-        pytest.param(
-            Facts("Darwin", "arm64", macos_major=14, mlx_installed=True), {}, MLX_TURBO, id="apple-silicon-sonoma"
-        ),
-        pytest.param(APPLE_SILICON_VENTURA, {}, CPU_SMALL, id="apple-silicon-ventura"),
-        pytest.param(Facts("Darwin", "arm64", macos_major=15), {}, CPU_SMALL, id="apple-silicon-without-mlx"),
+        pytest.param(APPLE_SILICON, {}, CPU_SMALL, id="apple-silicon"),
         pytest.param(INTEL_MAC, {}, CPU_SMALL, id="intel-mac"),
         # Same as before the automatic choice: large-v3-turbo on CUDA with int8.
         pytest.param(LINUX_NVIDIA, {}, CUDA_TURBO, id="linux-nvidia"),
@@ -44,7 +36,6 @@ CPU_SMALL = ("faster-whisper", "small", "cpu", "int8")
         pytest.param(WINDOWS_CPU, {}, CPU_SMALL, id="windows-cpu"),
         pytest.param(APPLE_SILICON, {"engine": "faster-whisper"}, CPU_SMALL, id="override-engine-faster-whisper"),
         pytest.param(APPLE_SILICON, {"device": "cpu"}, CPU_SMALL, id="override-device-keeps-faster-whisper"),
-        pytest.param(LINUX_CPU, {"engine": "mlx"}, MLX_TURBO, id="override-engine-mlx"),
         pytest.param(
             INTEL_MAC, {"model": "base"}, ("faster-whisper", "base", "cpu", "int8"), id="override-model"
         ),
@@ -92,8 +83,3 @@ def test_load_transcriber_logs_the_choice(
     assert choice == EngineChoice("faster-whisper", "small", "cpu", "int8", "no MLX engine for this Mac")
     assert loaded == [("small", {"device": "cpu", "compute_type": "int8"})]
     assert "Speech engine: engine=faster-whisper model=small device=cpu compute_type=int8" in caplog.text
-
-
-def test_load_transcriber_refuses_mlx_until_it_is_installed() -> None:
-    with pytest.raises(TranscriptionError, match="MLX engine is not installed"):
-        load_transcriber(Config(engine="mlx"), facts=APPLE_SILICON)

@@ -10,7 +10,7 @@ from typing import Mapping
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "voice-for-terminal" / "config.toml"
 VALID_DEVICES = frozenset({"auto", "cuda", "cpu"})
-VALID_ENGINES = frozenset({"auto", "faster-whisper", "mlx"})
+VALID_ENGINES = frozenset({"auto", "faster-whisper"})
 
 
 class ConfigError(ValueError):
