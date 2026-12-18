@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import http.client
 import json
-import os
 from pathlib import Path
 import signal
 import socket
@@ -209,7 +208,7 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
                 threading.Event().wait(0.1)
                 identity = tls.load_identity(tmp_path / "tls")
         if signal.getsignal(signal.SIGTERM) is not original_handlers[signal.SIGTERM]:
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
 
     prober = threading.Thread(target=probe_then_stop, daemon=True)
     prober.start()

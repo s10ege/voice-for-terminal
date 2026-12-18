@@ -36,7 +36,7 @@ def make_run(
 
 def test_no_plan_without_an_active_firewall() -> None:
     run, _calls = make_run(active=())
-    assert firewall.detect(8766, run=run) is None
+    assert firewall.detect(8766, run=run, platform="linux") is None
 
 
 def test_no_plan_off_linux() -> None:
@@ -48,7 +48,7 @@ def test_no_plan_off_linux() -> None:
 def test_active_ufw_gets_a_plan_for_local_ranges_only() -> None:
     run, _calls = make_run(active=("ufw",))
 
-    plan = firewall.detect(8766, run=run)
+    plan = firewall.detect(8766, run=run, platform="linux")
 
     assert plan is not None and plan.name == "ufw"
     assert "8766" in plan.reason and "blocks incoming" in plan.reason
@@ -64,18 +64,18 @@ def test_active_ufw_gets_a_plan_for_local_ranges_only() -> None:
 
 def test_ufw_that_already_allows_the_port_needs_no_change() -> None:
     run, _calls = make_run(active=("ufw",), ufw_status=f"Status: active\n\n{UFW_RULE_FOR_PORT}\n")
-    assert firewall.detect(8766, run=run) is None
+    assert firewall.detect(8766, run=run, platform="linux") is None
 
 
 def test_ufw_status_for_another_port_does_not_count() -> None:
     run, _calls = make_run(active=("ufw",), ufw_status="8765/tcp ALLOW 192.168.0.0/16\n")
-    assert firewall.detect(8766, run=run) is not None
+    assert firewall.detect(8766, run=run, platform="linux") is not None
 
 
 def test_firewalld_only_gets_instructions() -> None:
     run, _calls = make_run(active=("firewalld",))
 
-    plan = firewall.detect(8766, run=run)
+    plan = firewall.detect(8766, run=run, platform="linux")
 
     assert plan is not None and plan.name == "firewalld"
     assert plan.commands == ()
@@ -86,7 +86,7 @@ def test_firewalld_only_gets_instructions() -> None:
 @pytest.fixture
 def ufw_plan() -> firewall.FirewallPlan:
     run, _calls = make_run(active=("ufw",))
-    plan = firewall.detect(8766, run=run)
+    plan = firewall.detect(8766, run=run, platform="linux")
     assert plan is not None
     return plan
 
