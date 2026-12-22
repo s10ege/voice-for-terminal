@@ -76,6 +76,8 @@ def test_help_documents_both_uninstall_flags() -> None:
     assert result.returncode == 0, result.stdout
     assert "-Uninstall  " in result.stdout
     assert "-Uninstall -Purge  " in result.stdout
+    plain, purge = result.stdout.split("-Uninstall  ")[1].split("-Uninstall -Purge  ")
+    assert "Windows Firewall rules" in plain and "Windows Firewall rules" in purge
 
 
 @windows_only
@@ -287,6 +289,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     (command,) = (line for line in output.splitlines() if "New-NetFirewallRule" in line)
     for opening in ("-Protocol TCP -LocalPort 8766", "-Protocol UDP -LocalPort 5353"):
         assert f"{opening} -Profile Private -RemoteAddress LocalSubnet" in command
+    assert "Windows must treat that Wi-Fi as a Private network" in output[output.index(command) :]
     assert "tailscale serve --bg http://127.0.0.1:8765" in output
     assert_warned_before_start(output)
 
@@ -372,6 +375,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     output = machine.install(answer="y")
     assert machine.returncode == 0
     assert "Added the two firewall rules" in output and "New-NetFirewallRule" not in output
+    assert output.count("Windows must treat that Wi-Fi as a Private network") == 1
     assert machine.elevation_count() == 2, "both rules take one approval"
     rules = sorted(machine.firewall_rules(), key=lambda rule: rule["Protocol"])
     assert [Path(rule.pop("Program")) for rule in rules] == [program, program]
@@ -407,6 +411,8 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert not machine.app_dir.exists()
     assert machine.identity() == paired
     assert machine.model_cache.is_dir()
+    assert "Kept the Receiver's Windows Firewall rules" in output
+    assert len(machine.firewall_rules()) == 2
     assert machine.elevation_count() == 2
 
     # A reinstall on a computer with an NVIDIA driver and Tailscale already in use. CI has no GPU,
@@ -467,6 +473,11 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert machine.query("Get-NetFirewallRule -DisplayName vft-owner-rule | ForEach-Object { @{ Name = $_.Name } }")
     assert shared_cache.read_text(encoding="utf-8") == "owner"
     assert set(tailscale_calls.read_text().split("\n")) <= {"serve status --json ", ""}
+
+    # With no firewall rules left, a plain uninstall does not claim to keep any.
+    output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall")
+    assert machine.returncode == 0
+    assert "Windows Firewall rules" not in output
 
 
 # CTranslate2 finds cuBLAS and cuDNN by these file names, so look them up the same way it does.

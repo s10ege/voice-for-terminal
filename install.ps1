@@ -59,7 +59,8 @@ Uninstall:
 Options:
   -Uninstall         Remove the Receiver: its logon task, private Python and all installed packages.
                      Keeps the config, certificate and bearer token, so a reinstall needs no new
-                     Pairing. Also keeps the downloaded speech models and the logs.
+                     Pairing. Also keeps the downloaded speech models, the logs and the
+                     Receiver's Windows Firewall rules.
   -Uninstall -Purge  Remove everything the Receiver owns, including the speech models, config,
                      certificate, bearer token, logs and its Windows Firewall rules. Never touches
                      your GPU driver, other Python installs, shared caches or Tailscale.
@@ -437,10 +438,15 @@ except PairError:
         return $LASTEXITCODE -eq 0
     }
 
+    function Show-PrivateNetworkStep {
+        Write-Host 'Windows must treat that Wi-Fi as a Private network (Settings > Network & internet > your Wi-Fi >'
+        Write-Host 'Private network).'
+    }
+
     function Show-Reachability([bool]$SameWifi, [bool]$Tailscale, $Facts) {
         if ($SameWifi) {
-            Write-Host 'Dictate with your iPhone on the same Wi-Fi as this computer. Windows must treat that Wi-Fi as a'
-            Write-Host 'Private network (Settings > Network & internet > your Wi-Fi > Private network).'
+            Write-Host 'Dictate with your iPhone on the same Wi-Fi as this computer.'
+            Show-PrivateNetworkStep
         }
         if ($Tailscale) {
             Write-Host 'Tailscale already routes to the Receiver and needs no firewall rule, so its address is in the'
@@ -453,6 +459,8 @@ except PairError:
             Write-Host "To allow the same Wi-Fi (TCP port $($Facts.lan_port) and UDP port 5353), run this line in PowerShell as administrator:"
             Write-Host ''
             Write-Host "  $(Get-FirewallAllowCommand $Facts.program $Facts.lan_port)"
+            Write-Host ''
+            Show-PrivateNetworkStep
             if (-not $Tailscale) {
                 Write-Host ''
                 Write-Host 'Or use Tailscale, which needs no firewall rule: install it here and on your iPhone, sign in, run this'
@@ -544,6 +552,9 @@ except PairError:
         if (-not $Purge) {
             Write-Info 'Removed the Receiver, its logon task and its private Python.'
             Write-Info "Kept the config, certificate and bearer token in $ConfigDir, so a reinstall needs no new Pairing."
+            if (Get-ReceiverFirewallRule) {
+                Write-Info "Kept the Receiver's Windows Firewall rules."
+            }
             Write-Info "Kept the speech models and logs in $DataDir. To remove everything, run: & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge"
             return
         }
