@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import http.client
 import json
+import logging
 from pathlib import Path
 import signal
 import socket
@@ -162,15 +163,15 @@ def capped_lan_server(
 
 
 def test_connections_past_the_cap_are_closed_without_starting_more_threads(
-    identity: tls.TlsIdentity,
+    identity: tls.TlsIdentity, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO, logger=server_module.__name__)
     with capped_lan_server(identity, max_connections=2) as server:
         port = server.server_address[1]
+        threads_before = set(threading.enumerate())
         held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
         excess: list[socket.socket] = []
         try:
-            time.sleep(0.3)
-            threads_at_cap = threading.active_count()
             for _ in range(5):
                 extra = socket.create_connection(("127.0.0.1", port), timeout=5)
                 excess.append(extra)
@@ -178,7 +179,8 @@ def test_connections_past_the_cap_are_closed_without_starting_more_threads(
                     assert extra.recv(1) == b""
                 except ConnectionError:
                     pass
-            assert threading.active_count() == threads_at_cap
+                assert f"Connection from {extra.getsockname()} dropped" in caplog.text
+            assert len(set(threading.enumerate()) - threads_before) == 2
         finally:
             for sock in held + excess:
                 sock.close()
@@ -191,15 +193,24 @@ def test_health_and_dictate_succeed_while_other_connections_are_open_up_to_the_c
         port = server.server_address[1]
         held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
         try:
-            trust = trusting(identity)
-            status, payload = https_request(server, trust, identity.hostname, "GET", "/health")
-            assert (status, payload) == (200, {"ok": True})
+            raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1")
+            conn.sock = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
+            try:
+                conn.request("GET", "/health")
+                response = conn.getresponse()
+                assert (response.status, json.loads(response.read())) == (200, {"ok": True})
 
-            status, payload = https_request(
-                server, trust, identity.hostname, "POST", "/dictate", body=b"audio",
-                headers={"Content-Type": "audio/mp4", "Authorization": "Bearer lan-secret"},
-            )
-            assert (status, payload) == (200, {"text": "merhaba Claude Code"})
+                conn.request(
+                    "POST", "/dictate", body=b"audio",
+                    headers={"Content-Type": "audio/mp4", "Authorization": "Bearer lan-secret"},
+                )
+                response = conn.getresponse()
+                assert (response.status, json.loads(response.read())) == (
+                    200, {"text": "merhaba Claude Code"},
+                )
+            finally:
+                conn.close()
         finally:
             for sock in held:
                 sock.close()

@@ -93,6 +93,7 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
     def process_request(self, request: socket.socket, client_address: object) -> None:
         # Connections past the cap are closed here, before a handler thread is started.
         if not self._connection_slots.acquire(blocking=False):
+            logger.info("Connection from %s dropped: too many open connections", client_address)
             self.shutdown_request(request)
             return
         try:
