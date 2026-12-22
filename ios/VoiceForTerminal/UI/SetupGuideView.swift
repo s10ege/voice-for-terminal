@@ -7,7 +7,7 @@ struct SetupGuideView: View {
 
             Section {
                 GuideStepRow(number: 1, text: "Keep your iPhone on the same Wi-Fi as your computer.")
-                GuideStepRow(number: 2, text: "The installer shows a Pairing QR code when it finishes. To show it again, run voice-for-terminal-pair on your computer.")
+                GuideStepRow(number: 2, text: "The installer shows a Pairing QR code when it finishes. To show it again, run the install command on your computer again.")
                 GuideStepRow(number: 3, text: "In /voice for terminal, tap Scan Pairing Code and point the camera at the Pairing QR code.")
                 GuideStepRow(number: 4, text: "Tap Save & Test. When iOS asks to find devices on your local network, tap Allow.")
             } header: {

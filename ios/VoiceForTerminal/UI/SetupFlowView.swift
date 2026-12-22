@@ -131,7 +131,7 @@ struct SetupFlowView: View {
 
             ConnectionStatusLabel(status: pairingStatus, identifier: "setupFlowPairingStatus")
         } footer: {
-            Text("Closed the QR code? Run voice-for-terminal-pair on your computer to show it again.")
+            Text("Closed the QR code? Run the install command on your computer again to show it.")
         }
 
         Section {
