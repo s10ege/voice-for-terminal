@@ -188,10 +188,6 @@ struct SetupFlowState: Equatable, Sendable {
         }
     }
 
-    var currentSteps: [SetupStepItem] {
-        connectionMode.steps(for: computerSystem)
-    }
-
     mutating func advanceToPair() {
         step = .pair
     }

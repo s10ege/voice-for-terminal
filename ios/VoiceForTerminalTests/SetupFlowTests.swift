@@ -156,7 +156,6 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(state.navigationTitle, "Step 1 of 2")
         XCTAssertEqual(state.computerSystem, .macOS)
         XCTAssertEqual(state.connectionMode, .sameWiFi)
-        XCTAssertEqual(state.currentSteps, SetupConnectionMode.sameWiFi.steps(for: .macOS))
 
         state.computerSystem = .windows
         state.advanceToPair()
@@ -164,7 +163,6 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(state.navigationTitle, "Step 2 of 2")
 
         state.connectionMode = .anywhere
-        XCTAssertEqual(state.currentSteps, SetupConnectionMode.anywhere.steps(for: .windows))
 
         state.returnToInstall()
         XCTAssertEqual(state.step, .install)
