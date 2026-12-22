@@ -82,17 +82,18 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         config = load_config(config_path=args.config)
-        config.validate_for_notify()
-        click_url = config.ntfy_click_url
-        if click_url.strip().lower().startswith("shortcuts://"):
+        if config.ntfy_click_url.strip().lower().startswith("shortcuts://"):
             print(
                 "voice-for-terminal-notify: the iOS Shortcut is being retired; ignoring the "
                 f"shortcuts:// ntfy_click_url and using {DEFAULT_NTFY_CLICK_URL} to open the "
                 "/voice for terminal app instead. Update ntfy_click_url in your config.toml.",
                 file=sys.stderr,
             )
-            click_url = DEFAULT_NTFY_CLICK_URL
-        send_speak_now(config.ntfy_topic_url, token=config.ntfy_token, click_url=click_url)
+            config.ntfy_click_url = DEFAULT_NTFY_CLICK_URL
+        config.validate_for_notify()
+        send_speak_now(
+            config.ntfy_topic_url, token=config.ntfy_token, click_url=config.ntfy_click_url
+        )
     except (ConfigError, NotifyError) as exc:
         print(f"voice-for-terminal-notify: {exc}", file=sys.stderr)
         return 1

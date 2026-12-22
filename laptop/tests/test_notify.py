@@ -120,13 +120,23 @@ def test_main_empty_click_url_sends_a_cue_only(
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize(
+    "legacy_url",
+    [
+        "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal",
+        "shortcuts://run-shortcut?name=Yazı",
+    ],
+)
 def test_main_replaces_a_legacy_shortcuts_link_and_warns(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    legacy_url: str,
 ) -> None:
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
         'ntfy_topic_url = "https://ntfy.sh/test-topic"\n'
-        'ntfy_click_url = "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"\n',
+        f'ntfy_click_url = "{legacy_url}"\n',
         encoding="utf-8",
     )
 
