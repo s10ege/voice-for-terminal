@@ -1,0 +1,417 @@
+"""Tests for the root install.ps1 script.
+
+The lifecycle test installs, upgrades and removes the real Receiver, with its real logon task and
+real firewall rules, in the profile of the current user. It runs only on a throwaway CI machine,
+where VFT_WINDOWS_INSTALL_E2E is set.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+import contextlib
+from functools import partial
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+import urllib.request
+import zipfile
+
+import pytest
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+INSTALL_SCRIPT = REPO_ROOT / "install.ps1"
+HEALTH_URL = "http://127.0.0.1:8765/health"
+TAILSCALE_URL = "https://laptop.example.ts.net"
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="install.ps1 needs Windows PowerShell")
+
+
+def test_script_is_ascii_because_windows_powershell_misreads_anything_else() -> None:
+    assert INSTALL_SCRIPT.read_bytes().isascii()
+
+
+def powershell(script: str, env: dict[str, str] | None = None, timeout: float = 900) -> subprocess.CompletedProcess[str]:
+    """Run `script` in Windows PowerShell 5.1, the version every Windows 10 and 11 has."""
+    return subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+
+
+@windows_only
+def test_windows_older_than_10_is_refused() -> None:
+    result = powershell(
+        "function Get-CimInstance { [pscustomobject]@{ Version = '6.3.9600' } }; "
+        f"& '{INSTALL_SCRIPT}'"
+    )
+
+    assert result.returncode != 0
+    assert "needs Windows 10 or newer" in result.stdout
+    assert "6.3.9600" in result.stdout
+    assert "Downloading" not in result.stdout
+
+
+@windows_only
+def test_help_documents_both_uninstall_flags() -> None:
+    result = powershell(f"& '{INSTALL_SCRIPT}' -Help")
+
+    assert result.returncode == 0, result.stdout
+    assert "-Uninstall  " in result.stdout
+    assert "-Uninstall -Purge  " in result.stdout
+
+
+@windows_only
+@pytest.mark.parametrize("flags", ["-Purge", "-Remove"])
+def test_wrong_flags_are_refused_instead_of_installing(flags: str) -> None:
+    result = powershell(f"& '{INSTALL_SCRIPT}' {flags}")
+
+    assert result.returncode != 0
+    assert "Downloading" not in result.stdout
+
+
+@windows_only
+def test_piping_into_iex_leaves_the_session_as_it_was() -> None:
+    """`irm | iex` runs in the user's own session, which has to survive an error unchanged."""
+    result = powershell(
+        "function Get-CimInstance { [pscustomobject]@{ Version = '6.3.9600' } }; "
+        f"try {{ Get-Content -Raw '{INSTALL_SCRIPT}' | Invoke-Expression }} catch {{ }}; "
+        "\"alive $ErrorActionPreference [$env:UV_CACHE_DIR$env:PYTHONUTF8] $(Test-Path function:Install-Receiver)\"",
+        env={key: value for key, value in os.environ.items() if key not in {"UV_CACHE_DIR", "PYTHONUTF8"}},
+    )
+
+    assert "alive Continue [] False" in result.stdout
+
+
+# --- The whole lifecycle on a throwaway machine -------------------------------------------------
+
+
+class Machine:
+    """The CI machine: runs the installer as its user would and looks at what it left behind."""
+
+    def __init__(self, tmp_path: Path, archive_url: str) -> None:
+        self.data_dir = Path(os.environ["LOCALAPPDATA"]) / "voice-for-terminal"
+        self.app_dir = self.data_dir / "app"
+        self.model_cache = self.data_dir / "cache" / "huggingface"
+        self.config_dir = Path.home() / ".config" / "voice-for-terminal"
+        self.elevations = tmp_path / "elevations.log"
+        self.stubs = tmp_path / "stubs"
+        self.stubs.mkdir()
+        system_root = os.environ["SystemRoot"]
+        self.env = {
+            **os.environ,
+            "VOICE_FOR_TERMINAL_ARCHIVE_URL": archive_url,
+            # No Python, git, uv or real Tailscale: only what a fresh Windows has.
+            "PATH": os.pathsep.join(
+                [str(self.stubs), rf"{system_root}\System32", system_root, rf"{system_root}\System32\WindowsPowerShell\v1.0"]
+            ),
+        }
+        # The logon task does not get this test's environment, so the installer must not either.
+        for name in ("HF_HOME", "PYTHONUTF8", "UV_CACHE_DIR"):
+            self.env.pop(name, None)
+
+    def install(self, command: str = f"& '{INSTALL_SCRIPT}'", *, answer: str = "", approve: bool = True) -> str:
+        """Run the installer; `answer` replies to its question, `approve` to the Windows approval prompt."""
+        elevate = "Microsoft.PowerShell.Management\\Start-Process @args" if approve else (
+            "throw 'The operation was canceled by the user.'"
+        )
+        before = f"function Start-Process {{ Add-Content '{self.elevations}' ($args -join ' '); {elevate} }}; "
+        if answer:
+            before += f"function Read-Host {{ '{answer}' }}; "
+        result = powershell(before + command, env=self.env)
+        print(result.stdout)
+        self.returncode = result.returncode
+        return result.stdout
+
+    def elevation_count(self) -> int:
+        return len(self.elevations.read_text().splitlines()) if self.elevations.exists() else 0
+
+    def stub(self, name: str, content: str) -> None:
+        (self.stubs / f"{name}.cmd").write_text(f"@echo off\r\n{content}\r\n", encoding="ascii")
+
+    def query(self, script: str) -> list[dict]:
+        result = powershell(f"$ErrorActionPreference = 'Stop'; ConvertTo-Json -Compress -InputObject @({script})")
+        assert result.returncode == 0, result.stdout
+        return json.loads(result.stdout)
+
+    def task(self) -> dict | None:
+        found = self.query(
+            "Get-ScheduledTask | Where-Object TaskName -eq 'voice-for-terminal' | ForEach-Object { @{ "
+            "State = \"$($_.State)\"; Execute = $_.Actions[0].Execute; Arguments = $_.Actions[0].Arguments; "
+            "LogonType = \"$($_.Principal.LogonType)\"; RunLevel = \"$($_.Principal.RunLevel)\"; "
+            "Trigger = $_.Triggers[0].CimClass.CimClassName; TriggerUser = $_.Triggers[0].UserId; "
+            "TimeLimit = $_.Settings.ExecutionTimeLimit; Battery = -not $_.Settings.DisallowStartIfOnBatteries } }"
+        )
+        return found[0] if found else None
+
+    def listener(self, port: int) -> dict:
+        """The process that answers on `port`, with its window and its console host, if any."""
+        found = self.query(
+            f"Get-NetTCPConnection -State Listen -LocalPort {port} | ForEach-Object {{ "
+            "$process = Get-Process -Id $_.OwningProcess; @{ Id = $process.Id; Path = $process.Path; "
+            "Window = [int64]$process.MainWindowHandle; "
+            "Consoles = @(Get-CimInstance Win32_Process -Filter \"ParentProcessId=$($process.Id)\" | "
+            "Where-Object Name -eq 'conhost.exe').Count } }"
+        )
+        assert len(found) == 1, found
+        return found[0]
+
+    def firewall_rules(self) -> list[dict]:
+        """The firewall rules for programs in the Receiver's private folder."""
+        return self.query(
+            f"Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -like '{self.app_dir}\\*' }} | "
+            "ForEach-Object { $rule = $_ | Get-NetFirewallRule; $ports = $rule | Get-NetFirewallPortFilter; @{ "
+            "Program = $_.Program; Action = \"$($rule.Action)\"; Direction = \"$($rule.Direction)\"; "
+            "Profile = \"$($rule.Profile)\"; Protocol = $ports.Protocol; LocalPort = \"$($ports.LocalPort)\"; "
+            "RemoteAddress = \"$(($rule | Get-NetFirewallAddressFilter).RemoteAddress)\" } }"
+        )
+
+    def identity(self) -> dict[str, bytes]:
+        """Everything a paired iPhone depends on: config (with the token), certificate and key."""
+        return {path.name: path.read_bytes() for path in self.config_dir.rglob("*") if path.is_file()}
+
+
+def healthy() -> bool:
+    try:
+        with urllib.request.urlopen(HEALTH_URL, timeout=2) as response:
+            return json.load(response) == {"ok": True}
+    except (OSError, ValueError):
+        return False
+
+
+def wait_until(condition, seconds: float = 90) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.5)
+    return False
+
+
+@contextlib.contextmanager
+def serve(address: tuple[str, int], handler) -> Iterator[int]:
+    server = ThreadingHTTPServer(address, handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+class StaleReceiver(BaseHTTPRequestHandler):
+    """Another process that already answers /health on the Receiver's port."""
+
+    def do_GET(self) -> None:
+        body = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def build_archive(folder: Path) -> None:
+    """The archive GitHub serves for the repository, with a tiny default model to keep CI quick."""
+    tracked = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "laptop"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    with zipfile.ZipFile(folder / "main.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in tracked:
+            data = (REPO_ROOT / name).read_bytes()
+            if name == "laptop/config.example.toml":
+                assert data.count(b'\nmodel = ""') == 1
+                data = data.replace(b'\nmodel = ""', b'\nmodel = "tiny.en"')
+            archive.writestr(f"voice-for-terminal-main/{name}", data)
+
+
+@pytest.fixture
+def machine(tmp_path: Path) -> Iterator[Machine]:
+    site = tmp_path / "site"
+    site.mkdir()
+    build_archive(site)
+    with serve(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(site))) as port:
+        machine = Machine(tmp_path, f"http://127.0.0.1:{port}/main.zip")
+        cached_models = Path(os.environ.get("HF_HOME", "")) / "hub"
+        if os.environ.get("HF_HOME") and cached_models.is_dir():
+            shutil.copytree(cached_models, machine.model_cache / "hub")
+        yield machine
+        print((machine.data_dir / "logs" / "receiver.log").read_text(encoding="utf-8", errors="replace")
+              if (machine.data_dir / "logs" / "receiver.log").exists() else "no Receiver log")
+        machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge")
+
+
+@windows_only
+@pytest.mark.skipif("VFT_WINDOWS_INSTALL_E2E" not in os.environ, reason="changes the real user profile")
+def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
+    # A first install the way the README says, with nobody there to answer questions.
+    output = machine.install(f"Get-Content -Raw '{INSTALL_SCRIPT}' | Invoke-Expression")
+    assert machine.returncode == 0
+    assert "No NVIDIA GPU found" in output
+    assert re.search(r"Expected speed: about [\d.]+ s per typical Dictation", output)
+    assert "\u2588" in output, "the Pairing QR code is missing"
+    assert "-Uninstall" in output and "-Uninstall -Purge" in output
+    assert machine.elevation_count() == 0
+    assert "New-NetFirewallRule" in output and "-Profile Private -RemoteAddress LocalSubnet" in output
+    assert "tailscale serve --bg http://127.0.0.1:8765" in output
+
+    config = tomllib.loads((machine.config_dir / "config.toml").read_text(encoding="utf-8"))
+    assert re.fullmatch(r"[0-9a-f]{64}", config["token"])
+    assert config["token"] not in output
+    paired = machine.identity()
+    assert set(paired) == {"config.toml", "receiver-cert.pem", "receiver-key.pem"}
+    assert (machine.model_cache / "hub").is_dir()
+
+    # The logon task: this user only, no administrator rights, no console.
+    task = machine.task()
+    assert task is not None
+    assert task["State"] == "Running"
+    assert Path(task["Execute"]) == machine.app_dir / "venv" / "Scripts" / "pythonw.exe"
+    assert (task["LogonType"], task["RunLevel"], task["Trigger"]) == ("Interactive", "Limited", "MSFT_TaskLogonTrigger")
+    assert task["TriggerUser"]
+    assert (task["TimeLimit"], task["Battery"]) == ("PT0S", True)
+    assert healthy()
+    receiver = machine.listener(8765)
+    program = Path(receiver["Path"])
+    assert program.name == "pythonw.exe"
+    assert program.is_relative_to(machine.app_dir / "python"), "not the private Python"
+    assert (receiver["Window"], receiver["Consoles"]) == (0, 0)
+    assert "listening on" in (machine.data_dir / "logs" / "receiver.log").read_text(encoding="utf-8")
+
+    # The task can be stopped and started again.
+    powershell("Stop-ScheduledTask voice-for-terminal")
+    assert wait_until(lambda: not healthy(), 20)
+    powershell("Start-ScheduledTask voice-for-terminal")
+    assert wait_until(healthy)
+
+    # A re-run where the user says yes but Windows approval is refused still succeeds.
+    output = machine.install(answer="y", approve=False)
+    assert machine.returncode == 0
+    assert "Keeping existing config" in output
+    assert machine.elevation_count() == 1
+    assert "The firewall rule was not added" in output and "New-NetFirewallRule" in output
+    assert machine.identity() == paired
+    assert machine.listener(8765)["Id"] != receiver["Id"]
+    assert not [rule for rule in machine.firewall_rules() if rule["Action"] == "Allow"]
+
+    # An approved re-run replaces the block rule Windows makes when a standard user clicks Allow.
+    machine.query(
+        "New-NetFirewallRule -DisplayName pythonw.exe -Direction Inbound -Action Block "
+        f"-Program '{str(program).lower()}' -Protocol TCP | ForEach-Object {{ @{{ Name = $_.Name }} }}"
+    )
+    output = machine.install(answer="y")
+    assert machine.returncode == 0
+    assert "Added the firewall rule" in output and "New-NetFirewallRule" not in output
+    assert machine.elevation_count() == 2
+    (rule,) = machine.firewall_rules()
+    assert Path(rule.pop("Program")) == program
+    assert rule == {
+        "Action": "Allow",
+        "Direction": "Inbound",
+        "Profile": "Private",
+        "Protocol": "TCP",
+        "LocalPort": "8766",
+        "RemoteAddress": "LocalSubnet",
+    }
+
+    # Another process that answers /health never passes for the Receiver.
+    powershell("Stop-ScheduledTask voice-for-terminal")
+    assert wait_until(lambda: not healthy(), 20)
+    with serve(("127.0.0.1", 8765), StaleReceiver):
+        output = machine.install()
+        assert machine.returncode != 0
+        assert "Port 8765 is already used by another program" in output
+        output = machine.install(f"function Get-NetTCPConnection {{ }}; & '{INSTALL_SCRIPT}'")
+        assert machine.returncode != 0
+        assert "The Receiver stopped before it was ready" in output
+        assert "Scan it" not in output and "\u2588" not in output
+
+    # Uninstall keeps what a reinstall needs.
+    output = machine.install(f"& ([scriptblock]::Create((Get-Content -Raw '{INSTALL_SCRIPT}'))) -Uninstall")
+    assert machine.returncode == 0
+    assert machine.task() is None
+    assert not machine.app_dir.exists()
+    assert machine.identity() == paired
+    assert machine.model_cache.is_dir()
+    assert machine.elevation_count() == 2
+
+    # A reinstall on a computer with an NVIDIA driver and Tailscale already in use. CI has no GPU,
+    # so this also covers a GPU that turns out to be unusable.
+    machine.stub("nvidia-smi", "exit /b 0")
+    serve_status = {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {"laptop.example.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}}},
+    }
+    tailscale_calls = machine.stubs / "tailscale.log"
+    machine.stub("tailscale", f'echo %* >> "{tailscale_calls}"\r\necho {json.dumps(serve_status)}')
+    output = machine.install()
+    assert machine.returncode == 0
+    assert "NVIDIA GPU found. The first install downloads about 2.9 GB" in output
+    assert output.index("2.9 GB") < output.index("Downloading")
+    assert re.search(r"engine=faster-whisper model=tiny\.en device=cpu compute_type=int8", output)
+    assert machine.elevation_count() == 2, "the firewall rule is still there, so nothing to approve"
+    assert f"Receiver over Tailscale (for use away from this Wi-Fi): {TAILSCALE_URL}" in output
+    assert "Tailscale already routes to the Receiver" in output
+    assert machine.identity() == paired
+    installed = subprocess.run(
+        [str(machine.app_dir / "venv" / "Scripts" / "python.exe"), "-c", CHECK_CUDA],
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert installed.returncode == 0, installed.stderr
+    assert json.loads(installed.stdout) == {
+        "ctranslate2": "4.9.3",
+        "nvidia-cublas-cu12": "12.9.2.10",
+        "nvidia-cudnn-cu12": "9.10.2.21",
+        "nvidia-cuda-nvrtc-cu12": "12.9.86",
+    }
+
+    # Purge removes everything the Receiver owns and nothing else.
+    shared_cache = Path.home() / ".cache" / "huggingface" / "vft-owner-file"
+    shared_cache.parent.mkdir(parents=True, exist_ok=True)
+    shared_cache.write_text("owner", encoding="utf-8")
+    machine.query(
+        "New-NetFirewallRule -DisplayName vft-owner-rule -Direction Inbound -Action Allow -Protocol TCP "
+        "-LocalPort 18766 -Program 'C:\\owner\\app.exe' | ForEach-Object { @{ Name = $_.Name } }"
+    )
+    machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge")
+    assert machine.returncode == 0
+    assert machine.elevation_count() == 3
+    assert machine.task() is None
+    assert not machine.data_dir.exists()
+    assert not machine.config_dir.exists()
+    assert machine.firewall_rules() == []
+    assert machine.query("Get-NetFirewallRule -DisplayName vft-owner-rule | ForEach-Object { @{ Name = $_.Name } }")
+    assert shared_cache.read_text(encoding="utf-8") == "owner"
+    assert set(tailscale_calls.read_text().split("\n")) <= {"serve status --json ", ""}
+
+
+# CTranslate2 finds cuBLAS and cuDNN by these file names, so look them up the same way it does.
+CHECK_CUDA = """
+import ctypes, json
+from importlib.metadata import version
+from voice_for_terminal.transcribe import _preload_nvidia_libs
+_preload_nvidia_libs()
+kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+kernel32.LoadLibraryA.restype = ctypes.c_void_p
+for name in (b'cublas64_12.dll', b'cublasLt64_12.dll', b'cudnn_ops64_9.dll'):
+    assert kernel32.LoadLibraryA(name), (name, ctypes.get_last_error())
+names = ('ctranslate2', 'nvidia-cublas-cu12', 'nvidia-cudnn-cu12', 'nvidia-cuda-nvrtc-cu12')
+print(json.dumps({name: version(name) for name in names}))
+"""

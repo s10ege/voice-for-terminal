@@ -124,8 +124,9 @@ def load_transcriber(
     config: Config, facts: Facts | None = None
 ) -> tuple[WhisperTranscriber | MLXTranscriber, EngineChoice]:
     """Choose the engine for this computer, log the choice and load its model."""
+    facts = facts if facts is not None else detect_facts()
     choice = choose_engine(
-        facts if facts is not None else detect_facts(),
+        facts,
         engine=config.engine,
         model=config.model,
         device=config.device,
@@ -163,6 +164,8 @@ def load_transcriber(
             if config.device == "auto" and choice.device == "cuda"
             else None
         ),
+        # Windows users have no CUDA setup of their own to repair, so any CUDA failure falls back.
+        cpu_fallback_on_any_error=facts.system == "Windows",
     )
     transcriber.load()
     return transcriber, choice

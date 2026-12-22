@@ -1,0 +1,539 @@
+# /voice for terminal Windows Receiver installer, upgrader and uninstaller.
+# Usage (Windows 10 or newer, in a normal PowerShell window):
+#   irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1 | iex
+#
+# Keep this file ASCII only: Windows PowerShell 5.1 misreads anything else.
+
+[CmdletBinding()]
+param(
+    [switch]$Uninstall,
+    [switch]$Purge,
+    [switch]$Help
+)
+
+# With `irm | iex` this file runs in the user's own session. The child scope keeps functions and
+# preferences out of it, and errors use `throw` because `exit` would close the window.
+& {
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'  # The progress bar makes downloads many times slower.
+
+    $ScriptUrl = 'https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1'
+    $DefaultArchiveUrl = 'https://github.com/s10ege/voice-for-terminal/archive/refs/heads/main.zip'
+    $UvVersion = '0.14.0'
+    $UvSha256 = '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f'
+    $PythonVersion = '3.12.16'
+    $TaskName = 'voice-for-terminal'
+    $FirewallGroup = 'voice-for-terminal'
+
+    # Uninstall removes $AppDir. Models, logs and config live outside it, and only -Purge removes them.
+    $DataDir = Join-Path $env:LOCALAPPDATA 'voice-for-terminal'
+    $AppDir = Join-Path $DataDir 'app'
+    $LogFile = Join-Path $DataDir 'logs\receiver.log'
+    $ConfigDir = Join-Path $env:USERPROFILE '.config\voice-for-terminal'
+    $ConfigFile = Join-Path $ConfigDir 'config.toml'
+    $Uv = Join-Path $AppDir 'uv\uv.exe'
+    $PythonDir = Join-Path $AppDir 'python'
+    $VenvDir = Join-Path $AppDir 'venv'
+    $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
+    $PairExe = Join-Path $VenvDir 'Scripts\voice-for-terminal-pair.exe'
+
+    function Write-Info([string]$Message) {
+        Write-Host "[/voice for terminal] $Message"
+    }
+
+    function Write-Warn([string]$Message) {
+        Write-Host "[/voice for terminal] WARNING: $Message" -ForegroundColor Yellow
+    }
+
+    function Show-Usage {
+        Write-Host @"
+/voice for terminal Windows Receiver installer
+
+Install or upgrade (keeps your config, bearer token and certificate):
+  irm $ScriptUrl | iex
+
+Uninstall:
+  & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall
+  & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge
+
+Options:
+  -Uninstall         Remove the Receiver: its logon task, private Python and all installed packages.
+                     Keeps the config, certificate and bearer token, so a reinstall needs no new
+                     Pairing. Also keeps the downloaded speech models and the logs.
+  -Uninstall -Purge  Remove everything the Receiver owns, including the speech models, config,
+                     certificate, bearer token, logs and its Windows Firewall rules. Never touches
+                     your GPU driver, other Python installs, shared caches or Tailscale.
+  -Help              Show this help message.
+
+Environment overrides:
+  VOICE_FOR_TERMINAL_ARCHIVE_URL      Source archive (default: $DefaultArchiveUrl)
+  VOICE_FOR_TERMINAL_HEALTH_TIMEOUT   Seconds to wait for /health (default: 300)
+"@
+    }
+
+    # Runs a program and stops the installer when it fails.
+    function Invoke-Program([string]$FailureMessage, [string]$Program, [string[]]$Arguments) {
+        & $Program @Arguments
+        if ($LASTEXITCODE -ne 0) {
+            throw $FailureMessage
+        }
+    }
+
+    function Assert-Platform {
+        if ($env:OS -ne 'Windows_NT') {
+            throw 'This installer is for Windows. On Linux use install.sh.'
+        }
+        $version = [version](Get-CimInstance -ClassName Win32_OperatingSystem).Version
+        if ($version.Major -lt 10) {
+            throw "/voice for terminal needs Windows 10 or newer (detected: Windows version $version)."
+        }
+        if (-not [Environment]::Is64BitOperatingSystem) {
+            throw '/voice for terminal needs 64-bit Windows.'
+        }
+        $system32 = if ([Environment]::Is64BitProcess) { 'System32' } else { 'Sysnative' }
+        if (-not (Test-Path (Join-Path $env:SystemRoot "$system32\msvcp140.dll"))) {
+            throw ('The speech engine needs the Microsoft Visual C++ Runtime, which is not installed. ' +
+                'Install https://aka.ms/vs/17/release/vc_redist.x64.exe and run this installer again.')
+        }
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $administrator = [Security.Principal.WindowsBuiltInRole]::Administrator
+        if (([Security.Principal.WindowsPrincipal]$identity).IsInRole($administrator)) {
+            Write-Warn 'This window runs as administrator, which the installer does not need. Upgrades and uninstalls from a normal window may then be refused.'
+        }
+    }
+
+    function Test-NvidiaGpu {
+        if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
+            return $false
+        }
+        # Windows PowerShell turns redirected error output into errors, which must not stop the installer.
+        $ErrorActionPreference = 'Continue'
+        $null = & nvidia-smi -L 2>&1
+        return $LASTEXITCODE -eq 0
+    }
+
+    function Get-ReceiverTask {
+        Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    }
+
+    function Stop-Receiver {
+        if (Get-ReceiverTask) {
+            Stop-ScheduledTask -TaskName $TaskName
+        }
+        # Running programs lock their files, so wait until nothing from the private folder runs.
+        $deadline = (Get-Date).AddSeconds(20)
+        while ($running = @(Get-Process | Where-Object { $_.Path -like "$AppDir\*" })) {
+            if ((Get-Date) -ge $deadline) {
+                throw "Could not stop the running Receiver (process $($running[0].Id)). Close it and try again."
+            }
+            $running | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 300
+        }
+    }
+
+    function Remove-Tree([string]$Path) {
+        if (Test-Path -LiteralPath $Path) {
+            # rmdir removes links without following them, and \\?\ allows paths over 260 characters.
+            & "$env:SystemRoot\System32\cmd.exe" /c rmdir /s /q "\\?\$Path"
+            if (Test-Path -LiteralPath $Path) {
+                throw "Could not remove $Path. Close programs that use it and try again."
+            }
+        }
+    }
+
+    function Install-Uv {
+        if ((Test-Path $Uv) -and ("$(& $Uv --version)" -like "uv $UvVersion*")) {
+            return
+        }
+        Write-Info "Downloading uv $UvVersion, which sets up a private Python..."
+        $uvDir = Split-Path $Uv
+        $null = New-Item -ItemType Directory -Force -Path $uvDir
+        $zip = Join-Path $uvDir 'uv.zip'
+        Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne $UvSha256) {
+            Remove-Item -LiteralPath $zip
+            throw 'The uv download does not match its expected checksum. Run the installer again.'
+        }
+        Expand-Archive -LiteralPath $zip -DestinationPath $uvDir -Force
+        Remove-Item -LiteralPath $zip
+    }
+
+    function Install-ReceiverPackage([bool]$UseCuda) {
+        $found = if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' }
+        if ($found -ne $PythonVersion) {
+            Write-Info "Creating a private Python $PythonVersion environment in $VenvDir..."
+            Invoke-Program 'Could not create the private Python environment. Check the output above and try again.' `
+                $Uv @('venv', '--clear', '--managed-python', '--python', $PythonVersion, $VenvDir)
+        }
+
+        $sourceDir = Join-Path $AppDir 'source'
+        Remove-Tree $sourceDir
+        $null = New-Item -ItemType Directory -Path $sourceDir
+        $zip = Join-Path $sourceDir 'source.zip'
+        $archiveUrl = if ($env:VOICE_FOR_TERMINAL_ARCHIVE_URL) { $env:VOICE_FOR_TERMINAL_ARCHIVE_URL } else { $DefaultArchiveUrl }
+        Write-Info 'Downloading and installing the Receiver...'
+        Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri $archiveUrl
+        Expand-Archive -LiteralPath $zip -DestinationPath $sourceDir
+        $laptopDir = Join-Path (Get-ChildItem -LiteralPath $sourceDir -Directory | Select-Object -First 1).FullName 'laptop'
+
+        $package = if ($UseCuda) { "$laptopDir[cuda]" } else { $laptopDir }
+        Invoke-Program 'Could not install the Receiver. Check the output above and try again.' `
+            $Uv @('pip', 'install', '--python', $VenvPython, '--reinstall-package', 'voice-for-terminal-laptop', $package)
+
+        Initialize-Config (Join-Path $laptopDir 'config.example.toml')
+        Remove-Tree $sourceDir
+    }
+
+    function Initialize-Config([string]$ExampleFile) {
+        if (Test-Path -LiteralPath $ConfigFile) {
+            Write-Info "Keeping existing config at $ConfigFile."
+            return
+        }
+        $bytes = New-Object byte[] 32
+        $random = [Security.Cryptography.RandomNumberGenerator]::Create()
+        $random.GetBytes($bytes)
+        $random.Dispose()
+        $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+
+        $example = [IO.File]::ReadAllText($ExampleFile)
+        $placeholder = [regex]'(?m)^token = ""'
+        if (-not $placeholder.IsMatch($example)) {
+            throw 'Could not find the token placeholder in config.example.toml.'
+        }
+        $null = New-Item -ItemType Directory -Force -Path $ConfigDir
+        # Written aside first, so a failed write never leaves a broken config that later runs would keep.
+        # .NET writes UTF-8 without a byte order mark, which TOML does not allow.
+        [IO.File]::WriteAllText("$ConfigFile.tmp", $placeholder.Replace($example, "token = `"$token`"", 1))
+        Move-Item -LiteralPath "$ConfigFile.tmp" -Destination $ConfigFile
+        Write-Info "Created $ConfigFile with a freshly generated bearer token."
+    }
+
+    # The address, ports and program the running Receiver will use.
+    function Get-ReceiverFacts {
+        $code = @'
+import json, os, sys
+from voice_for_terminal.config import ConfigError, load_config
+from voice_for_terminal.pair import format_local_target
+try:
+    config = load_config(sys.argv[1])
+    config.validate_for_server()
+except ConfigError as exc:
+    sys.exit(f'Invalid config {sys.argv[1]}: {exc}')
+print(json.dumps({
+    'url': format_local_target(config.host, config.port),
+    'port': config.port,
+    'lan_port': config.lan_port,
+    'program': os.path.realpath(os.path.join(sys.base_prefix, 'pythonw.exe')),
+}))
+'@
+        $json = & $VenvPython -c $code $ConfigFile
+        if ($LASTEXITCODE -ne 0) {
+            throw "The Receiver cannot use $ConfigFile. Fix the problem above and run the installer again."
+        }
+        return $json | ConvertFrom-Json
+    }
+
+    # The venv's pythonw.exe only launches the private Python's pythonw.exe. That one opens the port,
+    # so firewall rules name it. Nothing else uses it: every rule for it belongs to the Receiver.
+    function Get-ReceiverFirewallRule {
+        Get-NetFirewallApplicationFilter |
+            Where-Object { $_.Program -like "$PythonDir\*" } |
+            Get-NetFirewallRule
+    }
+
+    function Test-LanFirewallRule([string]$Program, [int]$Port) {
+        try {
+            $rules = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -eq $Program } | Get-NetFirewallRule |
+                    Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' })
+            if ($rules | Where-Object { $_.Action -eq 'Block' }) {
+                return $false
+            }
+            foreach ($rule in $rules) {
+                $ports = $rule | Get-NetFirewallPortFilter
+                if ("$($rule.Profile)" -match 'Any|Private' -and $ports.Protocol -in 'Any', 'TCP' -and
+                    ($ports.LocalPort -contains 'Any' -or $ports.LocalPort -contains "$Port")) {
+                    return $true
+                }
+            }
+        }
+        catch {
+            Write-Warn "Could not read the Windows Firewall rules: $_"
+        }
+        return $false
+    }
+
+    # One line, shown to the user and run as is by the elevated helper. It must not contain a double quote.
+    function Get-FirewallAllowCommand([string]$Program, [int]$Port) {
+        $path = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Program)
+        return "Get-NetFirewallApplicationFilter | Where-Object { `$_.Program -eq '$path' } | Get-NetFirewallRule | " +
+        "Where-Object { `$_.Direction -eq 'Inbound' -and (`$_.Action -eq 'Block' -or `$_.Group -eq '$FirewallGroup') } | " +
+        "Remove-NetFirewallRule; New-NetFirewallRule -DisplayName 'voice-for-terminal Receiver (same Wi-Fi)' " +
+        "-Group '$FirewallGroup' -Direction Inbound -Action Allow -Program '$path' -Protocol TCP -LocalPort $Port " +
+        '-Profile Private -RemoteAddress LocalSubnet'
+    }
+
+    function Get-FirewallRemoveCommand {
+        $path = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($PythonDir)
+        return "Get-NetFirewallApplicationFilter | Where-Object { `$_.Program -like '$path\*' } | " +
+        'Get-NetFirewallRule | Remove-NetFirewallRule'
+    }
+
+    # The only elevated step: Windows asks for administrator approval once, for this one command.
+    function Invoke-Elevated([string]$Command) {
+        try {
+            Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -Wait `
+                -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -Command `"$Command`""
+        }
+        catch {
+            Write-Warn "Windows did not run the administrator step: $($_.Exception.Message)"
+        }
+    }
+
+    # Returns whether phones on the same Wi-Fi get through. Never fatal.
+    function Enable-SameWifi([string]$Program, [int]$Port) {
+        if (Test-LanFirewallRule $Program $Port) {
+            return $true
+        }
+        Write-Host ''
+        Write-Info 'Windows Defender Firewall blocks your iPhone from reaching the Receiver on the same Wi-Fi.'
+        Write-Info "One inbound rule fixes that. It allows only the Receiver's own program ($Program), only TCP port $Port, only on Private networks and only from devices on your local network."
+        Write-Info 'Adding it needs administrator approval once. Nothing else in this installer does.'
+        try {
+            $answer = Read-Host 'Ask Windows for approval and add the rule now? [y/N]'
+        }
+        catch {
+            Write-Info 'There is no one to ask in this window, so the firewall was not changed.'
+            return $false
+        }
+        if ($answer -notmatch '^\s*y(es)?\s*$') {
+            Write-Info 'The firewall was not changed.'
+            return $false
+        }
+        Invoke-Elevated (Get-FirewallAllowCommand $Program $Port)
+        if (Test-LanFirewallRule $Program $Port) {
+            Write-Info 'Added the firewall rule for the same Wi-Fi.'
+            return $true
+        }
+        Write-Warn 'The firewall rule was not added.'
+        return $false
+    }
+
+    function Register-ReceiverTask {
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $action = New-ScheduledTaskAction -Execute (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $AppDir `
+            -Argument "-m voice_for_terminal.windows_task --log-file `"$LogFile`" --config `"$ConfigFile`""
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+        # Interactive: pasting needs the user's own desktop.
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        # Priority 5 is normal. The default, 7, is below normal and would slow transcription down.
+        $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 5
+        $null = Register-ScheduledTask -TaskName $TaskName -Description 'Runs the /voice for terminal Receiver at logon.' `
+            -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
+    }
+
+    function Assert-PortsFree([int[]]$Ports) {
+        $listener = Get-NetTCPConnection -State Listen -LocalPort $Ports -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($listener) {
+            $name = (Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+            throw "Port $($listener.LocalPort) is already used by another program ($name, process $($listener.OwningProcess)), maybe a stale Receiver. Stop it, then run this installer again."
+        }
+    }
+
+    function Test-Health([string]$Url) {
+        try {
+            return (Invoke-RestMethod -UseBasicParsing -TimeoutSec 2 -Uri "$Url/health").ok -eq $true
+        }
+        catch {
+            return $false
+        }
+    }
+
+    function Start-Receiver([string]$Url) {
+        $timeout = if ($env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT) { [int]$env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT } else { 300 }
+        Write-Info "Starting the Receiver and waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
+        Start-ScheduledTask -TaskName $TaskName
+        $started = Get-Date
+        $lastRunning = $started
+        while ($true) {
+            # Only the task just started counts: an answer from any other process does not.
+            if ((Get-ReceiverTask).State -eq 'Running') {
+                $lastRunning = Get-Date
+                if (Test-Health $Url) {
+                    Write-Info 'The Receiver is running.'
+                    return
+                }
+            }
+            elseif (((Get-Date) - $lastRunning).TotalSeconds -ge 5) {
+                if (Test-Path -LiteralPath $LogFile) {
+                    Get-Content -LiteralPath $LogFile -Tail 20 | ForEach-Object { Write-Host "  $_" }
+                }
+                throw "The Receiver stopped before it was ready. Its log is $LogFile."
+            }
+            if (((Get-Date) - $started).TotalSeconds -ge $timeout) {
+                throw "The Receiver was not ready after $timeout seconds. The speech model may still be downloading; check $LogFile. When it is up, pair your iPhone with: & '$PairExe'"
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
+
+    function Test-TailscaleRoute {
+        $code = @'
+import sys
+from voice_for_terminal.config import load_config
+from voice_for_terminal.pair import PairError, discover_tailscale_https_url
+config = load_config(sys.argv[1])
+try:
+    discover_tailscale_https_url(host=config.host, port=config.port)
+except PairError:
+    sys.exit(1)
+'@
+        & $VenvPython -c $code $ConfigFile
+        return $LASTEXITCODE -eq 0
+    }
+
+    function Show-Reachability([bool]$SameWifi, [bool]$Tailscale, $Facts) {
+        if ($SameWifi) {
+            Write-Host 'Dictate with your iPhone on the same Wi-Fi as this computer. Windows must treat that Wi-Fi as a'
+            Write-Host 'Private network (Settings > Network & internet > your Wi-Fi > Private network).'
+        }
+        if ($Tailscale) {
+            Write-Host 'Tailscale already routes to the Receiver and needs no firewall rule, so its address is in the'
+            Write-Host 'Pairing QR code and dictation works wherever your iPhone is signed in to Tailscale.'
+        }
+        if (-not $SameWifi) {
+            Write-Host ''
+            Write-Warn 'Same Wi-Fi does not work yet: Windows Defender Firewall blocks it until an administrator approves the rule once.'
+            Write-Host 'If Windows shows its own firewall prompt, do not click Allow without an administrator account:'
+            Write-Host 'Windows then creates a rule that blocks the Receiver.'
+            Write-Host 'To allow the same Wi-Fi, run this line in PowerShell as administrator:'
+            Write-Host ''
+            Write-Host "  $(Get-FirewallAllowCommand $Facts.program $Facts.lan_port)"
+            if (-not $Tailscale) {
+                Write-Host ''
+                Write-Host 'Or use Tailscale, which needs no firewall rule: install it here and on your iPhone, sign in, run this'
+                Write-Host 'line in PowerShell as administrator, then run this installer again:'
+                Write-Host ''
+                Write-Host "  tailscale serve --bg $($Facts.url)"
+            }
+        }
+        elseif (-not $Tailscale) {
+            Write-Host 'Optional, to dictate away from this Wi-Fi: install Tailscale here and on your iPhone, sign in, run'
+            Write-Host "'tailscale serve --bg $($Facts.url)' in PowerShell as administrator, then run this installer again."
+        }
+    }
+
+    function Install-Receiver {
+        Assert-Platform
+
+        $useCuda = Test-NvidiaGpu
+        if ($useCuda) {
+            Write-Info 'NVIDIA GPU found. The first install downloads about 2.9 GB: 1.3 GB of CUDA libraries and a 1.6 GB speech model.'
+            Write-Info 'If the GPU cannot be used, the Receiver runs on the processor instead.'
+        }
+        else {
+            Write-Info 'No NVIDIA GPU found, so the Receiver runs on the processor. The first install downloads about 0.7 GB, most of it the speech model.'
+        }
+
+        Stop-Receiver
+        Install-Uv
+        Install-ReceiverPackage $useCuda
+        # Before the Receiver starts, so the installer and the Receiver never both create it.
+        Invoke-Program 'Could not create the Receiver certificate. Check the output above and try again.' `
+            $VenvPython @('-m', 'voice_for_terminal.tls', '--config', $ConfigFile)
+        $facts = Get-ReceiverFacts
+
+        # Before the Receiver opens the port, so Windows has no reason to show its own firewall prompt.
+        $sameWifi = Enable-SameWifi $facts.program $facts.lan_port
+
+        Register-ReceiverTask
+        Assert-PortsFree @($facts.port, $facts.lan_port)
+        Start-Receiver $facts.url
+
+        Write-Info 'Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here...'
+        & $VenvPython -m voice_for_terminal.speed --config $ConfigFile
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn 'Could not measure the expected speed. Run this installer again to retry.'
+        }
+
+        Write-Host ''
+        Invoke-Program 'Could not show the Pairing QR code. Check the error above.' $PairExe @('--config', $ConfigFile)
+
+        Write-Host ''
+        Write-Host '/voice for terminal is ready. The Receiver starts by itself when you sign in to Windows.'
+        Write-Host ''
+        Write-Host "Config file : $ConfigFile"
+        Write-Host "Pair again  : & '$PairExe'"
+        Write-Host "Manual token: & '$PairExe' --show-token"
+        Write-Host "Log file    : $LogFile"
+        Write-Host "Upgrade     : irm $ScriptUrl | iex"
+        Write-Host "Uninstall   : & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall"
+        Write-Host '              keeps the config, certificate and bearer token, so a reinstall needs no new Pairing'
+        Write-Host "Remove all  : & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge"
+        Write-Host '              also removes the speech models, config, certificate, bearer token, logs and firewall rules'
+        Write-Host ''
+        Show-Reachability $sameWifi (Test-TailscaleRoute) $facts
+    }
+
+    function Uninstall-Receiver {
+        Stop-Receiver
+        if (Get-ReceiverTask) {
+            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+        }
+        Remove-Tree $AppDir
+        if (-not $Purge) {
+            Write-Info 'Removed the Receiver, its logon task and its private Python.'
+            Write-Info "Kept the config, certificate and bearer token in $ConfigDir, so a reinstall needs no new Pairing."
+            Write-Info "Kept the speech models and logs in $DataDir. To remove everything, run: & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge"
+            return
+        }
+
+        Remove-Tree $DataDir
+        Remove-Tree $ConfigDir
+        if (Get-ReceiverFirewallRule) {
+            Write-Info "Removing the Receiver's Windows Firewall rules needs administrator approval once."
+            Invoke-Elevated (Get-FirewallRemoveCommand)
+            if (Get-ReceiverFirewallRule) {
+                Write-Warn "The Receiver's firewall rules are still there. To remove them, run this line in PowerShell as administrator:"
+                Write-Host ''
+                Write-Host "  $(Get-FirewallRemoveCommand)"
+                Write-Host ''
+            }
+        }
+        Write-Info 'Removed the Receiver and everything it owned. Your GPU driver, other Python installs, shared caches and Tailscale were not touched.'
+    }
+
+    if ($Help) {
+        Show-Usage
+        return
+    }
+    if ($Purge -and -not $Uninstall) {
+        throw '-Purge only works together with -Uninstall.'
+    }
+
+    # Settings for the programs started below, put back afterwards because the session may be the user's own.
+    $settings = @{
+        PYTHONUTF8                 = '1'  # Lets the QR code print when the output goes to a file.
+        UV_PYTHON_INSTALL_DIR      = $PythonDir
+        UV_PYTHON_INSTALL_REGISTRY = '0'
+        UV_CACHE_DIR               = Join-Path $AppDir 'uv-cache'
+        UV_NO_CONFIG               = '1'
+    }
+    $previous = @{}
+    foreach ($name in $settings.Keys) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $settings[$name])
+    }
+    $previousProtocol = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        # Older Windows 10 builds do not offer TLS 1.2 to PowerShell by default, and GitHub requires it.
+        [Net.ServicePointManager]::SecurityProtocol = $previousProtocol -bor [Net.SecurityProtocolType]::Tls12
+        if ($Uninstall) { Uninstall-Receiver } else { Install-Receiver }
+    }
+    finally {
+        [Net.ServicePointManager]::SecurityProtocol = $previousProtocol
+        foreach ($name in $previous.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name])
+        }
+    }
+}

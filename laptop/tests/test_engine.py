@@ -295,6 +295,36 @@ def test_auto_cuda_non_oom_error_does_not_fall_back(monkeypatch: pytest.MonkeyPa
         load_transcriber(Config(), facts=LINUX_NVIDIA)
 
 
+MISSING_CUBLAS = "Library cublas64_12.dll is not found or cannot be loaded"
+
+
+@pytest.mark.parametrize("fails_at", ["load", "inference"])
+def test_windows_auto_cuda_falls_back_to_cpu_int8_on_any_cuda_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, clip: bytes, fails_at: str
+) -> None:
+    fake = _OomModels(load_oom=fails_at == "load", infer_oom=fails_at == "inference")
+    monkeypatch.setattr(sys.modules[__name__], "cuda_oom", lambda: RuntimeError(MISSING_CUBLAS))
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    caplog.set_level(logging.WARNING, logger="voice_for_terminal.transcribe")
+
+    transcriber, _choice = load_transcriber(Config(compute_type="float16"), facts=WINDOWS_NVIDIA)
+
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
+    assert f"CUDA failed ({MISSING_CUBLAS}): falling back to CPU" in caplog.text
+    assert "compute_type=int8" in caplog.text
+
+
+def test_windows_explicit_cuda_never_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _OomModels(load_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+
+    with pytest.raises(TranscriptionError):
+        load_transcriber(Config(device="cuda"), facts=WINDOWS_NVIDIA)
+
+    assert fake.loads == [("large-v3-turbo", "cuda")]
+
+
 @pytest.mark.parametrize("facts", [INTEL_MAC, Facts("Darwin", "arm64", macos_major=13), LINUX_CPU])
 def test_explicit_mlx_requires_a_supported_mac(facts: Facts) -> None:
     with pytest.raises(ConfigError, match="Apple Silicon"):
