@@ -514,6 +514,22 @@ ERR
       [[ -f "{self.serve_enabled_flag}" ]] || exit 1
     fi
 
+    if [[ "${{@: -1}}" == "off" ]]; then
+      "{sys.executable}" - "{self.serve_config_file}" <<'OFF'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+for host_port, web in config.get("Web", {{}}).items():
+    if host_port.endswith(":443"):
+        web["Handlers"].pop("/", None)
+with open(sys.argv[1], "w") as f:
+    json.dump(config, f)
+OFF
+      exit 0
+    fi
+
     target="${{@: -1}}"
     "{sys.executable}" - "{self.serve_config_file}" "$target" <<'SAVE'
 import json
@@ -1163,7 +1179,7 @@ def test_health_check_fails_fast_when_service_stops_while_health_answers(tmp_pat
         ("wl-copy-only", "wtype"),
         ("wtype-only", "wl-copy"),
         ("no-python-or-uv", "Python 3.11+ or uv"),
-        ("non-linux", "requires Linux"),
+        ("unsupported-os", "requires Linux or macOS"),
     ],
 )
 def test_prerequisite_failures_print_clear_fix_and_do_not_install(
@@ -1185,9 +1201,9 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     elif setup_case == "no-python-or-uv":
         h.set_uv(enabled=False)
         h.set_python3(enabled=True, fake_old_version=True)
-    elif setup_case == "non-linux":
+    elif setup_case == "unsupported-os":
         h.remove_bin("uname")
-        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho Darwin\n")
+        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho FreeBSD\n")
 
     res = h.run(extra_env=extra_env)
     assert res.returncode != 0

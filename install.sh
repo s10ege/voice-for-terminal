@@ -944,6 +944,9 @@ wait_for_health_macos() {
     state="$(launch_agent_field "$agent_info" state)"
     pid="$(launch_agent_field "$agent_info" pid)"
     last_exit="$(launch_agent_field "$agent_info" "last exit code")"
+    if [[ -n "$(launch_agent_field "$agent_info" "last terminating signal")" ]]; then
+      last_exit="a signal"
+    fi
     if [[ -n "$last_exit" && "$last_exit" != "(never exited)" ]]; then
       die "The $LAUNCH_LABEL LaunchAgent exited (last exit code $last_exit) before becoming healthy. A stale Receiver may still be holding the port (a health response from it does not mean this install worked); look for it with: lsof -nP -iTCP:$port -sTCP:LISTEN. Inspect the log with: tail -n 50 $log_file"
     fi
