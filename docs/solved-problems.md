@@ -35,7 +35,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Went wrong: auto-stop unit tests failed on CI only when the Simulator started cold.
 - Cause: they waited 2 seconds for work on the main actor, which a cold start can stall for longer.
 - Fix: [#66](https://github.com/s10ege/voice-for-terminal/pull/66). Those waits are now 30 seconds; they return as soon as the condition holds.
-- Stops it: nothing yet; `SampleClipAudioRecorderTests` still waits 2 seconds on an auto-stop. Ticket: [#87](https://github.com/s10ege/voice-for-terminal/issues/87).
+- Stops it: `SampleClipAudioRecorderTests` also waits 30 seconds; the iOS unit test job checks all unit test sources for timeout arguments and polling defaults below 30 seconds.
 
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
