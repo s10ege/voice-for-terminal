@@ -204,26 +204,34 @@ class WhisperTranscriber:
         )
         return self._model
 
-    def _run_unlocked(self, model: Any, audio: np.ndarray, language: str | None) -> tuple[list[str], Any]:
+    def _run_unlocked(
+        self, model: Any, audio: np.ndarray, language: str | None, initial_prompt: str | None
+    ) -> tuple[list[str], Any]:
         segments, info = model.transcribe(
             audio,
             language=language,
-            initial_prompt=self._initial_prompt,
+            initial_prompt=initial_prompt,
             vad_filter=VAD_FILTER,
             beam_size=BEAM_SIZE,
             condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
         )
         return [seg.text.strip() for seg in segments if seg.text and seg.text.strip()], info
 
-    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
-        """Decode audio bytes and return the transcribed text."""
+    def transcribe(
+        self, audio_bytes: bytes, *, language: str | None = None, initial_prompt: str | None = None
+    ) -> str:
+        """Decode audio bytes and return the transcribed text.
+
+        `initial_prompt` replaces the configured one for this Clip only.
+        """
         effective_language = self._language if language is None else language
+        prompt = self._initial_prompt if initial_prompt is None else initial_prompt.strip() or None
         audio = decode_audio_bytes(audio_bytes)
 
         with self._lock:
             model = self._ensure_loaded_unlocked()
             try:
-                parts, info = self._run_unlocked(model, audio, effective_language)
+                parts, info = self._run_unlocked(model, audio, effective_language, prompt)
             except Exception as exc:
                 if not self._cpu_fallback_allowed(exc):
                     raise TranscriptionError(f"Whisper inference failed: {exc}") from exc
@@ -236,7 +244,7 @@ class WhisperTranscriber:
                 self._fall_back_to_cpu_unlocked(oom_error)
                 model = self._ensure_loaded_unlocked()
                 try:
-                    parts, info = self._run_unlocked(model, audio, effective_language)
+                    parts, info = self._run_unlocked(model, audio, effective_language, prompt)
                 except Exception as retry_exc:
                     raise TranscriptionError(f"Whisper inference failed: {retry_exc}") from retry_exc
 
@@ -280,7 +288,9 @@ class MLXTranscriber:
         ModelHolder.get_model(self._model_path, float16)
         return transcribe, "cpu" if default_device() == cpu else "gpu"
 
-    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
+    def transcribe(
+        self, audio_bytes: bytes, *, language: str | None = None, initial_prompt: str | None = None
+    ) -> str:
         # MLX Whisper has no vad_filter and invents text from silence. Apply the
         # same voice activity detection faster-whisper uses and skip silent Clips.
         audio = _keep_speech(decode_audio_bytes(audio_bytes))
@@ -293,7 +303,7 @@ class MLXTranscriber:
                 audio,
                 path_or_hf_repo=self._model_path,
                 language=self._language if language is None else language,
-                initial_prompt=self._initial_prompt,
+                initial_prompt=self._initial_prompt if initial_prompt is None else initial_prompt.strip() or None,
                 condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
             ).result()
             return result["text"].strip()

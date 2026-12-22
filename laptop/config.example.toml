@@ -42,6 +42,8 @@ compute_type = "int8"
 language = ""
 
 # Optional vocabulary hint for Whisper (helps mixed Turkish/English technical terms).
+# Words from dictionary.txt (next to this file) and the active project's .voice-for-terminal.txt
+# are added after it; see the README.
 initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, lock screen"
 
 # Set to false to return transcripts over HTTP without pasting into the focused window.

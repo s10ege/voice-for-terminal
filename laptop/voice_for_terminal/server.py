@@ -24,6 +24,7 @@ from voice_for_terminal.engine import load_transcriber
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
+from voice_for_terminal.wordlist import WordLists
 
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
 
 
 class Transcriber(Protocol):
+    # `initial_prompt` is passed only when word lists are configured.
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str: ...
 
 
@@ -64,8 +66,10 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         paster: Callable[[str], str] = paste_text,
         max_body_bytes: int = MAX_BODY_BYTES,
         ssl_context: ssl.SSLContext | None = None,
+        word_lists: WordLists | None = None,
     ) -> None:
         self.token = token
+        self.word_lists = word_lists
         self.transcriber = transcriber
         self.paste_enabled = paste_enabled
         self.paster = paster
@@ -220,7 +224,10 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
 
         started = time.perf_counter()
         try:
-            raw_text = self.server.transcriber.transcribe(body, language=language)
+            options: dict[str, str] = {}
+            if self.server.word_lists is not None:
+                options["initial_prompt"] = self.server.word_lists.prompt()
+            raw_text = self.server.transcriber.transcribe(body, language=language, **options)
         except AudioDecodeError as exc:
             logger.warning("Rejected undecodable audio (%d bytes): %s", len(body), exc)
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "undecodable audio"})
@@ -251,6 +258,7 @@ def create_server(
     *,
     transcriber: Transcriber | None = None,
     paster: Callable[[str], str] = paste_text,
+    word_lists: WordLists | None = None,
 ) -> VoiceForTerminalServer:
     """Create a configured VoiceForTerminalServer ready to serve requests."""
     config.validate_for_server()
@@ -263,6 +271,7 @@ def create_server(
         transcriber=transcriber,
         paste_enabled=config.paste_enabled,
         paster=paster,
+        word_lists=word_lists,
     )
 
 
@@ -272,6 +281,7 @@ def create_lan_server(
     *,
     transcriber: Transcriber,
     paster: Callable[[str], str] = paste_text,
+    word_lists: WordLists | None = None,
 ) -> VoiceForTerminalServer:
     """Create the HTTPS receiver that phones on the same network connect to."""
     return VoiceForTerminalServer(
@@ -281,6 +291,7 @@ def create_lan_server(
         paste_enabled=config.paste_enabled,
         paster=paster,
         ssl_context=server_ssl_context(identity),
+        word_lists=word_lists,
     )
 
 
@@ -309,10 +320,11 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(config_path=args.config)
         if args.no_paste:
             config.paste_enabled = False
-        server = create_server(config)
+        word_lists = WordLists(config.dictionary_path, config.initial_prompt)
+        server = create_server(config, word_lists=word_lists)
         identity = ensure_identity(config.tls_dir)
         lan_server = create_lan_server(
-            config, identity, transcriber=server.transcriber, paster=server.paster
+            config, identity, transcriber=server.transcriber, paster=server.paster, word_lists=word_lists
         )
     except (ConfigError, TranscriptionError) as exc:
         logger.error("Startup failed: %s", exc)

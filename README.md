@@ -320,9 +320,27 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
 - `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
-- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
+- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
 - `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
+
+#### Word lists for names and technical words
+
+Whisper spells your project names and commands better when it is given them as a hint. Write them in plain text files on this computer; the Receiver adds them to `initial_prompt` for every Dictation and never sends them anywhere.
+
+- **Global list**, used everywhere: `~/.config/voice-for-terminal/dictionary.txt`, next to `config.toml`. Start from `laptop/examples/dictionary.txt`.
+- **Project list**, optional and small: a file named `.voice-for-terminal.txt` in the project root. Start from `laptop/examples/project.voice-for-terminal.txt`.
+
+Write one word or short term per line. Blank lines and lines starting with `#` are ignored. A `[words]` header is optional; other `[sections]` are skipped, so the same files can hold more later.
+
+```text
+# ~/.config/voice-for-terminal/dictionary.txt
+Claude Code
+kubectl
+çalıştır
+```
+
+When a Dictation arrives, the Receiver looks at the window that has the focus (on Hyprland: its title and the working directories of its processes), finds the nearest `.voice-for-terminal.txt` at or above that directory, and merges its words with the global list: project words first, duplicates removed, about 400 characters in all because Whisper reads only a short hint. When it is unsure - no focused window, no project file, or two different projects open in the window - it uses the global list only, and it never picks another project's list. The log says which project file was applied. On macOS and Windows, and on Linux desktops other than Hyprland, the focused window is not detected yet, so only the global list is used there. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list.
 
 #### 3. Create the Certificate and Open the Wi-Fi Port
 
