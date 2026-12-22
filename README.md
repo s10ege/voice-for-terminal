@@ -28,7 +28,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
+3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the macOS Receiver's global shortcut can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The Receiver makes the Transcript locally with Whisper `large-v3-turbo` (mixed Turkish + English) and pastes it as UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -38,7 +38,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 ```mermaid
 flowchart LR
     subgraph LaptopShortcut["Optional Laptop Trigger"]
-        HK["Hyprland Keybind"] --> NTFY["voice-for-terminal-notify (ntfy)"]
+        HK["Hyprland Keybind / macOS Shortcut"] --> NTFY["voice-for-terminal-notify (ntfy)"]
     end
 
     subgraph iPhone["iPhone (/voice for terminal App)"]
@@ -220,6 +220,7 @@ The installer:
 - Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log`, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
 - Explains the incoming-connections prompt macOS shows the first time your iPhone connects: choose **Allow**.
 - Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python. If a future release has to change it, the installer tells you to switch the new entry on.
+- Offers a shortcut to start a Dictation from this Mac (five choices plus Skip, `Cmd+Ctrl+V` by default) and saves it as `start_dictation_shortcut` in `config.toml`; re-running keeps your choice, and a run with no terminal available uses the default (the `curl | bash` command above still asks you in Terminal). The Receiver registers it globally and pressing it sends the 'speak now' notification, so it needs `ntfy_topic_url` (the Receiver log says so when it is empty).
 - Runs the speed check to show the expected seconds per Dictation, sets up Tailscale Serve if Tailscale is installed and signed in, and shows the Pairing QR code.
 
 **Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python.
@@ -228,9 +229,7 @@ The installer:
 
 ### Pasting on macOS
 
-The Receiver copies each Transcript to the clipboard and sends `Cmd+V`. It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand.
-
-The keystroke uses the position of `V` on a US keyboard, so layouts that move that key, such as Turkish F and Dvorak, do not paste correctly yet ([#52](https://github.com/s10ege/voice-for-terminal/issues/52)).
+The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand.
 
 ## Receiver Setup (Windows)
 
@@ -396,6 +395,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
 - `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
+- `start_dictation_shortcut` - Optional global shortcut for the laptop nudge Trigger (macOS Receiver only). See [`laptop/config.example.toml`](laptop/config.example.toml) for the format.
 
 #### Word lists for names and technical words
 
@@ -501,7 +501,7 @@ A laptop keybind can chime your iPhone when you are ready to talk. `ntfy_click_u
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voice-for-terminal/config.toml`.
 2. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"` (already set in the config the installer writes), so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. Set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` if you want the notification to stay a cue to start a Dictation yourself.
-3. Add a Hyprland keybind:
+3. On macOS, the Receiver provides the shortcut itself: choose it in [the installer](#install-on-macos) or set `start_dictation_shortcut` in `config.toml` and restart the Receiver. On Hyprland, add a keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 

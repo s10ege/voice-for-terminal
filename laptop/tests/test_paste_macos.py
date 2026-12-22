@@ -6,6 +6,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest.mock import Mock, call, patch
 
 import pytest
 
-from voice_for_terminal.macos import MacKeyboard
+from voice_for_terminal.macos import MacKeyboard, MacLayout, MacMainLoop, keycode_for_char
 from voice_for_terminal.paste import PasteError, paste_text
 
 
@@ -29,8 +30,10 @@ _SYMBOLS = {
 @pytest.fixture
 def mac() -> Iterator[tuple[Mock, MacKeyboard]]:
     actions = Mock()
+    layout = Mock()
+    layout.keycode_for.return_value = 9
     with patch("ctypes.CDLL", return_value=actions):
-        keyboard = MacKeyboard()
+        keyboard = MacKeyboard(layout=layout)
     actions.AXIsProcessTrusted.return_value = True
     actions.CGPreflightPostEventAccess.return_value = True
     with patch(
@@ -57,13 +60,165 @@ def test_macos_copies_one_line_then_sends_only_cmd_v(mac: tuple[Mock, MacKeyboar
     assert kwargs["input"] == "Merhaba dünya 🎙 second third last".encode("utf-8")
     assert kwargs["check"] is True
     assert kwargs["env"]["LC_ALL"] == "en_US.UTF-8"
-    # kVK_ANSI_V = 9, kCGEventFlagMaskCommand = 1 << 20, kCGHIDEventTap = 0.
+    # kVK_ANSI_V = 9 here, as on QWERTY; kCGEventFlagMaskCommand = 1 << 20, kCGHIDEventTap = 0.
     assert actions.CGEventCreateKeyboardEvent.call_args_list == [
         call(None, 9, True),
         call(None, 9, False),
     ]
     assert actions.CGEventSetFlags.call_args_list == [call("down", 1 << 20), call("up", 1 << 20)]
     assert actions.CGEventPost.call_args_list == [call(0, "down"), call(0, "up")]
+
+
+# Virtual keycode -> unshifted character, for the keys that differ on the layouts under test.
+_QWERTY = {6: "z", 7: "x", 8: "c", 9: "v", 11: "b", 45: "n", 46: "m", 43: ",", 47: ".", 44: "/"}
+_LAYOUTS = {
+    "QWERTY": (_QWERTY, 9),
+    "British": (_QWERTY, 9),
+    "Turkish Q": (_QWERTY, 9),
+    # Turkish F: J Ö V C Ç Z S B . , on the bottom row.
+    "Turkish F": ({6: "j", 7: "ö", 8: "v", 9: "c", 11: "ç", 45: "z", 46: "s", 43: "b", 47: "."}, 8),
+    # Dvorak: ; Q J K X B M W V Z on the bottom row.
+    "Dvorak": ({6: ";", 7: "q", 8: "j", 9: "k", 11: "x", 45: "b", 46: "m", 43: "w", 47: "v", 44: "z"}, 47),
+}
+
+
+@pytest.mark.parametrize("name", _LAYOUTS)
+def test_macos_presses_the_key_that_types_v_on_every_layout(
+    mac: tuple[Mock, MacKeyboard], name: str
+) -> None:
+    actions, keyboard = mac
+    table, expected = _LAYOUTS[name]
+    keyboard._layout.keycode_for.side_effect = lambda char, command: keycode_for_char(char, [lambda code: table.get(code, "")])
+    actions.CGEventCreateKeyboardEvent.side_effect = ["down", "up"]
+
+    paste_text("hello\nthere", platform="darwin", run=actions.run, keyboard=keyboard)
+
+    assert actions.CGEventCreateKeyboardEvent.call_args_list == [
+        call(None, expected, True),
+        call(None, expected, False),
+    ]
+    assert actions.run.call_args.kwargs["input"] == b"hello there"
+    assert actions.CGEventSetFlags.call_args_list == [call("down", 1 << 20), call("up", 1 << 20)]
+    assert actions.CGEventPost.call_count == 2
+
+
+def test_macos_presses_nothing_and_keeps_the_clipboard_when_no_layout_types_v(
+    mac: tuple[Mock, MacKeyboard],
+) -> None:
+    actions, keyboard = mac
+    keyboard._layout.keycode_for.return_value = None
+    with pytest.raises(PasteError, match="no key types 'v'.*on the clipboard"):
+        paste_text("hello", platform="darwin", run=actions.run, keyboard=keyboard)
+    actions.run.assert_called_once()
+    assert actions.run.call_args.kwargs["input"] == b"hello"
+    actions.CGEventPost.assert_not_called()
+
+
+def _layout_with(
+    carbon: Mock, tables: dict[int, dict[int, str]], command: dict[int, dict[int, str]] | None = None
+) -> MacLayout:
+    """A MacLayout over a fake Carbon: source n types tables[n], or command[n] while Cmd is held."""
+    with patch("ctypes.CDLL", return_value=carbon):
+        layout = MacLayout()
+    carbon.TISCopyCurrentKeyboardLayoutInputSource.return_value = 1
+    carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource.return_value = 2
+    carbon.TISGetInputSourceProperty.side_effect = lambda source, _key: source * 10 if tables[source] else None
+    carbon.CFDataGetBytePtr.side_effect = lambda data: data
+    carbon.LMGetKbdType.return_value = 40
+
+    def translate(layout_ptr, keycode, _action, mods, kbd, options, _dead, _max, length, buffer):
+        assert (kbd, options) == (40, 1)
+        held = command if command and mods == 1 else tables
+        char = held[layout_ptr // 10].get(keycode)
+        if not char:
+            return -1
+        buffer[0] = ord(char)
+        length._obj.value = 1
+        return 0
+
+    carbon.UCKeyTranslate.side_effect = translate
+    return layout
+
+
+def test_layout_reads_the_current_input_source_with_ucKeyTranslate() -> None:
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(carbon, {1: {47: "v", 9: "K"}, 2: {9: "v"}})
+        assert layout.keycode_for("v") == 47
+        assert layout.keycode_for("k") == 9
+
+
+def test_layout_without_v_uses_the_ascii_capable_layout() -> None:
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(carbon, {1: {9: "в"}, 2: {9: "v"}})
+        assert layout.keycode_for("v") == 9
+
+
+def test_layout_without_any_layout_data_finds_nothing() -> None:
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(carbon, {1: {}, 2: {}})
+        assert layout.keycode_for("v") is None
+
+
+def test_command_lookup_uses_the_layer_typed_while_cmd_is_held() -> None:
+    # Dvorak - QWERTY Command: "v" is on 47 alone, but Cmd+47 is Cmd+. and Cmd+V is on 9.
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(
+            carbon, {1: {9: "k", 47: "v"}, 2: {47: "v"}}, command={1: {9: "v", 47: "."}, 2: {47: "v"}}
+        )
+        assert layout.keycode_for("v", command=True) == 9
+        assert layout.keycode_for("v") == 47
+
+
+def test_command_lookup_falls_back_to_the_unmodified_layer() -> None:
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(carbon, {1: {8: "v"}, 2: {9: "v"}}, command={1: {}, 2: {9: "v"}})
+        assert layout.keycode_for("v", command=True) == 8
+
+
+def test_paste_from_a_request_thread_reads_the_layout_on_the_main_thread(mac: tuple[Mock, MacKeyboard]) -> None:
+    actions, keyboard = mac
+    actions.CGEventCreateKeyboardEvent.side_effect = ["down", "up"]
+    actions.ReceiveNextEvent.return_value = -9875  # eventLoopTimedOutErr
+    threads: list[threading.Thread] = []
+
+    def copy_source() -> int:
+        threads.append(threading.current_thread())
+        return 1
+
+    with (
+        patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)),
+        patch("ctypes.CDLL", return_value=actions),
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        keyboard._layout = _layout_with(actions, {1: {8: "v"}, 2: {9: "v"}})
+        actions.TISCopyCurrentKeyboardLayoutInputSource.side_effect = copy_source
+        stop = Event()
+        paste = pool.submit(paste_text, "hello", platform="darwin", run=actions.run, keyboard=keyboard)
+        paste.add_done_callback(lambda _done: stop.set())
+        MacMainLoop().run(stop)
+
+    assert paste.result() == "macos"
+    assert threads == [threading.main_thread()]
+    assert actions.CGEventCreateKeyboardEvent.call_args_list[0] == call(None, 8, True)
+
+
+def test_paste_fails_without_pressing_keys_when_the_main_thread_does_not_answer(
+    mac: tuple[Mock, MacKeyboard], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions, keyboard = mac
+    monkeypatch.setattr("voice_for_terminal.macos._MAIN_THREAD_TIMEOUT_SECONDS", 0.01)
+    keyboard._layout = _layout_with(actions, {1: {9: "v"}, 2: {9: "v"}})
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        paste = pool.submit(paste_text, "hello", platform="darwin", run=actions.run, keyboard=keyboard)
+        with pytest.raises(PasteError, match="main thread"):
+            paste.result()
+    actions.TISCopyCurrentKeyboardLayoutInputSource.assert_not_called()
+    actions.CGEventPost.assert_not_called()
 
 
 @pytest.mark.parametrize("permission", ["AXIsProcessTrusted", "CGPreflightPostEventAccess"])
@@ -202,3 +357,12 @@ def test_macos_native_permission_check_and_clipboard_without_posting_keys() -> N
     assert subprocess.check_output(
         ["/usr/bin/pbpaste"], env={**os.environ, "LC_ALL": "en_US.UTF-8"}
     ) == "Merhaba dünya 🎙 hello".encode("utf-8")
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not os.environ.get("GITHUB_ACTIONS"),
+    reason="needs the macOS runner's US keyboard layout",
+)
+def test_macos_native_layout_lookup_finds_the_v_key() -> None:
+    # Real Text Input Sources and UCKeyTranslate; kVK_ANSI_V = 9 types "v" on a US layout.
+    assert MacLayout().keycode_for("v") == 9

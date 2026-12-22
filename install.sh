@@ -1049,6 +1049,81 @@ guide_accessibility() {
   fi
 }
 
+# Offer a keyboard shortcut that sends the "speak now" notification. The choice is saved once in
+# config.toml as `start_dictation_shortcut` (empty means none) and kept on every later run.
+choose_start_dictation_shortcut() {
+  local venv_python="$1"
+  local config_file="$2"
+  local choices default input="" layout answer chosen="" line value label topic
+  local values=()
+
+  if grep -Eq '^[[:space:]]*start_dictation_shortcut[[:space:]]*=' "$config_file"; then
+    info "Start-Dictation shortcut: keeping the choice saved in $config_file."
+    return 0
+  fi
+  if ! choices="$("$venv_python" -m voice_for_terminal.hotkey choices </dev/null)" || [[ -z "$choices" ]]; then
+    warn "Could not list Start-Dictation shortcuts, so none is set. Set start_dictation_shortcut in $config_file to add one."
+    return 0
+  fi
+  default="${choices%%$'\t'*}"
+
+  # Ask on the terminal, also when the script itself is piped in (curl | bash); never block otherwise.
+  if [[ -t 0 ]]; then
+    input=/dev/stdin
+  elif [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
+    input=/dev/tty
+  fi
+
+  if [[ -n "$input" ]]; then
+    layout="$(defaults read com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID 2>/dev/null </dev/null || true)"
+    printf '\n'
+    info "Start a Dictation from this Mac with a keyboard shortcut (it sends the 'speak now' notification)."
+    [[ -n "$layout" ]] && info "Keyboard layout: ${layout##*.}. These shortcuts use letter keys that exist on it."
+    while IFS= read -r line; do
+      value="${line%%$'\t'*}"
+      label="${line#*$'\t'}"
+      values+=("$value")
+      if [[ "$value" == "$default" ]]; then
+        printf '  %d) %s  (default)\n' "${#values[@]}" "$label"
+      else
+        printf '  %d) %s\n' "${#values[@]}" "$label"
+      fi
+    done <<<"$choices"
+    printf '  s) Skip - no shortcut\n'
+    while [[ -z "$chosen" ]]; do
+      printf 'Choose [Enter = default]: '
+      if ! IFS= read -r answer <"$input"; then
+        answer=""
+      fi
+      case "$answer" in
+        "") chosen="$default" ;;
+        s|S) chosen="none" ;;
+        *[!0-9]*) ;;
+        *)
+          if [[ "$((10#$answer))" -ge 1 && "$((10#$answer))" -le "${#values[@]}" ]]; then
+            chosen="${values[$((10#$answer - 1))]}"
+          fi
+          ;;
+      esac
+    done
+  else
+    chosen="$default"
+    info "Start-Dictation shortcut: no terminal to ask on, so using the default."
+  fi
+
+  if [[ "$chosen" == "none" ]]; then
+    printf '\nstart_dictation_shortcut = ""\n' >>"$config_file"
+    info "Start-Dictation shortcut: none. Set start_dictation_shortcut in $config_file to add one."
+    return 0
+  fi
+  printf '\nstart_dictation_shortcut = "%s"\n' "$chosen" >>"$config_file"
+  info "Start-Dictation shortcut: $chosen (saved in $config_file)."
+  topic="$("$venv_python" -c 'import sys; from voice_for_terminal.config import load_config; print(load_config(sys.argv[1]).ntfy_topic_url.strip())' "$config_file" </dev/null || true)"
+  if [[ -z "$topic" ]]; then
+    warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $config_file."
+  fi
+}
+
 run_install_macos() {
   local archive_url="${VOICE_FOR_TERMINAL_ARCHIVE_URL:-$DEFAULT_ARCHIVE_URL}"
   local install_dir="$HOME/.local/share/voice-for-terminal"
@@ -1083,6 +1158,7 @@ run_install_macos() {
   fi
 
   ensure_certificate "$venv_python" "$config_file"
+  choose_start_dictation_shortcut "$venv_python" "$config_file"
 
   explain_incoming_connections
   install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url" "$config_file"
