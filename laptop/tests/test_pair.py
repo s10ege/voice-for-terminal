@@ -147,6 +147,20 @@ def test_discover_tailscale_https_url_errors_when_tailscale_missing() -> None:
         pair.discover_tailscale_https_url(host="127.0.0.1", port=8765, which=lambda _name: None)
 
 
+def test_discovery_uses_the_macos_app_cli_when_tailscale_is_not_on_path(serve_config: dict) -> None:
+    app_cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert cmd[0] == app_cli
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(serve_config), stderr="")
+
+    url = pair.discover_tailscale_https_url(
+        host="127.0.0.1", port=8765, which=lambda name: name if name == app_cli else None, run=fake_run
+    )
+
+    assert url == "https://laptop.example.ts.net"
+
+
 def test_discovery_rejects_invalid_json() -> None:
     def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(cmd, 0, stdout="invalid JSON", stderr="")

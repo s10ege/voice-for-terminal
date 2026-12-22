@@ -213,6 +213,7 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 The installer:
 
 - Refuses macOS older than 13 with a clear message, before changing anything.
+- Refuses to replace a git checkout or unrelated files in `~/.local/share/voice-for-terminal`.
 - Downloads the source and installs [`uv`](https://docs.astral.sh/uv/) if you have none (into `~/.local/share/voice-for-terminal/runtime/uv`, no change to your shell profile). `uv` then provides a private Python 3.12 (`~/.local/share/voice-for-terminal/runtime/python`) and the Receiver's virtualenv (`~/.local/share/voice-for-terminal/.venv`).
 - Creates `~/.config/voice-for-terminal/config.toml` with a generated bearer token and the Receiver's certificate once, as on Linux.
 - Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log`, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
@@ -277,12 +278,13 @@ The installer removes the Receiver on Linux and macOS. Run it from the install d
 ```bash
 bash ~/.local/share/voice-for-terminal/install.sh --uninstall           # keeps your config, certificate and token
 bash ~/.local/share/voice-for-terminal/install.sh --uninstall --purge   # removes those too
-# or, without the local copy:
+# or, without the local copy (for example to purge after a plain uninstall):
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall --purge
 ```
 
-- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing.
-- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`, the Receiver's logs (`~/Library/Logs/voice-for-terminal` on macOS) and its own model cache (`~/Library/Caches/voice-for-terminal` on macOS, `~/.cache/voice-for-terminal` on Linux). On Linux it also reminds you of the `ufw` rule to delete (below). It never touches the shared Hugging Face cache, `uv`, other Python installs or your other files.
+- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
+- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and reminds you of the `ufw` rule to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
 
 The installer removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
 

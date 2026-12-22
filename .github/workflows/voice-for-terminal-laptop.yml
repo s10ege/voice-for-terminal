@@ -88,25 +88,33 @@ jobs:
           export VOICE_FOR_TERMINAL_ARCHIVE_URL="file://$RUNNER_TEMP/source.tar.gz"
           export VOICE_FOR_TERMINAL_HEALTH_TIMEOUT=600
 
+          agent_is_running() {
+            local agent_info
+            agent_info="$(launchctl print "$agent")"
+            grep -q 'state = running' <<<"$agent_info"
+          }
+
           wait_for_health() {
+            local health
             for _ in $(seq 1 60); do
-              curl -fsS --max-time 2 http://127.0.0.1:8765/health | grep -q '"ok"' && return 0
+              health="$(curl -fsS --max-time 2 http://127.0.0.1:8765/health || true)"
+              grep -q '"ok"' <<<"$health" && return 0
               sleep 2
             done
             return 1
           }
 
           HOME="$install_home" /bin/bash install.sh </dev/null
-          launchctl print "$agent" | grep -q 'state = running'
+          agent_is_running
           wait_for_health
           token="$(grep '^token' "$config_dir/config.toml")"
 
           launchctl kickstart -k "$agent"
           wait_for_health
-          launchctl print "$agent" | grep -q 'state = running'
+          agent_is_running
 
           HOME="$install_home" /bin/bash install.sh </dev/null
-          launchctl print "$agent" | grep -q 'state = running'
+          agent_is_running
           wait_for_health
           test "$(grep '^token' "$config_dir/config.toml")" = "$token"
 

@@ -10,6 +10,7 @@
 set -euo pipefail
 
 DEFAULT_REPO_URL="https://github.com/s10ege/voice-for-terminal.git"
+INSTALL_SCRIPT_URL="https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh"
 DEFAULT_ARCHIVE_URL="https://github.com/s10ege/voice-for-terminal/archive/refs/heads/main.tar.gz"
 # uv is downloaded only when the Mac has none; the pinned version keeps installs repeatable.
 UV_VERSION="0.12.22"
@@ -63,8 +64,10 @@ Options:
                    ~/.config/voice-for-terminal (config, certificate, bearer token),
                    so installing again needs no new Pairing.
   --purge          Only with --uninstall: also remove everything else the Receiver
-                   owns - that config, certificate and bearer token, its logs and
-                   its own model cache.
+                   owns - that config, certificate and bearer token, and on macOS its
+                   logs and speech model cache, on Linux its benchmark data. The
+                   shared Hugging Face cache, which holds the speech model on Linux,
+                   is kept.
   -h, --help       Show this help message.
 
 Examples:
@@ -587,10 +590,11 @@ wait_for_health() {
 show_expected_speed() {
   local speed_bin="$1"
   local config_file="$2"
+  local retry_command="$3"
 
   info "Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here..."
   if ! "$speed_bin" --config "$config_file" </dev/null; then
-    warn "Could not measure the expected speed. Try again later with: $speed_bin"
+    warn "Could not measure the expected speed. Try again later with: $retry_command"
   fi
 }
 
@@ -666,7 +670,7 @@ run_install_linux() {
   wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
 
   local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
-  show_expected_speed "$speed_bin" "$config_file"
+  show_expected_speed "$speed_bin" "$config_file" "$speed_bin"
 
   printf '\n'
   if ! "$pair_bin" --config "$config_file" </dev/null; then
@@ -731,12 +735,28 @@ use_tailscale_app_cli() {
   fi
 }
 
+# The macOS installer never creates a git checkout, so one here belongs to the user.
+require_macos_install_dir() {
+  local install_dir="$1"
+
+  if [[ -e "$install_dir/.git" ]]; then
+    die "$install_dir is a git checkout, not an install made by this installer, so nothing was removed. Move it elsewhere, or delete it yourself, then re-run."
+  fi
+  if [[ ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/runtime" ]]; then
+    die "$install_dir does not look like a /voice for terminal install, so nothing was removed. Move your own files out of it, or delete it yourself, then re-run."
+  fi
+}
+
 # Downloads the source as a tarball so a Mac with no git (and so no Xcode tools) can install.
 # Replaces the source tree but keeps .venv and runtime, which hold the private Python.
 sync_source_archive() {
   local archive_url="$1"
   local install_dir="$2"
   local entry name
+
+  if [[ -e "$install_dir" && -n "$(ls -A "$install_dir")" ]]; then
+    require_macos_install_dir "$install_dir"
+  fi
 
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/voice-for-terminal-src.XXXXXX")"
   info "Downloading /voice for terminal source..."
@@ -818,6 +838,7 @@ write_launch_agent_plist() {
   local venv_python="$2"
   local log_file="$3"
   local hf_home="$4"
+  local config_file="$5"
   local tmp_plist
 
   mkdir -p "$(dirname "$plist")" "$(dirname "$log_file")"
@@ -836,6 +857,8 @@ write_launch_agent_plist() {
     <string>$(xml_escape "$venv_python")</string>
     <string>-m</string>
     <string>voice_for_terminal.server</string>
+    <string>--config</string>
+    <string>$(xml_escape "$config_file")</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -877,20 +900,39 @@ explain_incoming_connections() {
   info "Choose Allow: without it the Receiver cannot hear your iPhone. If you chose Deny, open System Settings > Network > Firewall > Options and allow incoming connections for the Python listed there."
 }
 
+# Succeeds once launchd no longer knows the LaunchAgent, including when it was never loaded.
+# launchd unloads in the background and gives a process up to 20 seconds to exit.
+stop_launch_agent() {
+  local target
+
+  target="gui/$(id -u)/$LAUNCH_LABEL"
+  launchctl bootout "$target" </dev/null >/dev/null 2>&1 || true
+  for _ in {1..30}; do
+    if ! launchctl print "$target" </dev/null >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
 install_launch_agent() {
   local plist="$1"
   local venv_python="$2"
   local log_file="$3"
   local hf_home="$4"
   local health_url="$5/health"
+  local config_file="$6"
   local domain attempt bootstrapped=0
 
   domain="gui/$(id -u)"
 
   info "Installing and starting the $LAUNCH_LABEL LaunchAgent..."
-  write_launch_agent_plist "$plist" "$venv_python" "$log_file" "$hf_home"
+  write_launch_agent_plist "$plist" "$venv_python" "$log_file" "$hf_home" "$config_file"
 
-  launchctl bootout "$domain/$LAUNCH_LABEL" </dev/null >/dev/null 2>&1 || true
+  if ! stop_launch_agent; then
+    die "The running $LAUNCH_LABEL LaunchAgent did not stop. Stop it with: launchctl bootout $domain/$LAUNCH_LABEL, then re-run this installer."
+  fi
   if receiver_answers "$health_url"; then
     die "A stale Receiver still answers at $health_url after stopping the $LAUNCH_LABEL LaunchAgent, so the new one cannot use the port. Find it with: lsof -nP -iTCP -sTCP:LISTEN. Stop it, then re-run this installer."
   fi
@@ -1043,7 +1085,7 @@ run_install_macos() {
   ensure_certificate "$venv_python" "$config_file"
 
   explain_incoming_connections
-  install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url"
+  install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url" "$config_file"
 
   use_tailscale_app_cli
   local tailscale_serving=0
@@ -1057,7 +1099,7 @@ run_install_macos() {
 
   local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
   local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
-  show_expected_speed "$speed_bin" "$config_file"
+  show_expected_speed "$speed_bin" "$config_file" "HF_HOME=\"$HF_HOME\" HF_HUB_CACHE=\"$HF_HUB_CACHE\" $speed_bin"
 
   printf '\n'
   if ! "$pair_bin" --config "$config_file" </dev/null; then
@@ -1097,11 +1139,49 @@ print_uninstall_commands() {
   printf 'Full removal: bash %s/install.sh --uninstall --purge   (removes those too)\n' "$install_dir"
 }
 
+# Removes the directory when the first argument is 1, otherwise reports that it was kept.
+remove_or_keep_dir() {
+  local remove="$1"
+  local dir="$2"
+  local contents="$3"
+
+  if [[ ! -e "$dir" ]]; then
+    return 0
+  fi
+  if [[ "$remove" -eq 1 ]]; then
+    rm -rf "$dir"
+    info "Removed $dir ($contents)."
+  else
+    info "Kept $dir ($contents)."
+  fi
+}
+
+# Succeeds once systemd reports the service stopped. When systemd cannot be asked, only a
+# service with no unit file counts as stopped.
+stop_systemd_service() {
+  local unit_file="$1"
+  local active_state
+
+  systemctl --user disable --now "$SERVICE_NAME" </dev/null >/dev/null 2>&1 || true
+  for _ in {1..30}; do
+    active_state="$(systemctl --user show -p ActiveState --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    case "$active_state" in
+      inactive|failed) return 0 ;;
+      "")
+        [[ ! -e "$unit_file" ]]
+        return
+        ;;
+    esac
+    sleep 1
+  done
+  return 1
+}
+
 uninstall_systemd_service() {
   local unit_file="$HOME/.config/systemd/user/$SERVICE_NAME"
 
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user disable --now "$SERVICE_NAME" </dev/null >/dev/null 2>&1 || true
+  if command -v systemctl >/dev/null 2>&1 && ! stop_systemd_service "$unit_file"; then
+    die "Could not confirm that $SERVICE_NAME stopped, so nothing was removed. Run this from your normal login session, where this works: systemctl --user stop $SERVICE_NAME. Then uninstall again."
   fi
   rm -f "$unit_file"
   if command -v systemctl >/dev/null 2>&1; then
@@ -1113,8 +1193,8 @@ uninstall_systemd_service() {
 uninstall_launch_agent() {
   local plist="$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist"
 
-  if command -v launchctl >/dev/null 2>&1; then
-    launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" </dev/null >/dev/null 2>&1 || true
+  if command -v launchctl >/dev/null 2>&1 && ! stop_launch_agent; then
+    die "The $LAUNCH_LABEL LaunchAgent is still running, so nothing was removed. Stop it with: launchctl bootout gui/$(id -u)/$LAUNCH_LABEL, then uninstall again."
   fi
   rm -f "$plist"
   info "Stopped and removed the $LAUNCH_LABEL LaunchAgent."
@@ -1208,7 +1288,7 @@ remove_tailscale_serve_route() {
 
 run_uninstall() {
   local purge="$1"
-  local os_name install_dir config_dir config_file cache_dir log_dir
+  local os_name install_dir config_dir config_file
 
   os_name="$(uname -s)"
   case "$os_name" in
@@ -1223,16 +1303,13 @@ run_uninstall() {
   install_dir="$HOME/.local/share/voice-for-terminal"
   config_dir="$HOME/.config/voice-for-terminal"
   config_file="$config_dir/config.toml"
-  if [[ "$os_name" == "Darwin" ]]; then
-    cache_dir="$HOME/Library/Caches/voice-for-terminal"
-    log_dir="$HOME/Library/Logs/voice-for-terminal"
-  else
-    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/voice-for-terminal"
-    log_dir=""
-  fi
 
-  if [[ -e "$install_dir" && ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/.git" ]]; then
-    die "$install_dir does not look like a /voice for terminal install, so nothing was removed. Move your own files out of it, or delete it yourself."
+  if [[ -e "$install_dir" ]]; then
+    if [[ "$os_name" == "Darwin" ]]; then
+      require_macos_install_dir "$install_dir"
+    elif [[ ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/.git" ]]; then
+      die "$install_dir does not look like a /voice for terminal install, so nothing was removed. Move your own files out of it, or delete it yourself."
+    fi
   fi
 
   if [[ "$os_name" == "Darwin" ]]; then
@@ -1242,23 +1319,17 @@ run_uninstall() {
   fi
   remove_tailscale_serve_route "$install_dir" "$config_file"
 
-  rm -rf "$install_dir"
-  info "Removed $install_dir (the Receiver, its private Python and its virtualenv)."
-
-  if [[ "$purge" -eq 1 ]]; then
-    rm -rf "$config_dir"
-    info "Removed $config_dir (config, certificate and bearer token)."
-    rm -rf "$cache_dir"
-    info "Removed $cache_dir (the Receiver's own model cache)."
-    if [[ -n "$log_dir" ]]; then
-      rm -rf "$log_dir"
-      info "Removed $log_dir (logs)."
-    else
-      info "Logs live in the systemd journal; nothing of the Receiver's own to remove."
-    fi
+  remove_or_keep_dir 1 "$install_dir" "the Receiver, its private Python and its virtualenv"
+  remove_or_keep_dir "$purge" "$config_dir" "config, certificate and bearer token"
+  if [[ "$os_name" == "Darwin" ]]; then
+    remove_or_keep_dir "$purge" "$HOME/Library/Caches/voice-for-terminal" "the Receiver's own speech model cache"
+    remove_or_keep_dir "$purge" "$HOME/Library/Logs/voice-for-terminal" "logs"
   else
-    info "Kept $config_dir (config, certificate and bearer token), so installing again needs no new Pairing."
-    info "To remove that too, run: install.sh --uninstall --purge"
+    remove_or_keep_dir "$purge" "$HOME/.cache/voice-for-terminal" "downloaded benchmark data"
+    info "The speech model stays in the Hugging Face cache (normally $HOME/.cache/huggingface), which other apps may share. Logs stay in the systemd journal."
+  fi
+  if [[ "$purge" -eq 0 ]]; then
+    info "With the config kept, installing again needs no new Pairing. To remove everything that was kept, run: curl -fsSL $INSTALL_SCRIPT_URL | bash -s -- --uninstall --purge"
   fi
 
   if [[ "$os_name" == "Linux" ]] && command -v ufw >/dev/null 2>&1; then

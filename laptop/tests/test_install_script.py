@@ -312,6 +312,10 @@ exec "{sys.executable}" "$@"
             self.bin_dir / "systemctl",
             f"""#!/usr/bin/env bash
 echo "systemctl $*" >> "{self.log_file}"
+if [[ "${{1:-}}" == "--user" && {show_env_rc} -ne 0 ]]; then
+  echo "Failed to connect to user scope bus" >&2
+  exit 1
+fi
 for arg in "$@"; do
   case "$arg" in
     show-environment)
@@ -331,7 +335,7 @@ for arg in "$@"; do
     is-failed)
       exit 1
       ;;
-    stop)
+    disable|stop)
       rm -f "{self.service_started_flag}"
       exit 0
       ;;
@@ -344,6 +348,10 @@ for arg in "$@"; do
       exit 0
       ;;
     ActiveState)
+      if [[ ! -f "{self.service_started_flag}" ]]; then
+        echo inactive
+        exit 0
+      fi
       printf '%s\\n' "{active_state}"
       exit 0
       ;;

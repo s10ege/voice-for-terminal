@@ -108,10 +108,13 @@ class MacHarness(InstallerHarness):
         gui_session: bool = True,
         agent: str = "running",
         pid: int = 4242,
+        unload_checks: int = 0,
     ) -> None:
-        """Stub launchctl. `agent` is what `launchctl print` shows once the job is loaded:
+        """Stub launchctl. After `bootout` the job stays loaded, and its Receiver answering,
+        for `unload_checks` more `launchctl print` calls (-1: it never unloads). `agent` is what `launchctl print` shows once the job is loaded:
         running, crashed (restart loop after exit code 1) or stopped (exited cleanly)."""
         self.remove_bin("launchctl")
+        unloading = self.state_dir / "agent-unloading"
         state, last_exit = {
             "running": ("running", "(never exited)"),
             "crashed": ("spawn scheduled", "1"),
@@ -129,11 +132,19 @@ case "${{1:-}}" in
       exit 113
     fi
     [[ -f "{self.loaded_flag}" ]] || exit 113
+    if [[ -f "{unloading}" ]]; then
+      left="$(cat "{unloading}")"
+      if [[ "$left" -eq 0 ]]; then
+        rm -f "{self.loaded_flag}" "{self.service_started_flag}" "{unloading}"
+        exit 113
+      fi
+      echo "$((left - 1))" > "{unloading}"
+    fi
     printf '{DOMAIN}/{LABEL} = {{\\n\\tstate = {state}\\n{pid_line}\\tlast exit code = {last_exit}\\n}}\\n'
     ;;
   bootout)
     [[ -f "{self.loaded_flag}" ]] || exit 113
-    rm -f "{self.loaded_flag}" "{self.service_started_flag}"
+    echo "{unload_checks}" > "{unloading}"
     ;;
   bootstrap)
     if [[ -f "{self.bootstrap_fail_flag}" ]]; then
@@ -264,7 +275,7 @@ def test_fresh_macos_install_provisions_private_python_service_and_pairing(tmp_p
 
     plist = plistlib.loads(h.plist.read_bytes())
     assert plist["Label"] == LABEL
-    assert plist["ProgramArguments"] == [str(venv_python), "-m", "voice_for_terminal.server"]
+    assert plist["ProgramArguments"] == [str(venv_python), "-m", "voice_for_terminal.server", "--config", str(config_file)]
     assert plist["RunAtLoad"] is True
     assert plist["KeepAlive"] == {"SuccessfulExit": False}
     hf_home = str(h.home / "Library" / "Caches" / "voice-for-terminal" / "huggingface")
@@ -399,6 +410,56 @@ def test_rerun_upgrades_in_place_and_keeps_config_token_certificate_and_runtime(
     assert "Receiver is healthy" in second.stdout
     assert not any(c.startswith("tailscale serve --bg") for c in calls)
     assert cfg_token(config_file) not in second.stdout + second.stderr
+
+
+def _no_sleep(h: InstallerHarness) -> None:
+    h.remove_bin("sleep")
+    _write_exec(h.bin_dir / "sleep", "#!/usr/bin/env bash\nexit 0\n")
+
+
+def test_upgrade_waits_for_launchd_to_finish_unloading_the_old_receiver(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    h.set_launchctl(unload_checks=2)
+    _no_sleep(h)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("args", [(), ("--uninstall",)], ids=["install", "uninstall"])
+@pytest.mark.parametrize("content", [".git/HEAD", "precious.txt"])
+def test_macos_never_deletes_a_checkout_or_unrelated_files_at_the_install_path(
+    tmp_path: Path, args: tuple[str, ...], content: str
+) -> None:
+    h = _mac(tmp_path)
+    kept = h.install_dir / content
+    kept.parent.mkdir(parents=True)
+    kept.write_text("mine", encoding="utf-8")
+    if content == ".git/HEAD":
+        (h.install_dir / "laptop").mkdir()
+        (h.install_dir / "laptop" / "pyproject.toml").write_text("local edit", encoding="utf-8")
+    before = sorted(h.install_dir.rglob("*"))
+
+    res = h.run_script(*args)
+
+    assert res.returncode != 0
+    assert "nothing was removed" in res.stderr
+    assert sorted(h.install_dir.rglob("*")) == before
+    assert kept.read_text(encoding="utf-8") == "mine"
+
+
+def test_macos_speed_retry_command_uses_the_receivers_model_cache(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    (h.state_dir / "speed-fails").touch()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    hf_home = h.home / "Library" / "Caches" / "voice-for-terminal" / "huggingface"
+    speed_bin = h.install_dir / ".venv" / "bin" / "voice-for-terminal-speed"
+    assert f'Try again later with: HF_HOME="{hf_home}" HF_HUB_CACHE="{hf_home}/hub" {speed_bin}\n' in res.stderr
 
 
 def cfg_token(config_file: Path) -> str:
@@ -608,6 +669,60 @@ def test_uninstall_removes_service_and_install_dir_but_keeps_config_certificate_
     assert again.returncode == 0, again.stderr
     assert load_config(config_file).token == token
     assert tls.load_identity(h.tls_dir) == identity
+
+
+def test_uninstall_removes_nothing_while_the_service_cannot_be_stopped(
+    installed: tuple[InstallerHarness, dict[Path, str]],
+) -> None:
+    h, _unrelated = installed
+    if isinstance(h, MacHarness):
+        h.set_launchctl(unload_checks=-1)
+    else:
+        h.set_systemctl(user_bus_ok=False)
+    _no_sleep(h)
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode != 0
+    assert "nothing was removed" in res.stderr
+    assert "Stopped and removed" not in res.stdout
+    assert all(path.exists() for path in _service_files(h))
+    assert (h.home / ".local" / "share" / "voice-for-terminal" / ".venv").is_dir()
+    assert (h.home / ".config" / "voice-for-terminal" / "config.toml").is_file()
+    assert _cache_dir(h).is_dir()
+
+
+def test_uninstall_lists_what_it_kept_and_a_purge_command_that_needs_no_local_copy(
+    installed: tuple[InstallerHarness, dict[Path, str]],
+) -> None:
+    h, _unrelated = installed
+    log_dir = _log_dir(h)
+    kept = [h.home / ".config" / "voice-for-terminal", _cache_dir(h), *([log_dir] if log_dir else [])]
+
+    res = _uninstall(h)
+
+    assert res.returncode == 0, res.stderr
+    for path in kept:
+        assert path.is_dir()
+        assert f"Kept {path} " in res.stdout
+    assert "/main/install.sh | bash -s -- --uninstall --purge" in res.stdout
+
+
+def test_linux_purge_removes_benchmark_data_and_says_the_speech_model_stays(tmp_path: Path) -> None:
+    h = _linux(tmp_path)
+    _install_with_unrelated_data(h)
+    shared_model = h.home / ".cache" / "huggingface" / "hub" / "model.bin"
+    shared_model.parent.mkdir(parents=True)
+    shared_model.write_text("model", encoding="utf-8")
+
+    first = _uninstall(h, "--purge")
+    second = _uninstall(h, "--purge")
+
+    assert first.returncode == second.returncode == 0
+    assert f"Removed {_cache_dir(h)} (downloaded benchmark data)" in first.stdout
+    assert "The speech model stays in the Hugging Face cache" in first.stdout
+    assert shared_model.is_file()
+    assert "Removed " not in second.stdout
 
 
 def test_uninstall_purge_removes_everything_the_receiver_owns(

@@ -15,6 +15,8 @@ import segno
 from voice_for_terminal.config import ConfigError, load_config
 from voice_for_terminal.tls import load_identity
 
+TAILSCALE_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
 
 class PairError(RuntimeError):
     """Raised when pairing configuration or the Tailscale HTTPS URL cannot be resolved."""
@@ -83,7 +85,7 @@ def discover_tailscale_https_url(
     run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> str:
     """Discover this laptop's Tailscale HTTPS base URL for the receiver."""
-    tailscale_bin = which("tailscale")
+    tailscale_bin = which("tailscale") or which(TAILSCALE_APP_CLI)
     if not tailscale_bin:
         raise PairError("Tailscale CLI was not found on PATH. Install Tailscale and sign in.")
 
