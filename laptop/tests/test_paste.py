@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import subprocess
+import threading
+import time
+
 import pytest
 
 from voice_for_terminal.paste import (
@@ -114,3 +117,56 @@ def test_paste_wraps_subprocess_failure() -> None:
     bins = {OMARCHY_PASTE_CMD: "/usr/bin/omarchy-clipboard-paste-text"}
     with pytest.raises(PasteError, match="omarchy universal paste failed"):
         paste_text("hello", which=bins.get, run=failing_run, platform="linux")
+
+
+class FakeWaylandRunner:
+    """Fake wl-copy, wtype and omarchy tools sharing one clipboard, slow enough to expose overlap."""
+
+    def __init__(self) -> None:
+        self.clipboard: str | None = None
+        self.pasted: list[str] = []
+        self.in_flight = 0
+        self.max_in_flight = 0
+        self._guard = threading.Lock()
+
+    def which(self, name: str) -> str | None:
+        return f"/fake/{name}"
+
+    def sleep(self, _seconds: float) -> None:
+        time.sleep(0.05)
+
+    def run(self, cmd: list[str], **kwargs: object) -> None:
+        tool = cmd[0].rsplit("/", 1)[-1]
+        if tool == "wl-copy":
+            if "--primary" not in cmd:
+                self.clipboard = kwargs["input"].decode("utf-8")  # type: ignore[union-attr]
+        elif tool == "wtype":
+            self.pasted.append(self.clipboard or "")
+        else:
+            with self._guard:
+                self.in_flight += 1
+                self.max_in_flight = max(self.max_in_flight, self.in_flight)
+            time.sleep(0.05)
+            self.pasted.append(cmd[-1])
+            with self._guard:
+                self.in_flight -= 1
+
+
+@pytest.mark.parametrize("omarchy", [False, True])
+def test_concurrent_wayland_pastes_are_serialized(omarchy: bool) -> None:
+    fake = FakeWaylandRunner()
+    which = fake.which if omarchy else lambda name: None if name == OMARCHY_PASTE_CMD else fake.which(name)
+
+    threads = [
+        threading.Thread(
+            target=paste_text, args=(text,), kwargs={"which": which, "run": fake.run, "sleep": fake.sleep, "platform": "linux"}
+        )
+        for text in ("alpha", "bravo")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert sorted(fake.pasted) == ["alpha", "bravo"]
+    assert fake.max_in_flight <= 1
