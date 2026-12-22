@@ -61,7 +61,7 @@ ntfy_token = ""
 ntfy_click_url = "voice-for-terminal://dictate"
 
 # Global shortcut that sends the "speak now" notification (install.sh offers a choice).
-# Modifiers (cmd, ctrl, alt, shift; super on Linux only) and one letter (a-z), joined by "+". The key
-# follows your keyboard layout. On Linux it takes effect as a compositor keybind, so re-run
-# install.sh after changing it. Needs ntfy_topic_url above. Leave it out or empty for no shortcut.
+# Modifiers (cmd on macOS, super on Linux, ctrl, alt, shift) and one letter (a-z), joined by "+".
+# The key follows your keyboard layout. On Linux it takes effect as a compositor keybind, so re-run
+# install.sh after changing or clearing it. Needs ntfy_topic_url above. Leave it out or empty for no shortcut.
 # start_dictation_shortcut = "cmd+ctrl+v"
