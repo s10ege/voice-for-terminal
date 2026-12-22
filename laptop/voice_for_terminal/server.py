@@ -32,6 +32,7 @@ MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 TLS_HANDSHAKE_TIMEOUT = 10.0
 LAN_IDLE_TIMEOUT = 60.0
 CLOSE_DRAIN_TIMEOUT = 1.0
+REQUEST_HEADER_TIMEOUT = 10.0
 MAX_CONNECTIONS = 32
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
@@ -69,8 +70,16 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         ssl_context: ssl.SSLContext | None = None,
         word_lists: WordLists | None = None,
         max_connections: int = MAX_CONNECTIONS,
+        request_header_timeout: float = REQUEST_HEADER_TIMEOUT,
     ) -> None:
         self._connection_slots = threading.BoundedSemaphore(max_connections)
+        self._request_header_timeout = request_header_timeout
+        self._awaiting_request: dict[socket.socket, float] = {}
+        self._awaiting_lock = threading.Lock()
+        self._watchdog_stop = threading.Event()
+        self._watchdog = threading.Thread(
+            target=self._close_overdue_connections, name="request-timeout", daemon=True
+        )
         self.token = token
         self.word_lists = word_lists
         self.transcriber = transcriber
@@ -79,6 +88,32 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         self.max_body_bytes = max_body_bytes
         self.ssl_context = ssl_context
         super().__init__(server_address, VoiceForTerminalHandler)
+        self._watchdog.start()
+
+    def server_close(self) -> None:
+        self._watchdog_stop.set()
+        super().server_close()
+
+    def request_received(self, request: socket.socket) -> None:
+        with self._awaiting_lock:
+            self._awaiting_request.pop(request, None)
+
+    def _close_overdue_connections(self) -> None:
+        # Each connection has one fixed deadline from accept to its first request's headers.
+        interval = min(0.5, self._request_header_timeout / 4)
+        while not self._watchdog_stop.wait(interval):
+            now = time.monotonic()
+            with self._awaiting_lock:
+                overdue = [r for r, deadline in self._awaiting_request.items() if deadline <= now]
+                for request in overdue:
+                    del self._awaiting_request[request]
+            for request in overdue:
+                logger.info("Connection closed: request not completed in time")
+                try:
+                    # Bypass SSLSocket.shutdown so the handler thread's blocked read ends cleanly.
+                    socket.socket.shutdown(request, socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
     def server_bind(self) -> None:
         # HTTPServer.server_bind resolves the bind address with getfqdn(), which can stall for
@@ -101,9 +136,12 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
             logger.info("Connection from %s dropped: too many open connections", client_address)
             self.shutdown_request(request)
             return
+        with self._awaiting_lock:
+            self._awaiting_request[request] = time.monotonic() + self._request_header_timeout
         try:
             super().process_request(request, client_address)
         except BaseException:
+            self.request_received(request)
             self._connection_slots.release()
             raise
 
@@ -111,6 +149,7 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
+            self.request_received(request)
             self._connection_slots.release()
 
     def handle_error(self, request: object, client_address: object) -> None:
@@ -134,6 +173,12 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
             self.request.do_handshake()
             self.request.settimeout(LAN_IDLE_TIMEOUT)
         super().setup()
+
+    def parse_request(self) -> bool:
+        try:
+            return super().parse_request()
+        finally:
+            self.server.request_received(self.request)
 
     def finish(self) -> None:
         super().finish()
