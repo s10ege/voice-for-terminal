@@ -21,6 +21,7 @@ _CUDA_LIBS_LOCK = threading.Lock()
 VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
+CPU_COMPUTE_TYPE = "int8"
 
 
 class AudioDecodeError(ValueError):
@@ -150,14 +151,16 @@ class WhisperTranscriber:
     def _fall_back_to_cpu_unlocked(self, reason: str) -> None:
         """Release the GPU model and switch to the CPU model, once."""
         logger.warning(
-            "CUDA out of memory (%s): falling back to CPU with model=%s",
+            "CUDA out of memory (%s): falling back to CPU with model=%s compute_type=%s",
             reason,
             self._cpu_fallback_model,
+            CPU_COMPUTE_TYPE,
         )
         # Free the GPU model before the CPU one loads, and never fall back twice.
         self._model = None
         self._model_path = self._cpu_fallback_model
         self._requested_device = "cpu"
+        self._compute_type = CPU_COMPUTE_TYPE
         self._cpu_fallback_model = None
 
     def _ensure_loaded_unlocked(self) -> Any:

@@ -101,12 +101,15 @@ class _OomModels:
         outer = self
 
         class Model:
-            def __init__(self, model: object, *, device: str, **kwargs: object) -> None:
+            def __init__(self, model: object, *, device: str, compute_type: str) -> None:
                 self.device = device
                 outer.loads.append((model, device))
                 outer.live_at_load = list(outer.live)
                 if device == "cuda" and outer.load_oom:
                     raise cuda_oom()
+                if device == "cpu" and "float16" in compute_type:
+                    # CTranslate2 rejects these types on a CPU without efficient float16 support.
+                    raise ValueError(f"Requested {compute_type} compute type, but the target device does not support it")
                 outer.live.append(device)
 
             def transcribe(self, audio: object, **kwargs: object):
@@ -174,6 +177,20 @@ def test_auto_cuda_inference_oom_releases_gpu_model_and_retries_once(
     assert transcriber.transcribe(clip) == "hello"
     assert fake.runs == ["cuda", "cpu", "cpu"]
     assert len(fake.loads) == 2
+
+
+@pytest.mark.parametrize("compute_type", ["float16", "int8_float16"])
+@pytest.mark.parametrize("oom", ["load_oom", "infer_oom"])
+def test_auto_cuda_oom_falls_back_from_a_gpu_only_compute_type(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes, oom: str, compute_type: str
+) -> None:
+    fake = _OomModels(**{oom: True})
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+
+    transcriber, _choice = load_transcriber(Config(compute_type=compute_type), facts=LINUX_NVIDIA)
+
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
 
 
 def test_auto_cuda_failing_cpu_retry_surfaces_without_a_second_retry(
