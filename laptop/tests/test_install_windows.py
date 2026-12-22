@@ -102,6 +102,39 @@ def test_piping_into_iex_leaves_the_session_as_it_was() -> None:
     assert "alive Continue [] False" in result.stdout
 
 
+@windows_only
+@pytest.mark.parametrize("account", ["R&D", "R&D %TEMP% (x)!^"])
+def test_purge_removes_only_its_own_folders_whatever_the_account_name(tmp_path: Path, account: str) -> None:
+    import _winapi
+
+    profile = tmp_path / account
+    local = profile / "AppData" / "Local"
+    data_dir = local / "voice-for-terminal"
+    config_dir = profile / ".config" / "voice-for-terminal"
+    sibling = tmp_path / "R"
+    linked = tmp_path / "linked"
+    for folder in (data_dir / "app", config_dir, sibling, linked):
+        folder.mkdir(parents=True)
+    for owned_by_user in (sibling / "keep", linked / "keep", profile / "keep"):
+        owned_by_user.write_text("owner", encoding="utf-8")
+    (config_dir / "config.toml").write_text("", encoding="utf-8")
+    _winapi.CreateJunction(str(linked), str(data_dir / "app" / "junction"))
+    deep = "\\\\?\\" + os.path.join(data_dir, "app", *["d" * 100] * 3)
+    os.makedirs(deep)
+    Path(deep, "file").write_text("", encoding="utf-8")
+
+    result = powershell(
+        f"function Get-ScheduledTask {{ }}; & '{INSTALL_SCRIPT}' -Uninstall -Purge",
+        env={**os.environ, "LOCALAPPDATA": str(local), "USERPROFILE": str(profile)},
+    )
+
+    assert result.returncode == 0, result.stdout
+    assert not data_dir.exists()
+    assert not config_dir.exists()
+    for owned_by_user in (sibling / "keep", linked / "keep", profile / "keep"):
+        assert owned_by_user.read_text(encoding="utf-8") == "owner"
+
+
 # --- The whole lifecycle on a throwaway machine -------------------------------------------------
 
 
@@ -403,6 +436,23 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         assert machine.returncode != 0
         assert "The Receiver stopped before it was ready" in output
         assert "Scan it" not in output and "\u2588" not in output
+
+    # When Windows refuses to remove the logon task, nothing is removed. Like the real command, this one
+    # comes from a module, so it does not see the installer's error preference.
+    refused = (
+        "New-Module { function Unregister-ScheduledTask { [CmdletBinding()] param($TaskName, [switch]$Confirm) "
+        "Write-Error 'Access is denied.' } } | Import-Module; "
+    )
+    for flags in ("-Uninstall", "-Uninstall -Purge"):
+        output = machine.install(f"{refused}& '{INSTALL_SCRIPT}' {flags}")
+        assert machine.returncode != 0
+        # PowerShell wraps error messages at the console width.
+        assert "Accessisdenied.RunthesamecommandinPowerShellasadministrator." in "".join(output.split())
+        assert "Removed the Receiver" not in output
+        assert machine.task() is not None
+        assert (machine.app_dir / "venv" / "Scripts" / "pythonw.exe").is_file()
+        assert machine.identity() == paired
+        assert machine.model_cache.is_dir()
 
     # Uninstall keeps what a reinstall needs.
     output = machine.install(f"& ([scriptblock]::Create((Get-Content -Raw '{INSTALL_SCRIPT}'))) -Uninstall")

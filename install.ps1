@@ -118,8 +118,8 @@ Environment overrides:
     }
 
     function Stop-Receiver {
-        if (Get-ReceiverTask) {
-            Stop-ScheduledTask -TaskName $TaskName
+        if ((Get-ReceiverTask).State -eq 'Running') {
+            Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         }
         # Running programs lock their files, so wait until nothing from the private folder runs.
         $deadline = (Get-Date).AddSeconds(20)
@@ -135,7 +135,9 @@ Environment overrides:
     function Remove-Tree([string]$Path) {
         if (Test-Path -LiteralPath $Path) {
             # rmdir removes links without following them, and \\?\ allows paths over 260 characters.
-            & "$env:SystemRoot\System32\cmd.exe" /c rmdir /s /q "\\?\$Path"
+            $env:VFT_REMOVE_PATH = "\\?\$Path"
+            & "$env:SystemRoot\System32\cmd.exe" /d /v:on /c rmdir /s /q '"!VFT_REMOVE_PATH!"'
+            $env:VFT_REMOVE_PATH = $null
             if (Test-Path -LiteralPath $Path) {
                 throw "Could not remove $Path. Close programs that use it and try again."
             }
@@ -262,12 +264,14 @@ print(json.dumps({
 
     function Test-LanFirewallRule([string]$Program, [int]$Port) {
         try {
-            $rules = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -eq $Program } | Get-NetFirewallRule |
+            $rules = @(Get-NetFirewallApplicationFilter -ErrorAction Stop | Where-Object { $_.Program -eq $Program } |
+                    Get-NetFirewallRule -ErrorAction Stop |
                     Where-Object { $_.Direction -eq 'Inbound' -and $_.Enabled -eq 'True' })
             if ($rules | Where-Object { $_.Action -eq 'Block' }) {
                 return $false
             }
-            $allowed = @($rules | Where-Object { "$($_.Profile)" -match 'Any|Private' } | Get-NetFirewallPortFilter)
+            $allowed = @($rules | Where-Object { "$($_.Profile)" -match 'Any|Private' } |
+                    Get-NetFirewallPortFilter -ErrorAction Stop)
             foreach ($opening in Get-LanOpening $Port) {
                 if (-not ($allowed | Where-Object { $_.Protocol -in 'Any', $opening.Protocol -and
                             ($_.LocalPort -contains 'Any' -or $_.LocalPort -contains "$($opening.Port)") })) {
@@ -351,15 +355,15 @@ print(json.dumps({
     function Register-ReceiverTask {
         $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $action = New-ScheduledTaskAction -Execute (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $AppDir `
-            -Argument "-m voice_for_terminal.windows_task --log-file `"$LogFile`" --config `"$ConfigFile`""
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+            -Argument "-m voice_for_terminal.windows_task --log-file `"$LogFile`" --config `"$ConfigFile`"" -ErrorAction Stop
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user -ErrorAction Stop
         # Interactive: pasting needs the user's own desktop.
-        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited -ErrorAction Stop
         # Priority 5 is normal. The default, 7, is below normal and would slow transcription down.
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 5
+            -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -Priority 5 -ErrorAction Stop
         $null = Register-ScheduledTask -TaskName $TaskName -Description 'Runs the /voice for terminal Receiver at logon.' `
-            -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
+            -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force -ErrorAction Stop
     }
 
     function Assert-PortsFree([int[]]$Ports) {
@@ -389,7 +393,7 @@ print(json.dumps({
     function Start-Receiver([string]$Url, [int]$Port) {
         $timeout = if ($env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT) { [int]$env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT } else { 300 }
         Write-Info "Starting the Receiver and waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
-        Start-ScheduledTask -TaskName $TaskName
+        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         $started = Get-Date
         $lastRunning = $started
         while ($true) {
@@ -551,10 +555,15 @@ except PairError:
     }
 
     function Uninstall-Receiver {
-        Stop-Receiver
         if (Get-ReceiverTask) {
-            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+            try {
+                Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
+            }
+            catch {
+                throw "Could not remove the Receiver's logon task, so nothing was removed: $($_.Exception.Message) Run the same command in PowerShell as administrator."
+            }
         }
+        Stop-Receiver
         Remove-Tree $AppDir
         if (-not $Purge) {
             Write-Info 'Removed the Receiver, its logon task and its private Python.'
