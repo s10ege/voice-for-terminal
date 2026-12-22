@@ -201,13 +201,17 @@ def test_auto_cuda_failing_cpu_retry_surfaces_without_a_second_retry(
     fake = _OomModels(infer_oom=True)
     monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
     transcriber, _choice = load_transcriber(Config(), facts=LINUX_NVIDIA)
-    monkeypatch.setattr(
-        fake.model_class, "transcribe", lambda self, audio, **kw: (_ for _ in ()).throw(cuda_oom())
-    )
+
+    def always_oom(self: object, audio: object, **kwargs: object) -> None:
+        fake.runs.append(self.device)
+        raise cuda_oom()
+
+    monkeypatch.setattr(fake.model_class, "transcribe", always_oom)
 
     with pytest.raises(TranscriptionError):
         transcriber.transcribe(clip)
 
+    assert fake.runs == ["cuda", "cpu"]
     assert len(fake.loads) == 2
 
 
