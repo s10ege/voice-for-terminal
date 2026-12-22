@@ -83,3 +83,152 @@ def test_load_transcriber_logs_the_choice(
     assert choice == EngineChoice("faster-whisper", "small", "cpu", "int8", "no MLX engine for this Mac")
     assert loaded == [("small", {"device": "cpu", "compute_type": "int8"})]
     assert "Speech engine: engine=faster-whisper model=small device=cpu compute_type=int8" in caplog.text
+
+
+def cuda_oom() -> RuntimeError:
+    return RuntimeError("CUDA failed with error out of memory")
+
+
+class _OomModels:
+    """Fake WhisperModel: CUDA loads and/or CUDA inference run out of memory, CPU works."""
+
+    def __init__(self, *, load_oom: bool = False, infer_oom: bool = False) -> None:
+        self.load_oom = load_oom
+        self.infer_oom = infer_oom
+        self.loads: list[tuple[object, str]] = []
+        self.runs: list[str] = []
+        self.live: list[str] = []
+        outer = self
+
+        class Model:
+            def __init__(self, model: object, *, device: str, **kwargs: object) -> None:
+                self.device = device
+                outer.loads.append((model, device))
+                outer.live_at_load = list(outer.live)
+                if device == "cuda" and outer.load_oom:
+                    raise cuda_oom()
+                outer.live.append(device)
+
+            def transcribe(self, audio: object, **kwargs: object):
+                outer.runs.append(self.device)
+                if self.device == "cuda" and outer.infer_oom:
+                    raise cuda_oom()
+                return iter([SimpleNamespace(text="hello")]), SimpleNamespace()
+
+            def __del__(self) -> None:
+                if self.device in outer.live:
+                    outer.live.remove(self.device)
+
+        self.model_class = Model
+
+
+@pytest.fixture
+def clip() -> bytes:
+    from test_transcribe import _make_aac_m4a_sine
+
+    return _make_aac_m4a_sine(0.5, 16000)
+
+
+def test_auto_cuda_load_oom_falls_back_to_cpu_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, clip: bytes
+) -> None:
+    fake = _OomModels(load_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    caplog.set_level(logging.WARNING, logger="voice_for_terminal.transcribe")
+
+    transcriber, _choice = load_transcriber(Config(), facts=LINUX_NVIDIA)
+
+    assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
+    assert "falling back to CPU with model=small" in caplog.text
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.runs == ["cpu"]
+    assert len(fake.loads) == 2
+
+
+def test_auto_cuda_load_oom_respects_an_explicit_model(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes
+) -> None:
+    fake = _OomModels(load_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+
+    load_transcriber(Config(model="medium"), facts=LINUX_NVIDIA)
+
+    assert fake.loads == [("medium", "cuda"), ("medium", "cpu")]
+
+
+def test_auto_cuda_inference_oom_releases_gpu_model_and_retries_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, clip: bytes
+) -> None:
+    fake = _OomModels(infer_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    caplog.set_level(logging.WARNING, logger="voice_for_terminal.transcribe")
+    transcriber, _choice = load_transcriber(Config(), facts=LINUX_NVIDIA)
+
+    assert transcriber.transcribe(clip) == "hello"
+
+    assert fake.runs == ["cuda", "cpu"]
+    assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
+    assert fake.live_at_load == []  # the CUDA model was released before the CPU one loaded
+    assert "falling back to CPU with model=small" in caplog.text
+    # The next Clip stays on CPU with no further loads or retries.
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.runs == ["cuda", "cpu", "cpu"]
+    assert len(fake.loads) == 2
+
+
+def test_auto_cuda_failing_cpu_retry_surfaces_without_a_second_retry(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes
+) -> None:
+    from voice_for_terminal.transcribe import TranscriptionError
+
+    fake = _OomModels(infer_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    transcriber, _choice = load_transcriber(Config(), facts=LINUX_NVIDIA)
+    monkeypatch.setattr(
+        fake.model_class, "transcribe", lambda self, audio, **kw: (_ for _ in ()).throw(cuda_oom())
+    )
+
+    with pytest.raises(TranscriptionError):
+        transcriber.transcribe(clip)
+
+    assert len(fake.loads) == 2
+
+
+def test_explicit_cuda_load_oom_does_not_fall_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    from voice_for_terminal.transcribe import TranscriptionError
+
+    fake = _OomModels(load_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+
+    with pytest.raises(TranscriptionError, match="out of memory"):
+        load_transcriber(Config(device="cuda"), facts=LINUX_CPU)
+
+    assert fake.loads == [("large-v3-turbo", "cuda")]
+
+
+def test_explicit_cuda_inference_oom_does_not_fall_back(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes
+) -> None:
+    from voice_for_terminal.transcribe import TranscriptionError
+
+    fake = _OomModels(infer_oom=True)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    transcriber, _choice = load_transcriber(Config(device="cuda"), facts=LINUX_CPU)
+
+    with pytest.raises(TranscriptionError, match="out of memory"):
+        transcriber.transcribe(clip)
+
+    assert fake.runs == ["cuda"]
+    assert len(fake.loads) == 1
+
+
+def test_auto_cuda_non_oom_error_does_not_fall_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    from voice_for_terminal.transcribe import TranscriptionError
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("libcublas.so not found")
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", broken)
+
+    with pytest.raises(TranscriptionError, match="libcublas"):
+        load_transcriber(Config(), facts=LINUX_NVIDIA)
