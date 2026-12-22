@@ -12,11 +12,15 @@ import os
 from pathlib import Path
 import plistlib
 import pty
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tarfile
+import termios
+import time
 
 import pytest
 
@@ -912,23 +916,66 @@ def test_linux_install_summary_documents_both_uninstall_flags(tmp_path: Path) ->
     assert "install.sh --uninstall --purge" in res.stdout
 
 
-def _run_with_terminal(h: MacHarness, typed: str) -> subprocess.CompletedProcess[str]:
+def _run_with_terminal(h: MacHarness, typed: str, *, timeout: float = 60) -> subprocess.CompletedProcess[str]:
     """Run install.sh with a terminal on stdin; `typed` is what the person types."""
     master, slave = pty.openpty()
-    try:
-        os.write(master, typed.encode())
-        return subprocess.run(
+    with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb", buffering=0) as stdin:
+        # macOS drains a session leader's controlling terminal on exit. Only stdin uses the
+        # PTY here, so prevent input echo from queuing output that nobody reads.
+        attrs = termios.tcgetattr(stdin)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(stdin, termios.TCSANOW, attrs)
+        terminal.write(typed.encode())
+        with subprocess.Popen(
             [str(h.bin_dir / "bash"), str(INSTALL_SCRIPT)],
             text=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=h.env(),
-            stdin=slave,
+            stdin=stdin,
             start_new_session=True,
-            timeout=60,
-        )
-    finally:
-        os.close(master)
-        os.close(slave)
+        ) as proc:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                raise
+            finally:
+                # Close before Popen waits: even SIGKILL cannot bypass macOS's exit drain.
+                terminal.close()
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+def test_terminal_timeout_stops_installer_children(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    fifo = h.state_dir / "child-output"
+    os.mkfifo(fifo)
+    h.remove_bin("uname")
+    _write_exec(
+        h.bin_dir / "uname",
+        f"""#!{sys.executable}
+import os
+import signal
+import time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+with open({str(fifo)!r}, "wb", buffering=0) as output:
+    if os.fork():
+        output.write(b"ready")
+    time.sleep(30)
+""",
+    )
+
+    with os.fdopen(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb", buffering=0) as output:
+        started = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired):
+            _run_with_terminal(h, "2\n", timeout=5)
+        assert time.monotonic() - started < 20, "timeout waited for the 30-second command to finish"
+
+        # POSIX delivers FIFO EOF only after every writer closes. Killing only bash leaves
+        # the command and its child alive. Wait for EOF to allow their exit to complete.
+        assert output.read(5) == b"ready"
+        assert select.select([output], [], [], 5)[0], "installer descendants survived the timeout"
+        assert output.read(1) == b""
 
 
 def _shortcut(h: MacHarness) -> str:

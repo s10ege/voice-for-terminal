@@ -37,5 +37,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#66](https://github.com/s10ege/voice-for-terminal/pull/66). Those waits are now 30 seconds; they return as soon as the condition holds.
 - Stops it: `SampleClipAudioRecorderTests` also waits 30 seconds; the iOS unit test job checks all unit test sources for timeout arguments and polling defaults below 30 seconds.
 
+## macOS installer prompt tests stalled at process exit
+- Went wrong: the macOS CI job ran into its 30-minute limit on a test that answers the `install.sh` shortcut prompt.
+- Cause: the test pseudo-terminal echoed the typed input and nobody read it; [macOS waits for that output to drain](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_exit.c) when a session leader exits, even after SIGKILL.
+- Fix: [#88](https://github.com/s10ege/voice-for-terminal/pull/88). The test helper turns echo off, closes the terminal before waiting for exit, and kills the whole process group on timeout.
+- Stops it: `_run_with_terminal` in `laptop/tests/test_install_script_macos.py`; test `test_terminal_timeout_stops_installer_children`.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
