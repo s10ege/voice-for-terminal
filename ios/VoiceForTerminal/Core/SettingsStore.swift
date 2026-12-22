@@ -134,7 +134,7 @@ final class SettingsStore: @unchecked Sendable {
     var unsentClips: [UnsentClip] {
         get {
             if let data = userDefaults.data(forKey: Keys.unsentClips),
-               let clips = try? JSONDecoder().decode([UnsentClip].self, from: data) {
+               let clips = Self.decodeUnsentClips(data) {
                 return clips
             }
             guard let fileName = userDefaults.string(forKey: Keys.pendingRecordingFileName), !fileName.isEmpty else {
@@ -164,6 +164,9 @@ final class SettingsStore: @unchecked Sendable {
     /// Deletes dictation recordings left by an earlier launch that are not on the Unsent Clip list.
     /// Call only at launch, before a recording can start: a recording in progress is not listed yet.
     func removeUnlistedRecordings() {
+        if let data = userDefaults.data(forKey: Keys.unsentClips), Self.decodeUnsentClips(data) == nil {
+            return
+        }
         let listed = Set(unsentClips.map(\.fileName))
         let files = (try? FileManager.default.contentsOfDirectory(
             at: recordingsDirectory,
@@ -174,6 +177,10 @@ final class SettingsStore: @unchecked Sendable {
             && !listed.contains(file.lastPathComponent) {
             try? FileManager.default.removeItem(at: file)
         }
+    }
+
+    private static func decodeUnsentClips(_ data: Data) -> [UnsentClip]? {
+        try? JSONDecoder().decode([UnsentClip].self, from: data)
     }
 
     private func storedLanguage(forKey key: String) -> DictationLanguage {

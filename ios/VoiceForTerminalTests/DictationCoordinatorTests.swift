@@ -1033,6 +1033,23 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(transport.requestCount, 1)
     }
 
+    @MainActor
+    func testLaunchKeepsRecordingsWhenTheStoredListCannotBeDecoded() throws {
+        let store = makeSettingsStore(language: .auto)
+        defaults.set(Data("not a clip list".utf8), forKey: "voice-for-terminal.unsentClips")
+        let clipURL = tempDir.appendingPathComponent("dictation-waiting.m4a")
+        try Data([0x00]).write(to: clipURL)
+
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clipURL.path))
+    }
+
     // MARK: - Idle timer & recording lifecycle
 
     @MainActor

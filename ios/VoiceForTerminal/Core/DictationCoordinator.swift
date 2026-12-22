@@ -112,7 +112,9 @@ final class DictationCoordinator: ObservableObject {
         self.notificationCenter = notificationCenter
         self.now = now
         pruneUnsentClips()
-        settingsStore.removeUnlistedRecordings()
+        if UIApplication.shared.isProtectedDataAvailable {
+            settingsStore.removeUnlistedRecordings()
+        }
 
         if observeAudioInterruptions {
             interruptionObserver = notificationCenter.addObserver(
