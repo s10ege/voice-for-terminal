@@ -350,7 +350,14 @@ print(json.dumps({
         }
     }
 
-    function Test-Health([string]$Url) {
+    # An answer counts only when the Receiver's own program holds the port. The installer stopped every
+    # process of that program before it started the task, so this one belongs to the task.
+    function Test-Health([string]$Url, [int]$Port) {
+        $owners = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue |
+            ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue }
+        if (-not ($owners | Where-Object { $_.Path -like "$PythonDir\*" })) {
+            return $false
+        }
         try {
             return (Invoke-RestMethod -UseBasicParsing -TimeoutSec 2 -Uri "$Url/health").ok -eq $true
         }
@@ -359,17 +366,16 @@ print(json.dumps({
         }
     }
 
-    function Start-Receiver([string]$Url) {
+    function Start-Receiver([string]$Url, [int]$Port) {
         $timeout = if ($env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT) { [int]$env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT } else { 300 }
         Write-Info "Starting the Receiver and waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
         Start-ScheduledTask -TaskName $TaskName
         $started = Get-Date
         $lastRunning = $started
         while ($true) {
-            # Only the task just started counts: an answer from any other process does not.
             if ((Get-ReceiverTask).State -eq 'Running') {
                 $lastRunning = Get-Date
-                if (Test-Health $Url) {
+                if (Test-Health $Url $Port) {
                     Write-Info 'The Receiver is running.'
                     return
                 }
@@ -458,7 +464,7 @@ except PairError:
 
         Register-ReceiverTask
         Assert-PortsFree @($facts.port, $facts.lan_port)
-        Start-Receiver $facts.url
+        Start-Receiver $facts.url $facts.port
 
         Write-Info 'Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here...'
         & $VenvPython -m voice_for_terminal.speed --config $ConfigFile

@@ -340,7 +340,12 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         output = machine.install()
         assert machine.returncode != 0
         assert "Port 8765 is already used by another program" in output
-        output = machine.install(f"function Get-NetTCPConnection {{ }}; & '{INSTALL_SCRIPT}'")
+        # The same process, taking the port just after the installer found it free.
+        hide_once = (
+            "function Get-NetTCPConnection { if ($global:asked) { NetTCPIP\\Get-NetTCPConnection @args } "
+            "else { $global:asked = $true } }; "
+        )
+        output = machine.install(f"{hide_once}& '{INSTALL_SCRIPT}'")
         assert machine.returncode != 0
         assert "The Receiver stopped before it was ready" in output
         assert "Scan it" not in output and "\u2588" not in output
