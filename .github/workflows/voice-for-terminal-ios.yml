@@ -13,7 +13,6 @@ on:
 jobs:
   voice-for-terminal-build-and-test:
     name: Build & Unit Tests (iOS Simulator)
-    if: false
     runs-on: macos-26
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
@@ -87,7 +86,6 @@ jobs:
 
   voice-for-terminal-unsigned-ipa:
     name: Package Unsigned iOS Release
-    if: false
     runs-on: macos-26
     permissions:
       contents: read
@@ -210,7 +208,10 @@ jobs:
   # https://developer.apple.com/documentation/xcode/build-settings-reference
   voice-for-terminal-testflight:
     name: Archive & Upload to TestFlight
-    if: github.event_name == 'push'
+    needs: voice-for-terminal-build-and-test
+    if: >-
+      needs.voice-for-terminal-build-and-test.outputs.asc_ready == 'true' &&
+      github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
     runs-on: macos-26
     # One upload at a time across all branches, so build numbers reach Apple in rising order.
     concurrency:
@@ -317,7 +318,7 @@ jobs:
             <key>method</key>
             <string>app-store-connect</string>
             <key>destination</key>
-            <string>export</string>
+            <string>upload</string>
             <key>signingStyle</key>
             <string>manual</string>
             <key>signingCertificate</key>
@@ -351,50 +352,21 @@ jobs:
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "${RUNNER_TEMP}/VoiceForTerminal.xcarchive" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" > "${RUNNER_TEMP}/archive.log" 2>&1 && RC=0 || RC=$?
-          IDENTITY=$(security find-identity -v -p codesigning "${RUNNER_TEMP}/voice-for-terminal-signing.keychain-db" | sed -n 's/.*"\(Apple Distribution: .*\)"$/\1/p' | head -n 1)
-          echo "identity is plain ASCII: $(printf '%s' "$IDENTITY" | LC_ALL=C grep -q '[^ -~]' && echo no || echo yes)"
-          echo "lines naming the signing identity: $(grep -acF "Signing Identity" "${RUNNER_TEMP}/archive.log")"
-          echo "of those, not covered by the mask: $(grep -aF "Signing Identity" "${RUNNER_TEMP}/archive.log" | grep -avcF "$IDENTITY")"
-          grep -aE "error:|ARCHIVE" "${RUNNER_TEMP}/archive.log" || true
-          exit $RC
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
-      - name: PROOF export locally and check signatures (no upload)
+      - name: Upload to TestFlight
         env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
         run: |
-          set -uo pipefail
-          KC="${RUNNER_TEMP}/voice-for-terminal-signing.keychain-db"
-          IDENTITY=$(security find-identity -v -p codesigning "$KC" | sed -n 's/.*"\(Apple Distribution: .*\)"$/\1/p' | head -n 1)
           xcodebuild -exportArchive \
             -archivePath "${RUNNER_TEMP}/VoiceForTerminal.xcarchive" \
             -exportPath "${RUNNER_TEMP}/export" \
-            -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" > "${RUNNER_TEMP}/export.log" 2>&1
-          echo "export exit $?"
-          grep -E "error:|EXPORT" "${RUNNER_TEMP}/export.log"
-          mkdir -p "${RUNNER_TEMP}/ipa"
-          unzip -q "${RUNNER_TEMP}"/export/*.ipa -d "${RUNNER_TEMP}/ipa"
-          FAIL=0
-          check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; FAIL=1; fi; }
-          for ROOT in "${RUNNER_TEMP}/VoiceForTerminal.xcarchive/Products/Applications" "${RUNNER_TEMP}/ipa/Payload"; do
-            for REL in VoiceForTerminal.app VoiceForTerminal.app/PlugIns/VoiceForTerminalWidget.appex; do
-              B="$ROOT/$REL"; ID="$BUNDLE_ID"; case "$REL" in *.appex) ID="$BUNDLE_ID.widget";; esac
-              echo "== $(basename "$(dirname "$ROOT")") $REL"
-              codesign -dvv "$B" > "${RUNNER_TEMP}/cs.txt" 2>&1
-              codesign -d --entitlements - --xml "$B" > "${RUNNER_TEMP}/ent.plist" 2>/dev/null
-              security cms -D -i "$B/embedded.mobileprovision" > "${RUNNER_TEMP}/pp.plist" 2>/dev/null
-              check "signature verifies" 'codesign --verify --strict "$B"'
-              check "signed by the imported Apple Distribution certificate" 'grep -qxF "Authority=$IDENTITY" "${RUNNER_TEMP}/cs.txt"'
-              check "team id" 'grep -qxF "TeamIdentifier=$TEAM_ID" "${RUNNER_TEMP}/cs.txt"'
-              check "bundle id" 'grep -qxF "Identifier=$ID" "${RUNNER_TEMP}/cs.txt"'
-              check "not debuggable (get-task-allow absent or false)" '! plutil -extract get-task-allow raw -o - "${RUNNER_TEMP}/ent.plist" 2>/dev/null | grep -qx true'
-              check "profile lists no devices" '! plutil -extract ProvisionedDevices raw -o - "${RUNNER_TEMP}/pp.plist" > /dev/null 2>&1'
-              check "profile is App Store type (beta-reports-active)" 'grep -q beta-reports-active "${RUNNER_TEMP}/pp.plist"'
-              echo "build number $(plutil -extract CFBundleVersion raw -o - "$B/Info.plist")"
-            done
-          done
-          exit $FAIL
+            -exportOptionsPlist "${RUNNER_TEMP}/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            -authenticationKeyPath "${RUNNER_TEMP}/asc/AuthKey_${KEY_ID}.p8"
 
       - name: Clean up sensitive temporary files
         if: always()
@@ -407,7 +379,7 @@ jobs:
 
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
-    if: false
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-26
     timeout-minutes: 25
 
