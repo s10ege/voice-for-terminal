@@ -6,6 +6,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +15,7 @@ from unittest.mock import Mock, call, patch
 
 import pytest
 
-from voice_for_terminal.macos import MacKeyboard, MacLayout, keycode_for_char
+from voice_for_terminal.macos import MacKeyboard, MacLayout, MacMainLoop, keycode_for_char
 from voice_for_terminal.paste import PasteError, paste_text
 
 
@@ -87,7 +88,7 @@ def test_macos_presses_the_key_that_types_v_on_every_layout(
 ) -> None:
     actions, keyboard = mac
     table, expected = _LAYOUTS[name]
-    keyboard._layout.keycode_for.side_effect = lambda char: keycode_for_char(char, [lambda code: table.get(code, "")])
+    keyboard._layout.keycode_for.side_effect = lambda char, command: keycode_for_char(char, [lambda code: table.get(code, "")])
     actions.CGEventCreateKeyboardEvent.side_effect = ["down", "up"]
 
     paste_text("hello\nthere", platform="darwin", run=actions.run, keyboard=keyboard)
@@ -111,8 +112,10 @@ def test_macos_falls_back_to_the_fixed_v_key_when_no_layout_types_v(
     assert actions.CGEventCreateKeyboardEvent.call_args_list[0] == call(None, 9, True)
 
 
-def _layout_with(carbon: Mock, tables: dict[int, dict[int, str]]) -> MacLayout:
-    """A MacLayout over a fake Carbon: input source n translates keycodes with tables[n]."""
+def _layout_with(
+    carbon: Mock, tables: dict[int, dict[int, str]], command: dict[int, dict[int, str]] | None = None
+) -> MacLayout:
+    """A MacLayout over a fake Carbon: source n types tables[n], or command[n] while Cmd is held."""
     with patch("ctypes.CDLL", return_value=carbon):
         layout = MacLayout()
     carbon.TISCopyCurrentKeyboardLayoutInputSource.return_value = 1
@@ -121,9 +124,10 @@ def _layout_with(carbon: Mock, tables: dict[int, dict[int, str]]) -> MacLayout:
     carbon.CFDataGetBytePtr.side_effect = lambda data: data
     carbon.LMGetKbdType.return_value = 40
 
-    def translate(layout_ptr, keycode, _action, _mods, kbd, options, _dead, _max, length, buffer):
+    def translate(layout_ptr, keycode, _action, mods, kbd, options, _dead, _max, length, buffer):
         assert (kbd, options) == (40, 1)
-        char = tables[layout_ptr // 10].get(keycode)
+        held = command if command and mods == 1 else tables
+        char = held[layout_ptr // 10].get(keycode)
         if not char:
             return -1
         buffer[0] = ord(char)
@@ -154,6 +158,65 @@ def test_layout_without_any_layout_data_finds_nothing() -> None:
     with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
         layout = _layout_with(carbon, {1: {}, 2: {}})
         assert layout.keycode_for("v") is None
+
+
+def test_command_lookup_uses_the_layer_typed_while_cmd_is_held() -> None:
+    # Dvorak - QWERTY Command: "v" is on 47 alone, but Cmd+47 is Cmd+. and Cmd+V is on 9.
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(
+            carbon, {1: {9: "k", 47: "v"}, 2: {47: "v"}}, command={1: {9: "v", 47: "."}, 2: {47: "v"}}
+        )
+        assert layout.keycode_for("v", command=True) == 9
+        assert layout.keycode_for("v") == 47
+
+
+def test_command_lookup_falls_back_to_the_unmodified_layer() -> None:
+    carbon = Mock()
+    with patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)):
+        layout = _layout_with(carbon, {1: {8: "v"}, 2: {9: "v"}}, command={1: {}, 2: {9: "v"}})
+        assert layout.keycode_for("v", command=True) == 8
+
+
+def test_paste_from_a_request_thread_reads_the_layout_on_the_main_thread(mac: tuple[Mock, MacKeyboard]) -> None:
+    actions, keyboard = mac
+    actions.CGEventCreateKeyboardEvent.side_effect = ["down", "up"]
+    actions.ReceiveNextEvent.return_value = -9875  # eventLoopTimedOutErr
+    threads: list[threading.Thread] = []
+
+    def copy_source() -> int:
+        threads.append(threading.current_thread())
+        return 1
+
+    with (
+        patch("voice_for_terminal.macos._symbol", return_value=ctypes.c_void_p(7)),
+        patch("ctypes.CDLL", return_value=actions),
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        keyboard._layout = _layout_with(actions, {1: {8: "v"}, 2: {9: "v"}})
+        actions.TISCopyCurrentKeyboardLayoutInputSource.side_effect = copy_source
+        stop = Event()
+        paste = pool.submit(paste_text, "hello", platform="darwin", run=actions.run, keyboard=keyboard)
+        paste.add_done_callback(lambda _done: stop.set())
+        MacMainLoop().run(stop)
+
+    assert paste.result() == "macos"
+    assert threads == [threading.main_thread()]
+    assert actions.CGEventCreateKeyboardEvent.call_args_list[0] == call(None, 8, True)
+
+
+def test_paste_fails_without_pressing_keys_when_the_main_thread_does_not_answer(
+    mac: tuple[Mock, MacKeyboard], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions, keyboard = mac
+    monkeypatch.setattr("voice_for_terminal.macos._MAIN_THREAD_TIMEOUT_SECONDS", 0.01)
+    keyboard._layout = _layout_with(actions, {1: {9: "v"}, 2: {9: "v"}})
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        paste = pool.submit(paste_text, "hello", platform="darwin", run=actions.run, keyboard=keyboard)
+        with pytest.raises(PasteError, match="main thread"):
+            paste.result()
+    actions.TISCopyCurrentKeyboardLayoutInputSource.assert_not_called()
+    actions.CGEventPost.assert_not_called()
 
 
 @pytest.mark.parametrize("permission", ["AXIsProcessTrusted", "CGPreflightPostEventAccess"])

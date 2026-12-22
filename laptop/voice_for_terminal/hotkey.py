@@ -1,7 +1,7 @@
 """Start-Dictation shortcut: its choices, its config format and the macOS global hot key.
 
 `start_dictation_shortcut` in config.toml is modifiers and one letter or digit joined by "+",
-for example "ctrl+alt+v". Modifiers are cmd, ctrl, alt (option) and shift; the key is named by
+for example "cmd+ctrl+v". Modifiers are cmd, ctrl, alt (option) and shift; the key is named by
 the character it types, so it follows the keyboard layout. An empty value means no shortcut.
 """
 
@@ -22,17 +22,16 @@ logger = logging.getLogger(__name__)
 
 # Carbon modifier masks: cmdKey, shiftKey, optionKey, controlKey.
 _MODIFIERS = {"cmd": 1 << 8, "shift": 1 << 9, "alt": 1 << 11, "ctrl": 1 << 12}
-_ALIASES = {"command": "cmd", "control": "ctrl", "option": "alt", "opt": "alt"}
 
-DEFAULT_SHORTCUT = "ctrl+alt+v"
-# Letters with Ctrl/Option or Cmd+Ctrl that macOS and common apps leave free, and that stay
-# plain letters on every layout (no dead keys, no Spotlight Cmd+Space, no Cmd+Shift+V paste-and-match).
+DEFAULT_SHORTCUT = "cmd+ctrl+v"
+# Cmd+Ctrl with letters macOS leaves free: no Ctrl+Option (the VoiceOver modifier), no Cmd+Ctrl with
+# D (Look Up), F (full screen), Q (lock screen) or Space (emoji), and no dead keys on any layout.
 SHORTCUT_CHOICES = (
-    (DEFAULT_SHORTCUT, "Ctrl+Option+V"),
-    ("ctrl+alt+d", "Ctrl+Option+D"),
-    ("ctrl+alt+m", "Ctrl+Option+M"),
-    ("ctrl+shift+alt+v", "Ctrl+Shift+Option+V"),
-    ("cmd+ctrl+v", "Cmd+Ctrl+V"),
+    (DEFAULT_SHORTCUT, "Cmd+Ctrl+V"),
+    ("cmd+ctrl+b", "Cmd+Ctrl+B"),
+    ("cmd+ctrl+j", "Cmd+Ctrl+J"),
+    ("cmd+ctrl+u", "Cmd+Ctrl+U"),
+    ("cmd+ctrl+y", "Cmd+Ctrl+Y"),
 )
 
 
@@ -46,7 +45,6 @@ def parse_shortcut(text: str) -> Shortcut:
     *names, key = (part.strip().lower() for part in text.split("+"))
     modifiers = 0
     for name in names:
-        name = _ALIASES.get(name, name)
         if name not in _MODIFIERS:
             raise ConfigError(f"start_dictation_shortcut {text!r}: unknown modifier {name!r}")
         modifiers |= _MODIFIERS[name]
@@ -57,22 +55,50 @@ def parse_shortcut(text: str) -> Shortcut:
     return Shortcut(modifiers, key)
 
 
-class HotkeyBackend(Protocol):
-    def keycode_for(self, char: str) -> int | None: ...
+class KeyLookup(Protocol):
+    def keycode_for(self, char: str, *, command: bool = False) -> int | None: ...
+
+
+class HotkeyBackend(KeyLookup, Protocol):
     def register(self, keycode: int, modifiers: int, callback: Callable[[], None]) -> None: ...
-    def pump(self, seconds: float) -> None: ...
+    def unregister(self) -> None: ...
 
 
 class StartDictationHotkey:
-    """A registered shortcut; `run` serves its presses until `stop` is set."""
+    """The configured shortcut; `refresh` keeps it on the right key when the keyboard layout changes."""
 
-    def __init__(self, backend: HotkeyBackend) -> None:
+    def __init__(self, backend: HotkeyBackend, config: Config, callback: Callable[[], None]) -> None:
         self._backend = backend
+        self._text = config.start_dictation_shortcut.strip()
+        self._path = config.config_path
+        self._shortcut = parse_shortcut(self._text)
+        self._callback = callback
+        self._keycode = self._find_keycode()
+        self._register()
 
-    def run(self, stop: threading.Event) -> None:
-        # Short slices keep Python's signal handlers responsive.
-        while not stop.is_set():
-            self._backend.pump(0.25)
+    def refresh(self) -> None:
+        keycode = self._find_keycode()
+        if keycode != self._keycode:
+            self._backend.unregister()
+            self._keycode = keycode
+            self._register()
+
+    def _find_keycode(self) -> int | None:
+        return _keycode_for(self._backend, self._shortcut)
+
+    def _register(self) -> None:
+        try:
+            if self._keycode is None:
+                raise OSError(f"no key types {self._shortcut.key!r} on this keyboard layout")
+            self._backend.register(self._keycode, self._shortcut.modifiers, self._callback)
+        except OSError as exc:
+            logger.warning(_NOT_ACTIVE, self._text, exc, self._path)
+        else:
+            logger.info("Start-Dictation shortcut %s is active", self._text)
+
+
+def _keycode_for(lookup: KeyLookup, shortcut: Shortcut) -> int | None:
+    return lookup.keycode_for(shortcut.key, command=bool(shortcut.modifiers & _MODIFIERS["cmd"]))
 
 
 def _thread(task: Callable[[], None]) -> None:
@@ -109,28 +135,23 @@ def register_start_dictation(
             logger.info("Start-Dictation shortcut pressed: sent 'speak now'")
 
     try:
-        shortcut = parse_shortcut(text)
         if backend is None:
             from voice_for_terminal.macos import MacHotkeys
 
             backend = MacHotkeys()
-        keycode = backend.keycode_for(shortcut.key)
-        if keycode is None:
-            raise OSError(f"no key types {shortcut.key!r} on this keyboard layout")
-        backend.register(keycode, shortcut.modifiers, lambda: spawn(press))
+        hotkey = StartDictationHotkey(backend, config, lambda: spawn(press))
     except (ConfigError, OSError) as exc:
-        logger.warning(
-            "Start-Dictation shortcut %s is not active: %s. Pick another with install.sh or "
-            "`start_dictation_shortcut` in %s, then restart the Receiver.",
-            text, exc, path,
-        )
+        logger.warning(_NOT_ACTIVE, text, exc, path)
         return None
     if not config.ntfy_topic_url.strip():
         logger.warning(_NO_TOPIC, text, path)
-    logger.info("Start-Dictation shortcut %s is active", text)
-    return StartDictationHotkey(backend)
+    return hotkey
 
 
+_NOT_ACTIVE = (
+    "Start-Dictation shortcut %s is not active: %s. Pick another with install.sh or "
+    "`start_dictation_shortcut` in %s, then restart the Receiver."
+)
 _NO_TOPIC = (
     "Start-Dictation shortcut %s needs `ntfy_topic_url`: set it to your ntfy topic URL in %s "
     "(for example \"https://ntfy.sh/replace-with-unguessable-topic\"); the shortcut does nothing until then."
@@ -154,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
             pass
     for value, label in SHORTCUT_CHOICES:
         # Offer only shortcuts whose key exists on the active layout.
-        if layout is None or layout.keycode_for(parse_shortcut(value).key) is not None:
+        if layout is None or _keycode_for(layout, parse_shortcut(value)) is not None:
             print(f"{value}\t{label}")
     return 0
 

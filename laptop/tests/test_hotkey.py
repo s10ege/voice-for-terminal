@@ -12,13 +12,13 @@ import pytest
 from voice_for_terminal import hotkey
 from voice_for_terminal.config import Config, ConfigError, load_config
 from voice_for_terminal.hotkey import SHORTCUT_CHOICES, parse_shortcut, register_start_dictation
-from voice_for_terminal.macos import MacHotkeys
+from voice_for_terminal.macos import MacHotkeys, MacMainLoop
 
 
 CTRL, ALT, CMD, SHIFT = 1 << 12, 1 << 11, 1 << 8, 1 << 9
 
 
-def _config(tmp_path: Path, shortcut: str = "ctrl+alt+v", topic: str = "https://ntfy.example/topic") -> Config:
+def _config(tmp_path: Path, shortcut: str = "cmd+ctrl+v", topic: str = "https://ntfy.example/topic") -> Config:
     path = tmp_path / "config.toml"
     path.write_text(f'ntfy_topic_url = "{topic}"\n', encoding="utf-8")
     return Config(start_dictation_shortcut=shortcut, ntfy_topic_url=topic, config_path=path)
@@ -45,13 +45,13 @@ def test_config_reads_the_shortcut_and_defaults_to_none(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("text", "modifiers", "key"),
-    [("ctrl+alt+v", CTRL | ALT, "v"), ("Cmd+Shift+Option+7", CMD | SHIFT | ALT, "7"), ("control+d", CTRL, "d")],
+    [("ctrl+alt+v", CTRL | ALT, "v"), ("Cmd+Shift+Alt+7", CMD | SHIFT | ALT, "7"), ("ctrl+d", CTRL, "d")],
 )
 def test_parse_shortcut(text: str, modifiers: int, key: str) -> None:
     assert parse_shortcut(text) == hotkey.Shortcut(modifiers, key)
 
 
-@pytest.mark.parametrize("text", ["v", "shift+v", "ctrl+alt", "ctrl+space", "hyper+v", "ctrl+ü", ""])
+@pytest.mark.parametrize("text", ["v", "shift+v", "ctrl+alt", "ctrl+space", "hyper+v", "option+v", "control+v", "ctrl+ü", ""])
 def test_parse_shortcut_rejects_unsafe_or_unknown(text: str) -> None:
     with pytest.raises(ConfigError):
         parse_shortcut(text)
@@ -62,16 +62,56 @@ def test_every_offered_choice_is_valid_with_one_default() -> None:
     assert SHORTCUT_CHOICES[0][0] == hotkey.DEFAULT_SHORTCUT
     for value, _label in SHORTCUT_CHOICES:
         shortcut = parse_shortcut(value)
-        assert shortcut.modifiers & (CTRL | ALT | CMD)
-        assert (shortcut.key, shortcut.modifiers) != (" ", CMD)
+        assert not (shortcut.modifiers & CTRL and shortcut.modifiers & ALT), "VoiceOver modifier"
+        assert not (shortcut.modifiers == CMD | CTRL and shortcut.key in "dfq"), "built-in macOS shortcut"
 
 
 def test_registers_the_layout_keycode_not_a_fixed_one(tmp_path: Path) -> None:
     backend = _backend(keycode=47)
     registered, _ = _register(_config(tmp_path, "ctrl+alt+v"), backend)
     assert registered is not None
-    backend.keycode_for.assert_called_once_with("v")
+    backend.keycode_for.assert_called_once_with("v", command=False)
     assert backend.register.call_args.args[:2] == (47, CTRL | ALT)
+
+
+def test_cmd_shortcut_uses_the_key_that_types_it_while_cmd_is_held(tmp_path: Path) -> None:
+    backend = _backend(keycode=9)
+    _register(_config(tmp_path, "cmd+ctrl+v"), backend)
+    backend.keycode_for.assert_called_once_with("v", command=True)
+    assert backend.register.call_args.args[:2] == (9, CMD | CTRL)
+
+
+def test_layout_switch_moves_the_hot_key_to_the_new_key(tmp_path: Path) -> None:
+    backend = _backend(keycode=9)
+    registered, send = _register(_config(tmp_path), backend)
+    assert registered is not None
+    registered.refresh()
+    assert backend.register.call_count == 1
+    backend.unregister.assert_not_called()
+
+    backend.keycode_for.return_value = 8  # Turkish F
+    backend.reset_mock()
+    registered.refresh()
+    registered.refresh()
+    assert [name for name, _, _ in backend.mock_calls if name != "keycode_for"] == ["unregister", "register"]
+    assert backend.register.call_args.args[:2] == (8, CMD | CTRL)
+    backend.register.call_args.args[2]()
+    send.assert_called_once()
+
+
+def test_layout_switch_recovers_after_a_layout_without_the_key(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend = _backend(keycode=None)
+    with caplog.at_level(logging.WARNING):
+        registered, _ = _register(_config(tmp_path), backend)
+        assert registered is not None
+        registered.refresh()
+    assert caplog.text.count("not active") == 1
+    backend.register.assert_not_called()
+    backend.keycode_for.return_value = 47
+    registered.refresh()
+    assert backend.register.call_args.args[:2] == (47, CMD | CTRL)
 
 
 def test_no_shortcut_registers_nothing(tmp_path: Path) -> None:
@@ -119,30 +159,23 @@ def test_failed_notification_is_logged_not_raised(tmp_path: Path, caplog: pytest
     assert "notification failed" in caplog.text
 
 
-def test_unavailable_hotkey_logs_a_warning_and_returns_none(
+def test_unavailable_hotkey_logs_one_warning_without_crashing(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     backend = _backend()
     backend.register.side_effect = OSError("macOS refused the key (error -9878)")
     with caplog.at_level(logging.WARNING):
         registered, _ = _register(_config(tmp_path), backend)
-    assert registered is None
-    assert "not active" in caplog.text and "-9878" in caplog.text
+        assert registered is not None
+        registered.refresh()
+    assert caplog.text.count("not active") == 1 and "-9878" in caplog.text
 
 
 @pytest.mark.parametrize("shortcut", ["nonsense", "ctrl+ü"])
-def test_invalid_or_untypeable_shortcut_is_a_warning_not_a_crash(tmp_path: Path, shortcut: str) -> None:
+def test_invalid_shortcut_is_a_warning_not_a_crash(tmp_path: Path, shortcut: str) -> None:
     backend = _backend(keycode=None)
     assert _register(_config(tmp_path, shortcut), backend)[0] is None
     backend.register.assert_not_called()
-
-
-def test_run_pumps_until_stopped() -> None:
-    backend = _backend()
-    stop = threading.Event()
-    backend.pump.side_effect = lambda _seconds: stop.set()
-    hotkey.StartDictationHotkey(backend).run(stop)
-    backend.pump.assert_called_once()
 
 
 def test_choices_command_lists_the_five_choices(capsys: pytest.CaptureFixture[str]) -> None:
@@ -151,24 +184,53 @@ def test_choices_command_lists_the_five_choices(capsys: pytest.CaptureFixture[st
     assert [line.split("\t")[0] for line in lines] == [value for value, _ in SHORTCUT_CHOICES]
 
 
-def test_mac_hotkeys_register_through_carbon_and_dispatch_a_press() -> None:
+def test_main_loop_sends_a_received_event_to_its_handlers_and_releases_it() -> None:
     carbon = Mock()
-    carbon.InstallEventHandler.return_value = 0
-    carbon.RegisterEventHotKey.return_value = 0
-    carbon.GetEventParameter.return_value = 0
-    with patch("ctypes.CDLL", return_value=carbon):
-        hotkeys = MacHotkeys(layout=Mock())
-    pressed = Mock()
-    hotkeys.register(47, CTRL | ALT, pressed)
-    hotkeys.register(2, CTRL | ALT, Mock())
-    assert carbon.InstallEventHandler.call_count == 1
-    assert carbon.RegisterEventHotKey.call_args.args[:2] == (2, CTRL | ALT)
+    carbon.GetEventDispatcherTarget.return_value = 5
+    stop = threading.Event()
 
-    def first_hot_key(*_args: object) -> int:
-        _args[-1]._obj.id = 1  # type: ignore[attr-defined]
+    def receive(_count, _types, _timeout, pull, event) -> int:
+        if carbon.ReceiveNextEvent.call_count > 1:
+            stop.set()
+            return -9875  # eventLoopTimedOutErr
+        assert pull
+        event._obj.value = 77
         return 0
 
-    carbon.GetEventParameter.side_effect = first_hot_key
+    carbon.ReceiveNextEvent.side_effect = receive
+    refresh = Mock()
+    with patch("ctypes.CDLL", return_value=carbon):
+        MacMainLoop().run(stop, refresh)
+
+    (event, target), _ = carbon.SendEventToEventTarget.call_args
+    assert (event.value, target) == (77, 5)
+    assert carbon.SendEventToEventTarget.call_count == 1
+    assert [args.args[0].value for args in carbon.ReleaseEvent.call_args_list] == [77]
+    assert refresh.call_count == 2
+
+
+def test_mac_hotkeys_register_press_and_release_through_carbon() -> None:
+    carbon = Mock()
+    carbon.InstallEventHandler.return_value = 0
+
+    def register(*args: object) -> int:
+        args[-1]._obj.value = 1000 + args[0]  # type: ignore[attr-defined, operator]
+        return 0
+
+    carbon.RegisterEventHotKey.side_effect = register
+    with patch("ctypes.CDLL", return_value=carbon):
+        hotkeys = MacHotkeys(layout=Mock())
+    hotkeys.unregister()
+    carbon.UnregisterEventHotKey.assert_not_called()
+
+    pressed = Mock()
+    hotkeys.register(9, CMD | CTRL, Mock())
+    hotkeys.unregister()
+    hotkeys.register(8, CMD | CTRL, pressed)
+
+    assert carbon.InstallEventHandler.call_count == 1
+    assert [args.args[0].value for args in carbon.UnregisterEventHotKey.call_args_list] == [1009]
+    assert carbon.RegisterEventHotKey.call_args.args[:2] == (8, CMD | CTRL)
     assert hotkeys._on_event(0, 0, 0) == 0
     pressed.assert_called_once_with()
 
