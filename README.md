@@ -264,7 +264,7 @@ rm -rf ~/.local/share/voice-for-terminal
 
 If the installer opened a `ufw` rule for the Wi-Fi port, list it with `sudo ufw status numbered` and remove the rule commented `voice-for-terminal` (`sudo ufw delete <number>`).
 
-Optionally, also remove your config, certificate, and bearer token:
+Optionally, also remove your config, certificate, bearer token, and global word list (`dictionary.txt`; copy it elsewhere first if you want to keep it):
 
 ```bash
 rm -rf ~/.config/voice-for-terminal
@@ -331,7 +331,7 @@ Whisper spells your project names and commands better when it is given them as a
 - **Global list**, used everywhere: `~/.config/voice-for-terminal/dictionary.txt`, next to `config.toml`. Start from `laptop/examples/dictionary.txt`.
 - **Project list**, optional and small: a file named `.voice-for-terminal.txt` in the project root. Start from `laptop/examples/project.voice-for-terminal.txt`.
 
-Write one word or short term per line. Blank lines and lines starting with `#` are ignored. A `[words]` header is optional; other `[sections]` are skipped, so the same files can hold more later.
+Write one word or short term per line, up to 64 characters; longer lines are skipped. Blank lines and lines starting with `#` are ignored. A `[words]` header is optional; other `[sections]` are skipped, so the same files can hold more later.
 
 ```text
 # ~/.config/voice-for-terminal/dictionary.txt
