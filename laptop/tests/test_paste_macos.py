@@ -357,3 +357,12 @@ def test_macos_native_permission_check_and_clipboard_without_posting_keys() -> N
     assert subprocess.check_output(
         ["/usr/bin/pbpaste"], env={**os.environ, "LC_ALL": "en_US.UTF-8"}
     ) == "Merhaba dünya 🎙 hello".encode("utf-8")
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or not os.environ.get("GITHUB_ACTIONS"),
+    reason="needs the macOS runner's US keyboard layout",
+)
+def test_macos_native_layout_lookup_finds_the_v_key() -> None:
+    # Real Text Input Sources and UCKeyTranslate; kVK_ANSI_V = 9 types "v" on a US layout.
+    assert MacLayout().keycode_for("v") == 9
