@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import glob
 import io
 import logging
@@ -21,6 +22,7 @@ _CUDA_LIBS_LOCK = threading.Lock()
 VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
+CPU_COMPUTE_TYPE = "int8"
 
 
 class AudioDecodeError(ValueError):
@@ -58,6 +60,12 @@ def _preload_nvidia_libs() -> None:
                     except OSError:
                         continue
         _CUDA_LIBS_LOADED = True
+
+
+def is_cuda_out_of_memory(exc: BaseException) -> bool:
+    """True when `exc` is a CUDA/cuBLAS GPU out-of-memory failure."""
+    message = str(exc).lower()
+    return ("cuda" in message and "out of memory" in message) or "cublas_status_alloc_failed" in message
 
 
 def cuda_device_count() -> int:
@@ -121,12 +129,15 @@ class WhisperTranscriber:
         compute_type: str = "int8",
         language: str = "",
         initial_prompt: str = "",
+        cpu_fallback_model: str | None = None,
     ) -> None:
+        """`cpu_fallback_model` enables one CPU fallback, with that model, on CUDA out-of-memory."""
         self._model_path = model_path
         self._requested_device = device
         self._compute_type = compute_type
         self._language = language.strip() or None
         self._initial_prompt = initial_prompt.strip() or None
+        self._cpu_fallback_model = cpu_fallback_model
         self._model: Any = None
         self._lock = threading.Lock()
 
@@ -135,35 +146,72 @@ class WhisperTranscriber:
         with self._lock:
             self._ensure_loaded_unlocked()
 
+    def _cpu_fallback_allowed(self, exc: Exception) -> bool:
+        return self._cpu_fallback_model is not None and is_cuda_out_of_memory(exc)
+
+    def _fall_back_to_cpu_unlocked(self, reason: str) -> None:
+        """Release the GPU model and switch to the CPU model, once."""
+        logger.warning(
+            "CUDA out of memory (%s): falling back to CPU with model=%s compute_type=%s",
+            reason,
+            self._cpu_fallback_model,
+            CPU_COMPUTE_TYPE,
+        )
+        # Free the GPU model before the CPU one loads, and never fall back twice.
+        self._model = None
+        # huggingface_hub can leave the model in a reference cycle when the Hub is unreachable.
+        gc.collect()
+        self._model_path = self._cpu_fallback_model
+        self._requested_device = "cpu"
+        self._compute_type = CPU_COMPUTE_TYPE
+        self._cpu_fallback_model = None
+
     def _ensure_loaded_unlocked(self) -> Any:
         if self._model is not None:
             return self._model
 
         try:
-            if self._requested_device in {"auto", "cuda"}:
-                _preload_nvidia_libs()
-
-            import ctranslate2
-            from faster_whisper import WhisperModel
-
-            device = self._requested_device
-            if device == "auto":
-                device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
-
-            logger.info(
-                "Loading Whisper model=%s device=%s compute_type=%s",
-                self._model_path,
-                device,
-                self._compute_type,
-            )
-            self._model = WhisperModel(
-                self._model_path,
-                device=device,
-                compute_type=self._compute_type,
-            )
-            return self._model
+            return self._load_model_unlocked()
         except Exception as exc:
-            raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
+            if not self._cpu_fallback_allowed(exc):
+                raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
+            self._fall_back_to_cpu_unlocked(str(exc))
+        return self._ensure_loaded_unlocked()
+
+    def _load_model_unlocked(self) -> Any:
+        if self._requested_device in {"auto", "cuda"}:
+            _preload_nvidia_libs()
+
+        import ctranslate2
+        from faster_whisper import WhisperModel
+
+        device = self._requested_device
+        if device == "auto":
+            device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+
+        logger.info(
+            "Loading Whisper model=%s device=%s compute_type=%s",
+            self._model_path,
+            device,
+            self._compute_type,
+        )
+        self._model = WhisperModel(
+            self._model_path,
+            device=device,
+            compute_type=self._compute_type,
+        )
+        return self._model
+
+    def _run_unlocked(self, model: Any, audio: np.ndarray, language: str | None) -> tuple[list[str], Any]:
+        segments, info = model.transcribe(
+            audio,
+            language=language,
+            initial_prompt=self._initial_prompt,
+            vad_filter=VAD_FILTER,
+            beam_size=BEAM_SIZE,
+            condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
+        )
+        return [seg.text.strip() for seg in segments if seg.text and seg.text.strip()], info
 
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
         """Decode audio bytes and return the transcribed text."""
@@ -173,17 +221,22 @@ class WhisperTranscriber:
         with self._lock:
             model = self._ensure_loaded_unlocked()
             try:
-                segments, info = model.transcribe(
-                    audio,
-                    language=effective_language,
-                    initial_prompt=self._initial_prompt,
-                    vad_filter=VAD_FILTER,
-                    beam_size=BEAM_SIZE,
-                    condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
-                )
-                parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
+                parts, info = self._run_unlocked(model, audio, effective_language)
             except Exception as exc:
-                raise TranscriptionError(f"Whisper inference failed: {exc}") from exc
+                if not self._cpu_fallback_allowed(exc):
+                    raise TranscriptionError(f"Whisper inference failed: {exc}") from exc
+                oom_error = str(exc)
+            else:
+                oom_error = None
+            if oom_error is not None:
+                # Outside the except block, so the failed traceback no longer holds the GPU model.
+                model = None
+                self._fall_back_to_cpu_unlocked(oom_error)
+                model = self._ensure_loaded_unlocked()
+                try:
+                    parts, info = self._run_unlocked(model, audio, effective_language)
+                except Exception as retry_exc:
+                    raise TranscriptionError(f"Whisper inference failed: {retry_exc}") from retry_exc
 
         logger.info(
             "Transcribed %.2fs audio (detected_lang=%s prob=%.2f)",

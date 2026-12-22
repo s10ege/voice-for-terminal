@@ -101,6 +101,12 @@ def load_transcriber(
         compute_type=choice.compute_type,
         language=config.language,
         initial_prompt=config.initial_prompt,
+        # Only the automatic choice may fall back to CPU; an explicit device = "cuda" must fail.
+        cpu_fallback_model=(
+            config.model.strip() or CPU_MODEL
+            if config.device == "auto" and choice.device == "cuda"
+            else None
+        ),
     )
     transcriber.load()
     return transcriber, choice
