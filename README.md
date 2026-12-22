@@ -2,7 +2,7 @@
 
 Say and read in your terminal
 
-Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop or a Mac (macOS 13 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
@@ -288,7 +288,7 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 
 The installer removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
 
-To do the same by hand, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+To do the same by hand on Linux, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
 Stop and remove the systemd user service, remove the verified Receiver route, and remove the install directory:
 
@@ -431,7 +431,7 @@ bind = SUPER SHIFT, V, exec, ~/.local/share/voice-for-terminal/.venv/bin/voice-f
 
 ## Run the demo on the laptop
 
-Try a full Dictation directly on the laptop without an iPhone app installed yet. `voice-for-terminal-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s the 16 kHz mono AAC (`.m4a`) Clip to the local Receiver's `/dictate` endpoint with your bearer token.
+Try a full Dictation directly on a Linux laptop without an iPhone app installed yet. `voice-for-terminal-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s the 16 kHz mono AAC (`.m4a`) Clip to the local Receiver's `/dictate` endpoint with your bearer token.
 
 1. **Install or update:**
    - **Already installed** (`~/.local/share/voice-for-terminal` exists): pull the latest code and reinstall so the `voice-for-terminal-demo` command is created:
