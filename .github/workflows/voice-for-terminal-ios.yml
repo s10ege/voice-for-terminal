@@ -381,7 +381,7 @@ jobs:
 
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-26
     timeout-minutes: 25
 
