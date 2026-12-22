@@ -334,7 +334,7 @@ class WinHotkeys:
         message = wintypes.MSG()
         while not stop.is_set():
             while self._user32.PeekMessageW(ctypes.byref(message), None, 0, 0, _PM_REMOVE):
-                if message.message == _WM_HOTKEY and self._callback:
+                if message.message == _WM_HOTKEY and message.wParam == _HOTKEY_ID and self._callback:
                     self._callback()
             if refresh:
                 refresh()

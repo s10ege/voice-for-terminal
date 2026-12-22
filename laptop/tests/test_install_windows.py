@@ -324,10 +324,13 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         assert f"{opening} -Profile Private -RemoteAddress LocalSubnet" in command
     assert "Windows must treat that Wi-Fi as a Private network" in output[output.index(command) :]
     assert "tailscale serve --bg http://127.0.0.1:8765" in output
+    assert "Ctrl+Alt+V  (default)" in output
+    assert "ntfy_topic_url" in output
     assert_warned_before_start(output)
 
     config = tomllib.loads((machine.config_dir / "config.toml").read_text(encoding="utf-8"))
     assert re.fullmatch(r"[0-9a-f]{64}", config["token"])
+    assert config["start_dictation_shortcut"] == "ctrl+alt+v"
     assert config["token"] not in output
     paired = machine.identity()
     assert set(paired) == {"config.toml", "receiver-cert.pem", "receiver-key.pem"}
@@ -347,7 +350,9 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert program.name == "pythonw.exe"
     assert program.is_relative_to(machine.app_dir / "python"), "not the private Python"
     assert (receiver["Window"], receiver["Consoles"]) == (0, 0)
-    assert "listening on" in (machine.data_dir / "logs" / "receiver.log").read_text(encoding="utf-8")
+    receiver_log = (machine.data_dir / "logs" / "receiver.log").read_text(encoding="utf-8")
+    assert "listening on" in receiver_log
+    assert "Start-Dictation shortcut ctrl+alt+v is active" in receiver_log
 
     # The task can be stopped and started again.
     powershell("Stop-ScheduledTask voice-for-terminal")
@@ -358,6 +363,8 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     # A re-run where the user says no.
     output = machine.install(answer="n")
     assert machine.returncode == 0
+    assert "keeping the choice saved" in output
+    assert machine.identity() == paired
     assert "The firewall was not changed" in output
     assert machine.elevation_count() == 0
     assert_warned_before_start(output)

@@ -394,11 +394,13 @@ def _serve_beside_main_loop(server: ThreadingHTTPServer, config: Config, stop: t
     hotkey = register_start_dictation(config, backend=windows)
     http_thread = threading.Thread(target=_serve, name="http-server", daemon=True)
     http_thread.start()
-    (windows or MacMainLoop()).run(stop, hotkey.refresh if hotkey else None)
-    if hotkey:
-        hotkey.close()
-    server.shutdown()
-    http_thread.join(timeout=2)
+    try:
+        (windows or MacMainLoop()).run(stop, hotkey.refresh if hotkey else None)
+    finally:
+        if hotkey:
+            hotkey.close()
+        server.shutdown()
+        http_thread.join(timeout=2)
 
 
 def main(argv: list[str] | None = None) -> int:

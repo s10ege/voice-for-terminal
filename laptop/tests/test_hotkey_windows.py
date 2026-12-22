@@ -158,7 +158,7 @@ def test_a_press_sends_speak_now_and_shutdown_releases_the_hot_key(tmp_path: Pat
     registered = _register(config, keyboard, send)
     assert registered is not None
     (identifier,) = user32.registered
-    user32.messages = [(0x0113, identifier), (WM_HOTKEY, identifier)]  # A timer message, then a press.
+    user32.messages = [(0x0113, identifier), (WM_HOTKEY, identifier + 99), (WM_HOTKEY, identifier)]
     stop = threading.Event()
 
     keyboard.run(stop, stop.set)
@@ -166,6 +166,25 @@ def test_a_press_sends_speak_now_and_shutdown_releases_the_hot_key(tmp_path: Pat
     send.assert_called_once_with(["--config", str(config.config_path)])
     registered.close()
     assert user32.registered == {}
+
+
+def test_press_without_ntfy_topic_logs_hint_without_sending(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = _config(tmp_path, topic="")
+    user32 = FakeUser32()
+    keyboard = _keyboard(user32)
+    send = Mock(return_value=0)
+    with caplog.at_level(logging.WARNING):
+        registered = _register(config, keyboard, send)
+        assert registered is not None
+        (identifier,) = user32.registered
+        user32.messages = [(WM_HOTKEY, identifier)]
+        stop = threading.Event()
+        keyboard.run(stop, stop.set)
+        registered.close()
+    send.assert_not_called()
+    assert caplog.text.count("ntfy_topic_url") == 2
 
 
 def test_a_taken_shortcut_is_a_warning_not_a_crash(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -194,6 +213,15 @@ def test_choices_avoid_altgr_characters_of_every_installed_layout() -> None:
     choices = hotkey.windows_choices(_keyboard(FakeUser32(US, CZECH)))
     assert len(choices) == 5
     assert not {value[-1] for value, _ in choices} & set(CZECH.altgr)
+
+
+def test_choices_avoid_altgr_dead_keys() -> None:
+    user32 = FakeUser32(US)
+    user32.ToUnicodeEx = lambda vk, *_args: -1 if vk == VK_V else 0  # type: ignore[method-assign]
+    choices = hotkey.windows_choices(_keyboard(user32))
+    assert len(choices) == 5
+    assert "ctrl+alt+v" not in {value for value, _ in choices}
+    assert choices[0] == ("ctrl+alt+b", "Ctrl+Alt+B")
 
 
 def test_choices_command_on_windows_lists_the_windows_choices(capsys: pytest.CaptureFixture[str]) -> None:

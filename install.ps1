@@ -230,6 +230,7 @@ print(json.dumps({
     'url': format_local_target(config.host, config.port),
     'port': config.port,
     'lan_port': config.lan_port,
+    'ntfy_topic_url': config.ntfy_topic_url.strip(),
     'program': os.path.realpath(os.path.join(sys.base_prefix, 'pythonw.exe')),
 }))
 '@
@@ -350,6 +351,72 @@ print(json.dumps({
     function Show-FirewallPromptWarning {
         Write-Host 'If Windows shows its own firewall prompt, do not click Allow without an administrator account:'
         Write-Host 'Windows then creates a rule that blocks the Receiver.'
+    }
+
+    # Offer a keyboard shortcut that sends the "speak now" notification. The choice is saved once in
+    # config.toml as `start_dictation_shortcut` (empty means none) and kept on every later run.
+    function Select-StartDictationShortcut([string]$NtfyTopicUrl) {
+        if (Select-String -LiteralPath $ConfigFile -Pattern '^\s*start_dictation_shortcut\s*=' -Quiet) {
+            Write-Info "Start-Dictation shortcut: keeping the choice saved in $ConfigFile."
+            return
+        }
+        $choices = @(& $VenvPython -m voice_for_terminal.hotkey choices)
+        if ($LASTEXITCODE -ne 0 -or -not $choices) {
+            Write-Warn "Could not list Start-Dictation shortcuts, so none is set. Set start_dictation_shortcut in $ConfigFile to add one."
+            return
+        }
+        $values = @($choices | ForEach-Object { ($_ -split "`t")[0] })
+
+        Write-Host ''
+        Write-Info "Start a Dictation from this computer with a keyboard shortcut (it sends the 'speak now' notification)."
+        $layoutName = ''
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            $layoutName = [Windows.Forms.InputLanguage]::CurrentInputLanguage.LayoutName
+        }
+        catch {
+        }
+        if ($layoutName) {
+            Write-Info "Keyboard layout: $layoutName. These shortcuts type no character with AltGr on your installed layouts."
+        }
+        else {
+            Write-Info 'These shortcuts type no character with AltGr on your installed layouts.'
+        }
+        for ($i = 0; $i -lt $choices.Count; $i++) {
+            $mark = if ($i -eq 0) { '  (default)' } else { '' }
+            Write-Host "  $($i + 1)) $(($choices[$i] -split "`t")[1])$mark"
+        }
+        Write-Host '  s) Skip - no shortcut'
+
+        $chosen = $null
+        # A few tries only, so an input that keeps answering nonsense cannot hold the installer.
+        for ($try = 0; $try -lt 3 -and $null -eq $chosen; $try++) {
+            try {
+                $answer = "$(Read-Host 'Choose [Enter = default]')".Trim()
+            }
+            catch {
+                Write-Info 'There is no one to ask in this window, so using the default.'
+                break
+            }
+            $number = 0
+            if ($answer -eq '') { $chosen = $values[0] }
+            elseif ($answer -eq 's') { $chosen = '' }
+            elseif ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $values.Count) {
+                $chosen = $values[$number - 1]
+            }
+        }
+        if ($null -eq $chosen) { $chosen = $values[0] }
+
+        # .NET writes UTF-8 without a byte order mark, which TOML does not allow.
+        [IO.File]::AppendAllText($ConfigFile, "`nstart_dictation_shortcut = `"$chosen`"`n")
+        if (-not $chosen) {
+            Write-Info "Start-Dictation shortcut: none. Set start_dictation_shortcut in $ConfigFile to add one."
+            return
+        }
+        Write-Info "Start-Dictation shortcut: $chosen (saved in $ConfigFile)."
+        if (-not $NtfyTopicUrl) {
+            Write-Warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $ConfigFile."
+        }
     }
 
     function Register-ReceiverTask {
@@ -510,6 +577,7 @@ except PairError:
             Invoke-Program 'Could not create the Receiver certificate. Check the output above and try again.' `
                 $VenvPython @('-m', 'voice_for_terminal.tls', '--config', $ConfigFile)
             $facts = Get-ReceiverFacts
+            Select-StartDictationShortcut $facts.ntfy_topic_url
 
             # Before the Receiver opens the port, so Windows has no reason to show its own firewall prompt.
             $sameWifi = Enable-SameWifi $facts.program $facts.lan_port

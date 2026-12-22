@@ -60,8 +60,8 @@ ntfy_token = ""
 # iOS app and starts a Dictation; set it to "" to keep the notification a cue only.
 ntfy_click_url = "voice-for-terminal://dictate"
 
-# Global shortcut that sends the "speak now" notification (macOS Receiver, where install.sh offers a
-# choice, and Windows Receiver, where cmd means the Windows key and "ctrl+alt+v" is a good start).
+# Global shortcut that sends the "speak now" notification (macOS and Windows Receivers; install.sh
+# and install.ps1 offer a choice. On Windows, cmd means the Windows key and "ctrl+alt+v" is default).
 # Modifiers (cmd, ctrl, alt, shift) and one letter (a-z), joined by "+". The key follows your
 # keyboard layout. Needs ntfy_topic_url above. Leave it out or empty for no shortcut.
 # start_dictation_shortcut = "cmd+ctrl+v"

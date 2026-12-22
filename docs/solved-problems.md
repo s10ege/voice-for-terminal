@@ -55,5 +55,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#88](https://github.com/s10ege/voice-for-terminal/pull/88). The test helper turns echo off, closes the terminal before waiting for exit, and kills the whole process group on timeout.
 - Stops it: `_run_with_terminal` in `laptop/tests/test_install_script_macos.py`; test `test_terminal_timeout_stops_installer_children`.
 
+## On Windows, Ctrl+Alt is AltGr and types characters on many layouts
+- Went wrong: offering a fixed list of `Ctrl+Alt` shortcuts (such as `Ctrl+Alt+V`, `B`, `J`, `Y`, `U`) would collide with characters typed via AltGr on layouts like Turkish F (which types with AltGr on `V`, `B`, `J`, `Y`, `H`, `U` and others).
+- Cause: Windows treats `Ctrl+Alt` as `AltGr`, so registering a `Ctrl+Alt` hotkey on a key that produces a character or dead key under AltGr hijacks normal typing.
+- Fix: [#63](https://github.com/s10ege/voice-for-terminal/issues/63). `windows_choices` probes every installed layout with `ToUnicodeEx` (with `Ctrl+Alt` held and the keep-state flag) and skips any letter that produces a character or dead key, picking from a long enough candidate list to still offer five safe choices on Turkish F.
+- Stops it: `WinHotkeys.types_with_altgr` in `laptop/voice_for_terminal/win32.py`, `windows_choices` in `laptop/voice_for_terminal/hotkey.py`, and tests `test_five_choices_that_type_nothing_with_altgr`, `test_choices_avoid_altgr_characters_of_every_installed_layout`, and `test_real_layouts_keep_paste_keys_and_offer_five_choices` in `laptop/tests/test_hotkey_windows.py`.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
