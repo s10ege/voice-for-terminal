@@ -2,7 +2,7 @@
 
 Say and read in your terminal
 
-Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop or a Mac (macOS 13 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop, a Mac (macOS 13 or newer) or a Windows PC (Windows 10 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
@@ -567,7 +567,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 
 - **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
-- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
+- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows).
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).

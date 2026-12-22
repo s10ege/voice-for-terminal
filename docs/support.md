@@ -14,7 +14,7 @@
 - Confirm the laptop receiver (`voice-for-terminal-server`) is running and reachable at `GET /health`.
 - Confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often stop devices from reaching each other, and a sleeping laptop does not answer.
 - Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
-- If you use a firewall on a Linux laptop, re-run the installer (or `python -m voice_for_terminal.firewall`) so the Wi-Fi port is open for your local network. On a Mac, allow incoming connections for the Receiver's Python in **System Settings > Network > Firewall > Options**.
+- If you use a firewall on a Linux laptop, re-run the installer (or `python -m voice_for_terminal.firewall`) so the Wi-Fi port is open for your local network. On a Mac, allow incoming connections for the Receiver's Python in **System Settings > Network > Firewall > Options**. On Windows, see [Receiver Setup (Windows)](../README.md#receiver-setup-windows) for the firewall rules, and set the Wi-Fi to **Private network**.
 - If the app says the device on this Wi-Fi is not the laptop you paired, scan a fresh pairing code with `voice-for-terminal-pair`.
 - Away from your Wi-Fi, the optional Tailscale route needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
