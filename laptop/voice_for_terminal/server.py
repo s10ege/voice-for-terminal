@@ -27,6 +27,7 @@ from voice_for_terminal.macos import MacMainLoop
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
+from voice_for_terminal.win32 import WinHotkeys
 from voice_for_terminal.wordlist import WordLists
 
 
@@ -382,19 +383,24 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _serve_beside_main_loop(server: ThreadingHTTPServer, config: Config, stop: threading.Event) -> None:
-    """Serve HTTP on a thread: macOS needs the main one for keyboard layouts and the global shortcut."""
+    """Serve HTTP on a thread: the global shortcut, and macOS keyboard layouts, need the main one."""
     def _serve() -> None:
         try:
             server.serve_forever()
         finally:
             stop.set()
 
-    hotkey = register_start_dictation(config)
+    windows = WinHotkeys() if sys.platform == "win32" else None
+    hotkey = register_start_dictation(config, backend=windows)
     http_thread = threading.Thread(target=_serve, name="http-server", daemon=True)
     http_thread.start()
-    MacMainLoop().run(stop, hotkey.refresh if hotkey else None)
-    server.shutdown()
-    http_thread.join(timeout=2)
+    try:
+        (windows or MacMainLoop()).run(stop, hotkey.refresh if hotkey else None)
+    finally:
+        if hotkey:
+            hotkey.close()
+        server.shutdown()
+        http_thread.join(timeout=2)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -452,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     lan_thread = threading.Thread(target=lan_server.serve_forever, name="lan-server", daemon=True)
     lan_thread.start()
     try:
-        if sys.platform == "darwin":
+        if sys.platform in ("darwin", "win32"):
             _serve_beside_main_loop(server, config, stop)
         else:
             server.serve_forever()
