@@ -36,6 +36,8 @@ _SECTION_HEADER = re.compile(r"^\[([^\]]*)\]$")
 _PATH_START = r"[A-Za-z]:[\\/](?=[^\s\\/])" if sys.platform == "win32" else r"~(?=[\s/:)\]]|$)|/(?=[^\s/])"
 _TITLE_PATH = re.compile(rf"""(?<![^\s:;"'<>|(\[])(?=((?:{_PATH_START}).*))""")
 _PATH_CUT = re.compile(r"""(\s+|[:;"'<>|)\]])""")
+# Windows ignores spaces and periods at the end of a path.
+_IGNORED_PATH_END = " ." if sys.platform == "win32" else " "
 # Programs whose visible shell runs outside the window's process tree. tmux names its client "tmux: client".
 _DETACHED_SHELL_PROGRAM = re.compile(
     r"(?:tmux|tmate|screen|zellij|herdr|byobu|abduco|dtach|ssh|autossh|plink|mosh|mosh-client|et)"
@@ -127,7 +129,8 @@ def build_prompt(
 
 
 def find_project_file(directory: Path) -> Path | None:
-    """Walk up from `directory` to the nearest `.voice-for-terminal.txt`."""
+    """Walk up from `directory`, with symlinks resolved, to the nearest `.voice-for-terminal.txt`."""
+    directory = Path(os.path.realpath(directory))
     for candidate in (directory, *directory.parents):
         file = candidate / PROJECT_FILE_NAME
         try:
@@ -136,6 +139,10 @@ def find_project_file(directory: Path) -> Path | None:
         except OSError:
             return None
     return None
+
+
+def _trim_path_end(path: Path) -> Path:
+    return Path(str(path).rstrip(_IGNORED_PATH_END)) if path.name.rstrip(_IGNORED_PATH_END) else path
 
 
 def _title_directories(title: str) -> list[Path]:
@@ -148,8 +155,11 @@ def _title_directories(title: str) -> list[Path]:
     found: list[Path] = []
     for match in _TITLE_PATH.finditer(title):
         pieces = _PATH_CUT.split(match.group(1))
-        cuts = {Path(os.path.expanduser("".join(pieces[:end]))) for end in range(1, len(pieces) + 1, 2)}
-        existing = [path for path in cuts.union(*(cut.parents for cut in cuts)) if os.path.exists(path)]
+        cuts = {
+            _trim_path_end(Path(os.path.expanduser("".join(pieces[:end])))) for end in range(1, len(pieces) + 1, 2)
+        }
+        prefixes = cuts.union(_trim_path_end(parent) for cut in cuts for parent in cut.parents)
+        existing = [path for path in prefixes if os.path.exists(path)]
         longest = max(existing, key=lambda path: len(str(path)), default=None)
         if longest in cuts:
             found.append(longest.parent if longest.is_file() else longest)

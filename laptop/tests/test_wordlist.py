@@ -164,6 +164,18 @@ def test_title_path_picks_the_project_among_the_working_directories(workspace: S
     assert found == workspace.other / PROJECT_FILE_NAME
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symlinks")
+def test_a_project_reached_through_a_symlink_is_one_project(workspace: SimpleNamespace) -> None:
+    link = workspace.root / "code"
+    link.symlink_to(workspace.app, target_is_directory=True)
+    # Shells show the path as typed in the title; /proc always reports the resolved one.
+    window = FocusedWindow(title=f"me@host:{link}/src", pid=1)
+    found = detect_project_file(window, window_processes=_in_window(workspace.app / "src"))
+    assert found == workspace.app / PROJECT_FILE_NAME
+    both = FocusedWindow(title=f"{link}: {workspace.app}", pid=1)
+    assert detect_project_file(both, window_processes=_in_window()) == workspace.app / PROJECT_FILE_NAME
+
+
 @pytest.mark.parametrize("unreadable", [False, True])
 def test_title_path_that_no_working_directory_confirms_is_unsure(workspace: SimpleNamespace, unreadable: bool) -> None:
     window = FocusedWindow(title=f"git -C {workspace.other} log", pid=42)
@@ -195,6 +207,12 @@ def test_title_path_with_spaces_is_not_cut_to_another_project(workspace: SimpleN
         ("app two", "{}/main.py - Editor"),
         ("app (two)", "main.py ({}) - GVIM"),
         ("app's", "{} - Editor"),
+        ("other", "{} | main"),
+        ("other", "{} / main"),
+        ("other", "{} "),
+        pytest.param(
+            "other", "{}... main", marks=pytest.mark.skipif(sys.platform != "win32", reason="a name on other systems")
+        ),
     ],
 )
 def test_title_names_a_file_or_a_folder_with_punctuation(workspace: SimpleNamespace, folder: str, title: str) -> None:
