@@ -120,27 +120,16 @@ struct SetupFlowView: View {
                     .accessibilityIdentifier("setupFlowPairingError")
             }
 
-            switch pairingStatus {
-            case .idle:
-                EmptyView()
-            case .testing:
+            if pairingStatus == .testing {
                 HStack {
                     Text("Testing the connection...")
                     Spacer()
                     ProgressView()
                 }
                 .accessibilityIdentifier("setupFlowPairingStatus")
-            case .connected(let path):
-                Label("Connected over \(path.displayName) (/health ok)", systemImage: "checkmark.circle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.green)
-                    .accessibilityIdentifier("setupFlowPairingStatus")
-            case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("setupFlowPairingStatus")
             }
+
+            ConnectionStatusLabel(status: pairingStatus, identifier: "setupFlowPairingStatus")
         } footer: {
             Text("Closed the QR code? Run voice-for-terminal-pair on your computer to show it again.")
         }

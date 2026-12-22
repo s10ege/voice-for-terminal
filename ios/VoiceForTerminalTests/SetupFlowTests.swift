@@ -67,23 +67,14 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertFalse(gate.isPresented)
     }
 
-    func testSkipClosesTheFlowAndItDoesNotReopenInTheSameLaunch() {
+    func testDismissBySkipOrDoneClosesTheFlowAndItDoesNotReopenInTheSameLaunch() {
         var gate = SetupFlowLaunchGate()
         gate.evaluateAtLaunch(isConfigured: false)
 
-        gate.skip()
+        gate.dismiss()
         XCTAssertFalse(gate.isPresented)
 
         gate.evaluateAtLaunch(isConfigured: false)
-        XCTAssertFalse(gate.isPresented)
-    }
-
-    func testFinishClosesTheFlow() {
-        var gate = SetupFlowLaunchGate()
-        gate.evaluateAtLaunch(isConfigured: false)
-
-        gate.finish()
-
         XCTAssertFalse(gate.isPresented)
     }
 

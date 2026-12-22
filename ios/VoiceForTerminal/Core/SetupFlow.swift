@@ -39,7 +39,7 @@ enum ComputerSystem: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Decides when the two-step setup flow opens on its own: once per launch, and only while
-/// no Receiver is paired. Skipping closes it without changing any Receiver setting.
+/// no Receiver is paired. Dismissing it (Skip or Done) closes it without changing any Receiver setting.
 struct SetupFlowLaunchGate: Equatable {
     private var didEvaluate = false
     private(set) var isPresented = false
@@ -50,11 +50,7 @@ struct SetupFlowLaunchGate: Equatable {
         isPresented = !isConfigured
     }
 
-    mutating func skip() {
-        isPresented = false
-    }
-
-    mutating func finish() {
+    mutating func dismiss() {
         isPresented = false
     }
 }

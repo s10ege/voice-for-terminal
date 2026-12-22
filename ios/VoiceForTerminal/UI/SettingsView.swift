@@ -27,8 +27,8 @@ struct SettingsView: View {
         case setupGuide
     }
 
-    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token below."
-    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token below."
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token in Settings."
+    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token in Settings."
 
     private var isConfigured: Bool {
         (localReceiverAddress != nil || SettingsStore.normalizeBaseURL(baseURLText) != nil)
@@ -111,7 +111,7 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                     }
 
-                    connectionStatusView
+                    ConnectionStatusLabel(status: connectionStatus, identifier: "connectionStatusLabel")
                 } header: {
                     Text("Receiver")
                 } footer: {
@@ -368,7 +368,7 @@ struct SettingsView: View {
                 isPresented: Binding(
                     get: { setupFlowGate.isPresented },
                     set: { isPresented in
-                        if !isPresented { setupFlowGate.skip() }
+                        if !isPresented { setupFlowGate.dismiss() }
                     }
                 )
             ) {
@@ -376,8 +376,8 @@ struct SettingsView: View {
                     pairingStatus: connectionStatus,
                     pairingError: pairingError,
                     onScan: { Task { await scanPairingCode() } },
-                    onSkip: { setupFlowGate.skip() },
-                    onFinish: { setupFlowGate.finish() }
+                    onSkip: { setupFlowGate.dismiss() },
+                    onFinish: { setupFlowGate.dismiss() }
                 )
             }
             .onAppear {
@@ -469,24 +469,6 @@ struct SettingsView: View {
             } else {
                 Text("Save \(request.displayServerAddress) as your Receiver? Your bearer token will be stored in the iOS Keychain.")
             }
-        }
-    }
-
-    @ViewBuilder
-    private var connectionStatusView: some View {
-        switch connectionStatus {
-        case .idle, .testing:
-            EmptyView()
-        case .connected(let path):
-            Label("Connected over \(path.displayName) (/health ok)", systemImage: "checkmark.circle.fill")
-                .font(.footnote)
-                .foregroundStyle(.green)
-                .accessibilityIdentifier("connectionStatusLabel")
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("connectionStatusLabel")
         }
     }
 
