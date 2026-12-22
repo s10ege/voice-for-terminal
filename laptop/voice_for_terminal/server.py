@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 TLS_HANDSHAKE_TIMEOUT = 10.0
 LAN_IDLE_TIMEOUT = 60.0
+CLOSE_DRAIN_TIMEOUT = 1.0
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -102,11 +103,28 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
     server: VoiceForTerminalServer
 
     def setup(self) -> None:
+        self._request_body_unread = False
         if isinstance(self.request, ssl.SSLSocket):
             self.request.settimeout(TLS_HANDSHAKE_TIMEOUT)
             self.request.do_handshake()
             self.request.settimeout(LAN_IDLE_TIMEOUT)
         super().setup()
+
+    def finish(self) -> None:
+        super().finish()
+        if not self._request_body_unread:
+            return
+        # Closing a socket with unread request bytes resets the connection, which can discard a
+        # rejection before the client reads it. End our side, then read until the client closes.
+        deadline = time.monotonic() + CLOSE_DRAIN_TIMEOUT
+        try:
+            self.request.shutdown(socket.SHUT_WR)
+            while (remaining := deadline - time.monotonic()) > 0:
+                self.request.settimeout(remaining)
+                if not self.request.recv(65536):
+                    break
+        except OSError:
+            pass  # The client is already gone or never closed; the server closes the socket next.
 
     def log_message(self, format: str, *args: object) -> None:
         logger.info("%s - %s", self.address_string(), format % args)
@@ -165,6 +183,7 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
             raise _PayloadTooLarge("body exceeds 25 MB limit")
 
         body = self.rfile.read(length)
+        self._request_body_unread = False
         if len(body) != length or not body:
             raise _BadRequest("incomplete request body")
         return body
@@ -177,6 +196,7 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def do_POST(self) -> None:
+        self._request_body_unread = self.headers.get("Content-Length", "0").strip() not in ("", "0")
         path = urlsplit(self.path).path
         if path != "/dictate":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})

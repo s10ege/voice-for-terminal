@@ -358,9 +358,16 @@ print(format_local_target(config.host, config.port))
 PY
 }
 
+receiver_answers() {
+  local health_body
+  health_body="$(curl -fsS --max-time 2 "$1" </dev/null 2>/dev/null || true)"
+  grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"
+}
+
 install_systemd_service() {
   local install_dir="$1"
   local systemd_dir="$2"
+  local health_url="$3/health"
   local unit_src="$install_dir/laptop/systemd/$SERVICE_NAME"
   local unit_dst="$systemd_dir/$SERVICE_NAME"
 
@@ -373,6 +380,10 @@ install_systemd_service() {
   cp "$unit_src" "$unit_dst"
   systemctl --user daemon-reload </dev/null
   systemctl --user enable "$SERVICE_NAME" </dev/null
+  systemctl --user stop "$SERVICE_NAME" </dev/null
+  if receiver_answers "$health_url"; then
+    die "A stale Receiver still answers at $health_url after stopping $SERVICE_NAME, so the new one cannot use the port. Find it with: ss -ltnp. Stop it, then re-run this installer. Service logs: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
+  fi
   systemctl --user restart "$SERVICE_NAME" </dev/null
 
   if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
@@ -515,8 +526,9 @@ wait_for_health() {
   local pair_bin="$4"
   local health_url="${local_url}/health"
   local deadline
-  local health_body=""
   local n_restarts=""
+  local active_state=""
+  local sub_state=""
 
   if ! [[ "$timeout_sec" =~ ^[0-9]+$ ]]; then
     die "VOICE_FOR_TERMINAL_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
@@ -526,15 +538,16 @@ wait_for_health() {
   deadline=$(( $(date +%s) + timeout_sec ))
 
   while true; do
-    health_body="$(curl -fsS --max-time 2 "$health_url" </dev/null 2>/dev/null || true)"
-    if grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"; then
-      info "Receiver is healthy ($health_url)."
-      return 0
+    n_restarts="$(systemctl --user show -p NRestarts --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    active_state="$(systemctl --user show -p ActiveState --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    if [[ "$n_restarts" =~ ^[1-9][0-9]*$ || "$active_state" == "inactive" ]] || systemctl --user is-failed --quiet "$SERVICE_NAME" </dev/null 2>/dev/null; then
+      die "$SERVICE_NAME stopped or crashed before becoming healthy. A stale Receiver may still be holding the port (a health response from it does not mean this install worked); look for it with: ss -ltnp. Inspect logs with: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
     fi
 
-    n_restarts="$(systemctl --user show -p NRestarts --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
-    if [[ "$n_restarts" =~ ^[1-9][0-9]*$ ]] || systemctl --user is-failed --quiet "$SERVICE_NAME" </dev/null 2>/dev/null; then
-      die "$SERVICE_NAME crashed before becoming healthy. Inspect logs with: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
+    sub_state="$(systemctl --user show -p SubState --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    if [[ "$active_state" == "active" && "$sub_state" == "running" && "$n_restarts" == "0" ]] && receiver_answers "$health_url"; then
+      info "Receiver is healthy ($health_url)."
+      return 0
     fi
 
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
@@ -580,7 +593,7 @@ run_install() {
   # Before the service starts, so the installer and the receiver never both create it.
   ensure_certificate "$venv_python" "$config_file"
 
-  install_systemd_service "$install_dir" "$systemd_dir"
+  install_systemd_service "$install_dir" "$systemd_dir" "$local_url"
 
   open_firewall_for_local_network "$venv_python" "$config_file"
 
