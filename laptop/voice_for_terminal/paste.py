@@ -30,7 +30,7 @@ _SHIFT_INSERT_PROGRAMS = {
     "wezterm-gui.exe",
 }
 # Requests run on separate threads, and two pastes must not interleave clipboard and keys.
-_windows_paste_lock = threading.Lock()
+_paste_lock = threading.Lock()
 
 
 class WindowsDesktop(Protocol):
@@ -79,6 +79,26 @@ def paste_text(
     if not cleaned:
         return "noop"
 
+    with _paste_lock:
+        backend = _paste_cleaned(
+            cleaned, which=which, run=run, sleep=sleep, platform=platform, desktop=desktop
+        )
+        # The focused app reads the clipboard only after it handles the keystroke, so keep
+        # the lock briefly or the next paste could replace this Transcript first.
+        sleep(_CLIPBOARD_SETTLE_SECONDS)
+        return backend
+
+
+def _paste_cleaned(
+    cleaned: str,
+    *,
+    which: Callable[[str], str | None],
+    run: Callable[..., object],
+    sleep: Callable[[float], None],
+    platform: str,
+    desktop: WindowsDesktop | None,
+) -> str:
+    """Copy the Transcript and send the paste keystroke; the caller holds `_paste_lock`."""
     if platform == "win32":
         return _paste_windows(cleaned, desktop or _real_desktop())
 
@@ -144,11 +164,10 @@ def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
     The Transcript stays on the clipboard so it can be pasted again by hand.
     """
     try:
-        with _windows_paste_lock:
-            desktop.set_clipboard_text(cleaned)
-            focused = desktop.foreground()
-            chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
-            desktop.send_chord(chord)
+        desktop.set_clipboard_text(cleaned)
+        focused = desktop.foreground()
+        chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
+        desktop.send_chord(chord)
     except OSError as exc:
         raise PasteError(f"Windows paste failed: {exc}") from exc
     return "windows"
