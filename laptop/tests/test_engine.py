@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import gc
+import io
 import logging
 import sys
 from types import SimpleNamespace
+import wave
 
 import faster_whisper
+import numpy as np
 import pytest
 
 from voice_for_terminal.config import Config, ConfigError
@@ -34,7 +37,8 @@ CPU_SMALL = ("faster-whisper", "small", "cpu", "int8")
         pytest.param(APPLE_SILICON, {}, MLX_TURBO, id="apple-silicon"),
         pytest.param(Facts("Darwin", "arm64", macos_major=13), {}, CPU_SMALL, id="ventura"),
         pytest.param(APPLE_SILICON, {"engine": "mlx"}, MLX_TURBO, id="explicit-mlx"),
-        pytest.param(APPLE_SILICON, {"model": "large-v3-turbo"}, MLX_TURBO, id="turbo-alias"),
+        pytest.param(APPLE_SILICON, {"model": "large-v3-turbo"}, MLX_TURBO, id="large-v3-turbo-name"),
+        pytest.param(APPLE_SILICON, {"model": "turbo"}, MLX_TURBO, id="turbo-alias"),
         pytest.param(
             APPLE_SILICON, {"model": "/models/mlx"}, ("mlx", "/models/mlx", "gpu", "float16"), id="local-mlx"
         ),
@@ -365,21 +369,64 @@ def _install_fake_mlx(monkeypatch: pytest.MonkeyPatch, calls: list[object]) -> N
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", module)
 
 
-def test_mlx_silent_clip_gives_an_empty_transcript_without_running_the_model(
+def test_mlx_silent_clip_gives_an_empty_transcript_and_pastes_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from test_transcribe import _make_aac_m4a_sine
+    from test_server import _request, running_server
+    from test_transcribe import _make_aac_m4a
 
     calls: list[object] = []
     _install_fake_mlx(monkeypatch, calls)
+    mlx, choice = load_transcriber(Config(), APPLE_SILICON)
+    assert choice.engine == "mlx"
+
+    headers = {"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"}
+    silence = _make_aac_m4a(np.zeros(16000 * 2, dtype=np.float32), 16000)
+    with running_server(transcribe_fn=mlx.transcribe) as (addr, _stub, pasted):
+        status, payload = _request(addr, "POST", "/dictate", body=silence, headers=headers)
+        assert (status, payload["text"]) == (200, "")
+        assert pasted == []
+        assert calls == []
+
+        status, _payload = _request(addr, "POST", "/dictate", body=SAMPLE_CLIP.read_bytes(), headers=headers)
+        assert status == 200
+        assert pasted == ["invented text"]
+        assert len(calls) == 1
+
+
+def test_mlx_gets_the_clip_without_its_long_silences(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[np.ndarray] = []
+    _install_fake_mlx(monkeypatch, calls)
     receiver, _choice = load_transcriber(Config(), APPLE_SILICON)
+    with wave.open(str(SAMPLE_CLIP), "rb") as sample:
+        params = sample.getparams()
+        speech = sample.readframes(params.nframes)
+    silence = bytes(params.framerate * params.sampwidth * 10)
+    clip = io.BytesIO()
+    with wave.open(clip, "wb") as out:
+        out.setparams(params)
+        out.writeframes(silence + speech + silence + speech + silence)
 
-    import numpy as np
-    from voice_for_terminal import transcribe as transcribe_module
+    assert receiver.transcribe(clip.getvalue()) == "invented text"
 
-    monkeypatch.setattr(transcribe_module, "decode_audio_bytes", lambda data: np.zeros(16000 * 2, dtype=np.float32))
-    assert receiver.transcribe(_make_aac_m4a_sine(0.5, 16000)) == ""
-    assert calls == []
+    [audio] = calls
+    # Both spoken parts are kept, and the 30 seconds of silence around them are gone.
+    assert params.nframes < audio.size < 2 * params.nframes + 2 * params.framerate
+
+
+@pytest.mark.parametrize("compute_type", ["float16", "int8_float16"])
+def test_mlx_fallback_ignores_a_gpu_only_compute_type(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes, compute_type: str
+) -> None:
+    fake = _OomModels()
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    monkeypatch.setitem(sys.modules, "mlx.core", None)
+
+    transcriber, choice = load_transcriber(Config(compute_type=compute_type), APPLE_SILICON)
+
+    assert choice.compute_type == "int8"
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.loads == [("small", "cpu")]
 
 
 @pytest.mark.parametrize(

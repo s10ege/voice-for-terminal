@@ -10,7 +10,13 @@ import platform
 from faster_whisper import available_models
 
 from voice_for_terminal.config import Config, ConfigError
-from voice_for_terminal.transcribe import MLXTranscriber, TranscriptionError, WhisperTranscriber, cuda_device_count
+from voice_for_terminal.transcribe import (
+    CPU_COMPUTE_TYPE,
+    MLXTranscriber,
+    TranscriptionError,
+    WhisperTranscriber,
+    cuda_device_count,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -83,7 +89,7 @@ def choose_engine(
         if device != "auto":
             raise ConfigError('MLX requires device = "auto". Use faster-whisper for CPU or CUDA.')
         reason = "engine set in config" if engine == MLX else "Apple Silicon with macOS 14 or newer"
-        if not model or model == GPU_MODEL:
+        if model in {"", "turbo", GPU_MODEL}:
             model = MLX_MODEL
         return EngineChoice(MLX, model, "gpu", "float16", reason)
 
@@ -136,7 +142,7 @@ def load_transcriber(
                 FASTER_WHISPER,
                 _faster_whisper_model(config.model),
                 "cpu",
-                config.compute_type,
+                CPU_COMPUTE_TYPE,
                 "MLX failed to load",
             )
         else:

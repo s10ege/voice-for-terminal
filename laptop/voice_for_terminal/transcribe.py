@@ -249,11 +249,11 @@ class WhisperTranscriber:
         return " ".join(parts).strip()
 
 
-def _has_speech(audio: np.ndarray) -> bool:
-    """True when faster-whisper's default voice activity detection finds speech."""
+def _keep_speech(audio: np.ndarray) -> np.ndarray:
+    """Keep only the speech found by faster-whisper's default voice activity detection."""
     from faster_whisper.vad import get_speech_timestamps
 
-    return bool(get_speech_timestamps(audio))
+    return np.concatenate([audio[:0], *(audio[c["start"] : c["end"]] for c in get_speech_timestamps(audio))])
 
 
 class MLXTranscriber:
@@ -281,10 +281,10 @@ class MLXTranscriber:
         return transcribe, "cpu" if default_device() == cpu else "gpu"
 
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
-        audio = decode_audio_bytes(audio_bytes)
         # MLX Whisper has no vad_filter and invents text from silence. Apply the
         # same voice activity detection faster-whisper uses and skip silent Clips.
-        if not _has_speech(audio):
+        audio = _keep_speech(decode_audio_bytes(audio_bytes))
+        if not audio.size:
             logger.info("No speech detected in Clip; skipping MLX transcription")
             return ""
         try:
