@@ -560,6 +560,9 @@ def test_server_gives_each_dictation_a_fresh_prompt() -> None:
         def prompt(self) -> str:
             return current[0]
 
+        def expand(self, transcript: str) -> str:
+            return transcript
+
     server = VoiceForTerminalServer(
         ("127.0.0.1", 0), token="t", transcriber=Stub(), paste_enabled=False, word_lists=Lists()  # type: ignore[arg-type]
     )

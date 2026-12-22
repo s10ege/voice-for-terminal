@@ -1,4 +1,4 @@
-"""Global and per-project word lists that become Whisper's `initial_prompt`.
+"""Global and per-project word lists: hints for the Whisper `initial_prompt`, and snippets to paste.
 
 Everything here is local: plain text files the user writes, the focused window as the
 desktop reports it, and the names and working directories of its processes. Nothing is scraped from
@@ -7,7 +7,7 @@ project source files and nothing is written to disk.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 import json
 import logging
@@ -18,6 +18,7 @@ import subprocess
 import sys
 
 from voice_for_terminal.macos import MacAccessibility
+from voice_for_terminal.paste import sanitize_for_paste
 from voice_for_terminal.win32 import Win32Desktop
 
 
@@ -26,10 +27,14 @@ logger = logging.getLogger(__name__)
 GLOBAL_FILE_NAME = "dictionary.txt"
 PROJECT_FILE_NAME = ".voice-for-terminal.txt"
 WORDS_SECTION = "words"
+SNIPPETS_SECTION = "snippets"
+SNIPPET_SEPARATOR = "=>"
 # Whisper reads at most 223 prompt tokens (the end of the prompt wins). Technical and Turkish
 # terms cost 2-3 characters a token, so 400 characters stays safely inside that on every language.
 PROMPT_BUDGET_CHARS = 400
 MAX_TERM_CHARS = 64
+_TRAILING_PUNCTUATION = ".,;:!?\u2026"
+_FOLD_TURKISH_I = str.maketrans("İIı", "iii")
 _SECTION_HEADER = re.compile(r"^\[([^\]]*)\]$")
 # A path written in a window title, only where a word starts: C:\code\app on Windows, else ~, ~/code/app
 # or /home/me/app. Group 1 is the rest of the title; the path in it ends at one of the _PATH_CUT matches.
@@ -63,14 +68,11 @@ class WindowProcesses:
     cwds: list[Path | None] = field(default_factory=list)
 
 
-def parse_word_list(text: str) -> list[str]:
-    """Read the `[words]` terms of a word list file.
+def _section_lines(text: str, wanted: str) -> Iterator[str]:
+    """The lines of one section, without blank lines and `#` comments.
 
-    One term per line. Blank lines and lines starting with `#` are ignored. Lines before
-    any `[section]` header belong to `[words]`; every other section (such as a future
-    `[snippets]`) is skipped up to the next header. Over-long lines are dropped.
+    Lines before any `[section]` header belong to `[words]`.
     """
-    terms: list[str] = []
     section = WORDS_SECTION
     for line in text.lstrip("\ufeff").splitlines():
         line = line.strip()
@@ -79,20 +81,74 @@ def parse_word_list(text: str) -> list[str]:
         header = _SECTION_HEADER.match(line)
         if header:
             section = header.group(1).strip().lower()
-        elif section == WORDS_SECTION and len(line) <= MAX_TERM_CHARS:
-            terms.append(line)
-    return terms
+        elif section == wanted:
+            yield line
+
+
+def parse_word_list(text: str) -> list[str]:
+    """Read the `[words]` terms of a word list file.
+
+    One term per line. Blank lines and lines starting with `#` are ignored. Lines before
+    any `[section]` header belong to `[words]`; every other section (such as `[snippets]`)
+    is skipped up to the next header. Over-long lines are dropped.
+    """
+    return [line for line in _section_lines(text, WORDS_SECTION) if len(line) <= MAX_TERM_CHARS]
+
+
+def normalize_trigger(text: str) -> str:
+    """A trigger phrase or Transcript compared ignoring case, extra spaces and trailing punctuation."""
+    phrase = " ".join(text.split()).rstrip(_TRAILING_PUNCTUATION + " ")
+    return phrase.translate(_FOLD_TURKISH_I).casefold()
+
+
+def _snippet_pairs(text: str) -> Iterator[tuple[str, str]]:
+    """The `(trigger as written, expanded text)` of each valid `[snippets]` line."""
+    for line in _section_lines(text, SNIPPETS_SECTION):
+        trigger, separator, expansion = line.partition(SNIPPET_SEPARATOR)
+        trigger, expansion = trigger.strip(), expansion.strip()
+        if separator and normalize_trigger(trigger) and expansion:
+            yield trigger, expansion
+
+
+def parse_snippets(text: str) -> dict[str, str]:
+    """Read the `[snippets]` lines of a word list file as `{normalized trigger: expanded text}`.
+
+    One `trigger phrase => expanded text` per line. Blank lines, `#` comments and lines
+    outside `[snippets]` are ignored, as are lines with no `=>` or an empty trigger or
+    text. A trigger written twice keeps its last text.
+    """
+    return {normalize_trigger(trigger): expansion for trigger, expansion in _snippet_pairs(text)}
+
+
+def parse_triggers(text: str) -> list[str]:
+    """The trigger phrases of the `[snippets]` lines as written. Over-long ones are dropped."""
+    return [trigger for trigger, _ in _snippet_pairs(text) if len(trigger) <= MAX_TERM_CHARS]
+
+
+def _read_file(path: Path) -> str:
+    """The text of a word list file; a missing, unreadable or undecodable file is empty."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("Ignoring word list %s: %s", path, exc)
+        return ""
+
+
+def read_snippets(path: Path) -> dict[str, str]:
+    """The snippets in `path`; a missing, unreadable or undecodable file has none."""
+    return parse_snippets(_read_file(path))
+
+
+def read_triggers(path: Path) -> list[str]:
+    """The trigger phrases in `path`; a missing, unreadable or undecodable file has none."""
+    return parse_triggers(_read_file(path))
 
 
 def read_word_list(path: Path) -> list[str]:
     """The terms in `path`; a missing, unreadable or undecodable file has none."""
-    try:
-        return parse_word_list(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("Ignoring word list %s: %s", path, exc)
-        return []
+    return parse_word_list(_read_file(path))
 
 
 def build_prompt(
@@ -315,7 +371,7 @@ def _proc_cwds(pids: Iterable[int], proc_root: Path) -> list[Path | None]:
 
 
 class WordLists:
-    """Builds the `initial_prompt` for one Dictation from the global and project word lists."""
+    """Builds the `initial_prompt` and expands snippets for one Dictation from the global and project files."""
 
     def __init__(
         self,
@@ -331,14 +387,46 @@ class WordLists:
         self._window_processes = window_processes
 
     def prompt(self) -> str:
-        """The prompt for a Dictation that starts now. Never raises."""
+        """The prompt for a Dictation that starts now. Never raises.
+
+        Snippet triggers come last, where Whisper weighs them most: after code words such as
+        `OrderService` alone it joins a spoken trigger ("commitMessage"), which then matches nothing.
+        """
         project_terms: list[str] = []
+        project_triggers: list[str] = []
         try:
             project_file = detect_project_file(self._focused_window(), window_processes=self._window_processes)
             if project_file is not None:
                 project_terms = read_word_list(project_file)
+                project_triggers = read_triggers(project_file)
                 if project_terms:
                     logger.info("Applied project word list %s", project_file)
         except Exception:
             logger.exception("Project detection failed; using the global word list only")
-        return build_prompt(self._base_prompt, project_terms, read_word_list(self._global_path))
+        return build_prompt(
+            self._base_prompt,
+            project_terms,
+            [*read_word_list(self._global_path), *project_triggers, *read_triggers(self._global_path)],
+        )
+
+    def expand(self, transcript: str) -> str:
+        """The snippet text when the Transcript is exactly a saved trigger phrase, else the Transcript.
+
+        Project snippets win over global ones. The result still goes through `sanitize_for_paste`.
+        Never raises.
+        """
+        trigger = normalize_trigger(transcript)
+        if not trigger:
+            return transcript
+        snippets = read_snippets(self._global_path)
+        try:
+            project_file = detect_project_file(self._focused_window(), window_processes=self._window_processes)
+            if project_file is not None:
+                snippets.update(read_snippets(project_file))
+        except Exception:
+            logger.exception("Project detection failed; using the global snippets only")
+        expansion = snippets.get(trigger)
+        if expansion is None:
+            return transcript
+        logger.info("Expanded snippet %r", trigger)
+        return sanitize_for_paste(expansion)

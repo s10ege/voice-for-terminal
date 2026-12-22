@@ -10,3 +10,8 @@ OrderService
 checkout_flow
 pytest-xdist
 müşteri sepeti
+
+# A project snippet replaces a global snippet with the same trigger while this project is open.
+[snippets]
+run the checks => Run pytest -q and ruff check, then fix any failures before finishing.
+commit message => Write a commit message for the staged changes: start the subject with the shop order ticket number, then explain why.

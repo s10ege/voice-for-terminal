@@ -4,6 +4,11 @@
 #
 # One word or short term per line. Blank lines and lines starting with # are ignored.
 # Words before any [section] header count as [words].
+#
+# [snippets]: say a short trigger phrase and the Receiver pastes the longer text instead.
+# One `trigger phrase => text to paste` per line. Case and trailing punctuation are ignored,
+# and the whole Transcript must be the trigger. Write each snippet on a single line;
+# continuation lines are ignored. Enter is never pressed.
 
 [words]
 Claude Code
@@ -12,3 +17,7 @@ Tailscale
 kubectl
 pull request
 çalıştır
+
+[snippets]
+code review checklist => Review this change for bugs, missing tests, unclear names and security problems. List findings by severity.
+commit message => Write a conventional commit message for the staged changes: a short subject, then a body that explains why.

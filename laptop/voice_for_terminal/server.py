@@ -307,6 +307,8 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
 
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         text = sanitize_for_paste(raw_text)
+        if self.server.word_lists is not None:
+            text = self.server.word_lists.expand(text)
         logger.info("Dictate completed in %.0f ms (%d chars)", elapsed_ms, len(text))
 
         if self.server.paste_enabled and text:
