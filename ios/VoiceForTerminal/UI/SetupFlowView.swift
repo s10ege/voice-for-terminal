@@ -3,7 +3,6 @@ import SwiftUI
 /// Shows the one-line install command for the chosen computer system, with Copy and Share.
 struct InstallCommandSection: View {
     @Binding var system: ComputerSystem
-    @State private var didCopy = false
 
     var body: some View {
         Section {
@@ -14,30 +13,44 @@ struct InstallCommandSection: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("computerSystemPicker")
-            .onChange(of: system) { _, _ in didCopy = false }
 
-            Text(system.installCommand)
-                .font(.system(.footnote, design: .monospaced))
-                .textSelection(.enabled)
-                .accessibilityIdentifier("installCommandText")
-
-            Button {
-                UIPasteboard.general.string = system.installCommand
-                didCopy = true
-            } label: {
-                Label(didCopy ? "Copied" : "Copy Command", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-            }
-            .accessibilityIdentifier("copyInstallCommandButton")
-
-            ShareLink(item: system.installCommand) {
-                Label("Share Command", systemImage: "square.and.arrow.up")
-            }
-            .accessibilityIdentifier("shareInstallCommandButton")
+            SetupCommandRows(command: system.installCommand, identifierPrefix: "install")
+                .id(system)
         } header: {
             Label("Install the Receiver on Your Computer", systemImage: "desktopcomputer")
         } footer: {
             Text("\(system.installHint) When it finishes, it shows the Pairing QR code. Run it again anytime to show the code again.")
         }
+    }
+}
+
+/// Command text and actions shared by install and Tailscale instructions.
+struct SetupCommandRows: View {
+    let command: String
+    let identifierPrefix: String
+    @State private var didCopy = false
+
+    var body: some View {
+        Group {
+            Text(command)
+                .font(.system(.footnote, design: .monospaced))
+                .textSelection(.enabled)
+                .accessibilityIdentifier("\(identifierPrefix)CommandText")
+
+            Button {
+                UIPasteboard.general.string = command
+                didCopy = true
+            } label: {
+                Label(didCopy ? "Copied" : "Copy Command", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+            }
+            .accessibilityIdentifier("copy\(identifierPrefix.capitalized)CommandButton")
+
+            ShareLink(item: command) {
+                Label("Share Command", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("share\(identifierPrefix.capitalized)CommandButton")
+        }
+        .onChange(of: command) { _, _ in didCopy = false }
     }
 }
 
@@ -93,6 +106,9 @@ struct ConnectionWalkthroughSection: View {
                     text: item.text,
                     textIdentifier: "\(mode.walkthroughIdentifierPrefix)Step\(item.number)"
                 )
+                if let command = item.command {
+                    SetupCommandRows(command: command, identifierPrefix: "tailscale")
+                }
             }
         } header: {
             Label(mode.stepsHeader, systemImage: mode.stepsSystemImage)

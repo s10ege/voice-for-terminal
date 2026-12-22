@@ -87,15 +87,25 @@ final class SetupFlowUITests: XCTestCase {
         systems.buttons["Windows"].tap()
         app.buttons["setupFlowNextButton"].tap()
         scrollUntilVisible(tailscaleStep3, in: app, maxSwipes: 4)
-        XCTAssertTrue(
-            tailscaleStep3.label.contains("tailscale serve --bg http://127.0.0.1:8765"),
-            "Expected Windows tailscale serve command, got: \(tailscaleStep3.label)"
-        )
+        let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
+        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 4)
+        XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
+        let copyTailscaleCommand = app.buttons["copyTailscaleCommandButton"]
+        scrollUntilVisible(copyTailscaleCommand, in: app)
+        copyTailscaleCommand.tap()
+        XCTAssertTrue(copyTailscaleCommand.label.contains("Copied"), "Tailscale Copy did not confirm")
+        let shareTailscaleCommand = app.buttons["shareTailscaleCommandButton"]
+        scrollUntilVisible(shareTailscaleCommand, in: app)
+        XCTAssertTrue(shareTailscaleCommand.isHittable, "Tailscale Share button is missing")
         XCTAssertFalse(
             tailscaleStep3.label.localizedCaseInsensitiveContains("administrator"),
             "Windows proxy target does not require administrator, got: \(tailscaleStep3.label)"
         )
-        attachScreenshot("5-setup-step2-anywhere-windows")
+        attachScreenshot("5-setup-step2-anywhere-windows-copy-share")
+        shareTailscaleCommand.tap()
+        let closeShare = app.buttons["Close"]
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 5), "Tailscale Share did not open")
+        closeShare.tap()
 
         app.buttons["setupFlowSkipButton"].tap()
         XCTAssertTrue(
@@ -135,5 +145,34 @@ final class SetupFlowUITests: XCTestCase {
         scrollUntilVisible(tailscaleStep1, in: app)
         XCTAssertTrue(tailscaleStep1.waitForExistence(timeout: 5), "Setup Guide did not show Tailscale walkthrough")
         attachScreenshot("7-setup-guide-anywhere")
+
+        let systems = app.segmentedControls["computerSystemPicker"]
+        scrollUpUntilVisible(systems, in: app)
+        systems.buttons["Windows"].tap()
+        let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
+        scrollUntilVisible(tailscaleCommand, in: app)
+        XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
+        let copyTailscaleCommand = app.buttons["copyTailscaleCommandButton"]
+        scrollUntilVisible(copyTailscaleCommand, in: app)
+        copyTailscaleCommand.tap()
+        XCTAssertTrue(copyTailscaleCommand.label.contains("Copied"), "Setup Guide Tailscale Copy did not confirm")
+        let shareTailscaleCommand = app.buttons["shareTailscaleCommandButton"]
+        scrollUntilVisible(shareTailscaleCommand, in: app)
+        XCTAssertTrue(shareTailscaleCommand.isHittable, "Setup Guide Tailscale Share button is missing")
+        attachScreenshot("8-setup-guide-anywhere-windows-copy-share")
+        shareTailscaleCommand.tap()
+        let closeShare = app.buttons["Close"]
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 5), "Setup Guide Tailscale Share did not open")
+        closeShare.tap()
+
+        scrollUpUntilVisible(systems, in: app)
+        systems.buttons["macOS"].tap()
+        scrollUntilVisible(app.staticTexts["tailscaleStep3"], in: app)
+        XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "macOS should use the installer rerun step")
+        scrollUpUntilVisible(systems, in: app)
+        systems.buttons["Windows"].tap()
+        scrollUntilVisible(sameWiFiButton, in: app)
+        sameWiFiButton.tap()
+        XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "Same Wi-Fi should hide the Tailscale command")
     }
 }

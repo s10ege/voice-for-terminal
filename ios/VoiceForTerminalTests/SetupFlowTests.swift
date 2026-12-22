@@ -127,7 +127,7 @@ final class SetupFlowTests: XCTestCase {
             XCTAssertTrue(steps[1].text.contains("Serve"))
             XCTAssertTrue(steps[1].text.contains("https://"))
 
-            XCTAssertTrue(steps[2].text.contains("tailscale serve --bg"))
+            XCTAssertTrue((steps[2].command ?? steps[2].text).contains("tailscale serve --bg"))
             XCTAssertTrue(steps[2].text.contains("install command"))
             XCTAssertTrue(steps[2].text.contains("Pairing QR code"))
 
@@ -138,7 +138,6 @@ final class SetupFlowTests: XCTestCase {
         }
 
         let windowsExposeStep = SetupConnectionMode.anywhere.steps(for: .windows)[2].text
-        XCTAssertTrue(windowsExposeStep.contains("tailscale serve --bg http://127.0.0.1:8765"))
         XCTAssertTrue(windowsExposeStep.contains("in PowerShell"))
         XCTAssertFalse(windowsExposeStep.localizedCaseInsensitiveContains("administrator"))
 
@@ -148,6 +147,14 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertFalse(linuxExposeStep.contains("PowerShell"))
         XCTAssertTrue(SetupConnectionMode.anywhere.stepsFooter.contains("Same Wi-Fi first"))
         XCTAssertTrue(SetupConnectionMode.anywhere.stepsFooter.contains("Tailscale"))
+    }
+
+    func testOnlyWindowsAnywhereStepsIncludeTheExactTailscaleCommand() {
+        for system in ComputerSystem.allCases {
+            XCTAssertTrue(SetupConnectionMode.sameWiFi.steps(for: system).compactMap(\.command).isEmpty)
+            let commands = SetupConnectionMode.anywhere.steps(for: system).compactMap(\.command)
+            XCTAssertEqual(commands, system == .windows ? ["tailscale serve --bg http://127.0.0.1:8765"] : [])
+        }
     }
 
     func testSetupFlowStateTracksStepsAndConnectionMode() {

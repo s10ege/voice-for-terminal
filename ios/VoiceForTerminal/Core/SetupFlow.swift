@@ -42,6 +42,13 @@ enum ComputerSystem: String, CaseIterable, Identifiable, Sendable {
 struct SetupStepItem: Equatable, Identifiable, Sendable {
     let number: Int
     let text: String
+    let command: String?
+
+    init(number: Int, text: String, command: String? = nil) {
+        self.number = number
+        self.text = text
+        self.command = command
+    }
 
     var id: Int { number }
 }
@@ -139,11 +146,14 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
             ]
         case .anywhere:
             let exposeStep: String
+            let exposeCommand: String?
             switch system {
             case .macOS, .linux:
+                exposeCommand = nil
                 exposeStep = "Run the Receiver install command on your computer again. It sets up Tailscale Serve (tailscale serve --bg) and shows a new Pairing QR code with your Tailscale URL."
             case .windows:
-                exposeStep = "Run tailscale serve --bg http://127.0.0.1:8765 in PowerShell, then run the Receiver install command again so the Pairing QR code includes your Tailscale URL."
+                exposeCommand = "tailscale serve --bg http://127.0.0.1:8765"
+                exposeStep = "Run this in PowerShell, then run the Receiver install command again to show the Pairing QR code with your Tailscale URL."
             }
 
             return [
@@ -157,7 +167,8 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
                 ),
                 SetupStepItem(
                     number: 3,
-                    text: exposeStep
+                    text: exposeStep,
+                    command: exposeCommand
                 ),
                 SetupStepItem(
                     number: 4,
