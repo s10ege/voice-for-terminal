@@ -612,3 +612,23 @@ jobs:
           name: voice-for-terminal-simulator-demo-video
           path: ios/build/demo/voice-for-terminal-simulator-demo.mp4
           if-no-files-found: warn
+
+      - name: Export UI test screenshots
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p ios/build/screenshots
+          xcrun xcresulttool export attachments \
+            --path ios/build/UITestResults.xcresult \
+            --output-path ios/build/screenshots || {
+              echo "::warning::Could not export the UI test screenshots"
+              exit 1
+            }
+
+      - name: Upload UI test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-ui-test-screenshots
+          path: ios/build/screenshots
+          if-no-files-found: warn

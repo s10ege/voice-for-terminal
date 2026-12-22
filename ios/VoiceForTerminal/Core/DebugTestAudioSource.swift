@@ -145,4 +145,19 @@ final class SampleClipAudioRecorder: AudioRecording {
         callback?(.silenceAfterSpeech)
     }
 }
+
+extension DebugLaunchConfiguration {
+    static let unpairedEnvKey = "VOICE_FOR_TERMINAL_TEST_UNPAIRED"
+
+    /// Lets a simulator UI test start from a fresh, unpaired app even when an earlier test paired one.
+    static func resetPairingIfRequested(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        store: SettingsStore = .shared
+    ) {
+        guard environment[unpairedEnvKey] == "1" else { return }
+        store.localReceiver = nil
+        store.baseURLString = ""
+        try? store.saveToken("")
+    }
+}
 #endif

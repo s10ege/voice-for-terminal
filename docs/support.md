@@ -4,7 +4,7 @@
 
 ## Testing Without a Server
 
-1. Open **/voice for terminal** on your iPhone.
+1. Open **/voice for terminal** on your iPhone. If the setup flow opens, tap **Skip**.
 2. Under **Offline Mic Test**, tap **Start Mic Test** and allow Microphone access when prompted.
 3. Speak and pause for about 10 seconds (or tap **Stop Mic Test**) to verify live level metering, silence auto-stop, and local playback.
 

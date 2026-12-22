@@ -21,24 +21,18 @@ struct SettingsView: View {
     @State private var isScanningPairingCode = false
     @State private var scannedPairingCode: String?
     @State private var pairingError: String?
+    @State private var setupFlowGate = SetupFlowLaunchGate()
 
     private enum Destination: Hashable {
         case setupGuide
     }
 
-    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token below."
-    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token below."
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token in Settings."
+    private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token in Settings."
 
     private var isConfigured: Bool {
         (localReceiverAddress != nil || SettingsStore.normalizeBaseURL(baseURLText) != nil)
             && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private enum ConnectionStatus: Equatable {
-        case idle
-        case testing
-        case connected(ReceiverPath)
-        case failed(String)
     }
 
     init(
@@ -117,7 +111,7 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                     }
 
-                    connectionStatusView
+                    ConnectionStatusLabel(status: connectionStatus, identifier: "connectionStatusLabel")
                 } header: {
                     Text("Receiver")
                 } footer: {
@@ -370,7 +364,24 @@ struct SettingsView: View {
                     SetupGuideView()
                 }
             }
+            .navigationDestination(
+                isPresented: Binding(
+                    get: { setupFlowGate.isPresented },
+                    set: { isPresented in
+                        if !isPresented { setupFlowGate.dismiss() }
+                    }
+                )
+            ) {
+                SetupFlowView(
+                    pairingStatus: connectionStatus,
+                    pairingError: pairingError,
+                    onScan: { Task { await scanPairingCode() } },
+                    onSkip: { setupFlowGate.dismiss() },
+                    onFinish: { setupFlowGate.dismiss() }
+                )
+            }
             .onAppear {
+                setupFlowGate.evaluateAtLaunch(isConfigured: settingsStore.isConfigured)
                 baseURLText = settingsStore.baseURLString
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
                 tokenText = settingsStore.loadToken()
@@ -461,24 +472,6 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private var connectionStatusView: some View {
-        switch connectionStatus {
-        case .idle, .testing:
-            EmptyView()
-        case .connected(let path):
-            Label("Connected over \(path.displayName) (/health ok)", systemImage: "checkmark.circle.fill")
-                .font(.footnote)
-                .foregroundStyle(.green)
-                .accessibilityIdentifier("connectionStatusLabel")
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("connectionStatusLabel")
-        }
-    }
-
     @MainActor
     static func handleScenePhaseChange(
         _ phase: ScenePhase,
@@ -552,7 +545,7 @@ struct SettingsView: View {
             saveError = nil
             await testConnection()
         } catch {
-            saveError = error.localizedDescription
+            connectionStatus = .failed(error.localizedDescription)
         }
     }
 
