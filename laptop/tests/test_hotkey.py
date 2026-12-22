@@ -169,6 +169,8 @@ def test_unavailable_hotkey_logs_one_warning_without_crashing(
         assert registered is not None
         registered.refresh()
     assert caplog.text.count("not active") == 1 and "-9878" in caplog.text
+    assert "start_dictation_shortcut" in caplog.text and str(tmp_path / "config.toml") in caplog.text
+    assert "install.sh" not in caplog.text
 
 
 @pytest.mark.parametrize("shortcut", ["nonsense", "ctrl+ü"])

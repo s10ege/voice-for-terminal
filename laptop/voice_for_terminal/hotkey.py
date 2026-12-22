@@ -149,7 +149,7 @@ def register_start_dictation(
 
 
 _NOT_ACTIVE = (
-    "Start-Dictation shortcut %s is not active: %s. Pick another with install.sh or "
+    "Start-Dictation shortcut %s is not active: %s. Set another "
     "`start_dictation_shortcut` in %s, then restart the Receiver."
 )
 _NO_TOPIC = (
