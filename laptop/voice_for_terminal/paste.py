@@ -179,15 +179,6 @@ def _accessibility_target() -> str:
 
 def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard | None) -> str:
     try:
-        keyboard = keyboard or _real_keyboard()
-        if not keyboard.can_post_events():
-            keyboard.request_access_once()
-            raise PasteError(
-                "macOS paste blocked. In System Settings > Privacy & Security > Accessibility, "
-                f"switch on the Receiver's Python ({_accessibility_target()}), "
-                'or add it with "+" if it is not listed, then dictate again. '
-                "Restart the Receiver if pasting is still blocked."
-            )
         # A LaunchAgent may have no locale. Make pbcopy interpret stdin as UTF-8.
         run(
             ["/usr/bin/pbcopy"],
@@ -196,6 +187,16 @@ def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard
             check=True,
             timeout=_PASTE_TIMEOUT_SECONDS,
         )
+        keyboard = keyboard or _real_keyboard()
+        if not keyboard.can_post_events():
+            keyboard.request_access_once()
+            raise PasteError(
+                "macOS paste blocked. The Transcript is on the clipboard and can be pasted by hand. "
+                "In System Settings > Privacy & Security > Accessibility, "
+                f"switch on the Receiver's Python ({_accessibility_target()}), "
+                'or add it with "+" if it is not listed, then dictate again. '
+                "Restart the Receiver if pasting is still blocked."
+            )
         keyboard.send_cmd_v()
     except (OSError, subprocess.SubprocessError) as exc:
         raise PasteError(f"macOS paste failed: {exc}") from exc

@@ -79,7 +79,10 @@ def test_macos_rechecks_permission_after_revocation_and_recovery(
     with pytest.raises(PasteError, match="blocked") as error:
         paste_text("denied", platform="darwin", run=actions.run, keyboard=keyboard)
     assert "System Settings > Privacy & Security > Accessibility" in str(error.value)
-    actions.run.assert_not_called()
+    assert "The Transcript is on the clipboard and can be pasted by hand" in str(error.value)
+    actions.run.assert_called_once()
+    assert actions.run.call_args.args == (["/usr/bin/pbcopy"],)
+    assert actions.run.call_args.kwargs["input"] == b"denied"
     actions.CGEventPost.assert_not_called()
 
     paste_text("after", platform="darwin", run=actions.run, keyboard=keyboard)
