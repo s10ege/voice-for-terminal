@@ -2,8 +2,11 @@
 
 iOS does not allow a remote push to open the microphone or start recording on a
 locked iPhone. This helper simply chimes the phone with a notification as a cue
-to start recording. If a tap link is configured, tapping the notification opens
-it, for example ``voice-for-terminal://dictate`` to open the iOS app and start dictation.
+to start recording. By default tapping the notification (or its Record button)
+opens the /voice for terminal iOS app via ``voice-for-terminal://dictate`` and
+starts a Dictation. Set ``ntfy_click_url = ""`` for a cue without a tap action.
+A legacy ``shortcuts://`` link from the retired iOS Shortcut is replaced by the
+default, with a notice on stderr.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from typing import Callable
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
-from voice_for_terminal.config import ConfigError, load_config
+from voice_for_terminal.config import DEFAULT_NTFY_CLICK_URL, ConfigError, load_config
 
 
 MESSAGE = "Speak now"
@@ -80,9 +83,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(config_path=args.config)
         config.validate_for_notify()
-        send_speak_now(
-            config.ntfy_topic_url, token=config.ntfy_token, click_url=config.ntfy_click_url
-        )
+        click_url = config.ntfy_click_url
+        if click_url.strip().lower().startswith("shortcuts://"):
+            print(
+                "voice-for-terminal-notify: the iOS Shortcut is being retired; ignoring the "
+                f"shortcuts:// ntfy_click_url and using {DEFAULT_NTFY_CLICK_URL} to open the "
+                "/voice for terminal app instead. Update ntfy_click_url in your config.toml.",
+                file=sys.stderr,
+            )
+            click_url = DEFAULT_NTFY_CLICK_URL
+        send_speak_now(config.ntfy_topic_url, token=config.ntfy_token, click_url=click_url)
     except (ConfigError, NotifyError) as exc:
         print(f"voice-for-terminal-notify: {exc}", file=sys.stderr)
         return 1

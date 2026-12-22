@@ -612,6 +612,11 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert len(cfg.token) == 64
     assert cfg.host == "127.0.0.1"
     assert cfg.port == 8765
+    assert 'ntfy_click_url = "voice-for-terminal://dictate"' in config_file.read_text(encoding="utf-8")
+    assert cfg.ntfy_click_url == "voice-for-terminal://dictate"
+    output = res.stdout + res.stderr
+    assert "shortcuts://" not in output
+    assert "Shortcut" not in output
 
     assert unit_file.read_text(encoding="utf-8") == (
         REPO_ROOT / "laptop" / "systemd" / "voice-for-terminal.service"

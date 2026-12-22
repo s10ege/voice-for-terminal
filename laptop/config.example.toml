@@ -51,6 +51,6 @@ ntfy_topic_url = ""
 # Optional bearer token if your ntfy topic requires authentication.
 ntfy_token = ""
 
-# Optional notification tap link and Record action button; empty keeps a cue only.
-# iOS app example: "voice-for-terminal://dictate"
-ntfy_click_url = ""
+# Notification tap link and Record action button. The default opens the /voice for terminal
+# iOS app and starts a Dictation; set it to "" to keep the notification a cue only.
+ntfy_click_url = "voice-for-terminal://dictate"
