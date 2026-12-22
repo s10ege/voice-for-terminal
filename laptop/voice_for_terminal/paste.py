@@ -83,6 +83,8 @@ def paste_text(
         backend = _paste_cleaned(
             cleaned, which=which, run=run, sleep=sleep, platform=platform, desktop=desktop
         )
+        # The focused app reads the clipboard only after it handles the keystroke, so keep
+        # the lock briefly or the next paste could replace this Transcript first.
         sleep(_CLIPBOARD_SETTLE_SECONDS)
         return backend
 
