@@ -75,7 +75,7 @@ flowchart LR
 
 ### Repository Layout
 
-- [`install.sh`](install.sh) - One-line installer and upgrader for the Linux Receiver.
+- [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
@@ -202,6 +202,28 @@ laptop/.venv/bin/voice-for-terminal-speed --config /dev/null
 
 The speed check uses the bundled sample Clip with default settings and never pastes. On Intel, look for `engine=faster-whisper model=small device=cpu` and a time in seconds per Dictation. To compare `base`, put `model = "base"` in a TOML file and pass its path to `--config`. The maintainer will keep `small` if it takes about five seconds or less on the Intel Mac running macOS 13 and switch to `base` if it takes longer.
 
+### Install on macOS
+
+Needs macOS 13 Ventura or newer, in Terminal on the Mac itself (not over SSH), as your normal user (not root). Python, git and Xcode tools do not need to be installed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
+```
+
+The installer:
+
+- Refuses macOS older than 13 with a clear message, before changing anything.
+- Downloads the source and installs [`uv`](https://docs.astral.sh/uv/) if you have none (into `~/.local/share/voice-for-terminal/runtime/uv`, no change to your shell profile). `uv` then provides a private Python 3.12 (`~/.local/share/voice-for-terminal/runtime/python`) and the Receiver's virtualenv (`~/.local/share/voice-for-terminal/.venv`).
+- Creates `~/.config/voice-for-terminal/config.toml` with a generated bearer token and the Receiver's certificate once, as on Linux.
+- Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log`, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
+- Explains the incoming-connections prompt macOS shows the first time your iPhone connects: choose **Allow**.
+- Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python. If a future release has to change it, the installer tells you to switch the new entry on.
+- Runs the speed check to show the expected seconds per Dictation, sets up Tailscale Serve if Tailscale is installed and signed in, and shows the Pairing QR code.
+
+**Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python.
+
+**Uninstall:** `install.sh --uninstall` and `install.sh --uninstall --purge` work the same on macOS and Linux; see [Uninstall](#uninstall). On macOS they also remove the LaunchAgent. macOS keeps the Accessibility and Firewall entries; remove them in System Settings if you want them gone.
+
 ### Pasting on macOS
 
 The Receiver copies each Transcript to the clipboard and sends `Cmd+V`. It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand.
@@ -250,7 +272,21 @@ If that config sets `host` to anything other than a loopback address (for exampl
 
 ### Uninstall
 
-If you set up the optional Tailscale route, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+The installer removes the Receiver on Linux and macOS. Run it from the install directory, or pipe it:
+
+```bash
+bash ~/.local/share/voice-for-terminal/install.sh --uninstall           # keeps your config, certificate and token
+bash ~/.local/share/voice-for-terminal/install.sh --uninstall --purge   # removes those too
+# or, without the local copy:
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall
+```
+
+- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing.
+- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`, the Receiver's logs (`~/Library/Logs/voice-for-terminal` on macOS) and its own model cache (`~/Library/Caches/voice-for-terminal` on macOS, `~/.cache/voice-for-terminal` on Linux). On Linux it also reminds you of the `ufw` rule to delete (below). It never touches the shared Hugging Face cache, `uv`, other Python installs or your other files.
+
+The installer removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
+
+To do the same by hand, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
 Stop and remove the systemd user service, remove the verified Receiver route, and remove the install directory:
 

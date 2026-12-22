@@ -69,3 +69,59 @@ jobs:
 
       - name: Run laptop unit tests
         run: pytest -v laptop/tests --ignore=laptop/tests/test_receiver_e2e.py
+
+      # The real installer under macOS's own bash 3.2, in a disposable home: private Python,
+      # LaunchAgent, /health, restart, upgrade, --uninstall and --uninstall --purge.
+      - name: Install the Receiver with install.sh and uninstall it again (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          install_home="$RUNNER_TEMP/install-home"
+          install_dir="$install_home/.local/share/voice-for-terminal"
+          config_dir="$install_home/.config/voice-for-terminal"
+          agent="gui/$(id -u)/voice-for-terminal"
+          mkdir -p "$install_home/Library/Caches/voice-for-terminal"
+          if [ -d "$HF_HOME" ]; then
+            cp -R "$HF_HOME" "$install_home/Library/Caches/voice-for-terminal/huggingface"
+          fi
+          git archive --prefix=voice-for-terminal-main/ -o "$RUNNER_TEMP/source.tar.gz" HEAD
+          export VOICE_FOR_TERMINAL_ARCHIVE_URL="file://$RUNNER_TEMP/source.tar.gz"
+          export VOICE_FOR_TERMINAL_HEALTH_TIMEOUT=600
+
+          wait_for_health() {
+            for _ in $(seq 1 60); do
+              curl -fsS --max-time 2 http://127.0.0.1:8765/health | grep -q '"ok"' && return 0
+              sleep 2
+            done
+            return 1
+          }
+
+          HOME="$install_home" /bin/bash install.sh </dev/null
+          launchctl print "$agent" | grep -q 'state = running'
+          wait_for_health
+          token="$(grep '^token' "$config_dir/config.toml")"
+
+          launchctl kickstart -k "$agent"
+          wait_for_health
+          launchctl print "$agent" | grep -q 'state = running'
+
+          HOME="$install_home" /bin/bash install.sh </dev/null
+          launchctl print "$agent" | grep -q 'state = running'
+          wait_for_health
+          test "$(grep '^token' "$config_dir/config.toml")" = "$token"
+
+          HOME="$install_home" /bin/bash install.sh --uninstall </dev/null
+          if launchctl print "$agent" >/dev/null 2>&1; then
+            echo "The LaunchAgent is still loaded after --uninstall" >&2
+            exit 1
+          fi
+          test ! -e "$install_dir"
+          test -f "$config_dir/config.toml"
+
+          HOME="$install_home" /bin/bash install.sh --uninstall --purge </dev/null
+          test ! -e "$config_dir"
+          test ! -e "$install_home/Library/Caches/voice-for-terminal"
+
+      - name: Remove the installed LaunchAgent (macOS)
+        if: always() && runner.os == 'macOS'
+        run: launchctl bootout "gui/$(id -u)/voice-for-terminal" || true
