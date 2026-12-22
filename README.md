@@ -244,6 +244,12 @@ It installs the Receiver for your Windows account, starts it now and at every lo
 
 **Same Wi-Fi:** Windows Defender Firewall blocks your iPhone until an administrator allows the Receiver once. That takes two rules, both only for the Receiver's own program, on Private networks and from your local network: TCP port 8766 (`lan_port`) for the connection, and UDP port 5353 for the name lookup (mDNS) your iPhone sends first. The installer explains them, asks you, and then Windows asks for one approval for both. If you say no, the install still finishes and prints the exact command to run later. Do not click **Allow** in Windows' own firewall prompt without an administrator account, because Windows then creates a rule that blocks the Receiver. An existing `tailscale serve` route to the Receiver needs no firewall rule, and its address goes into the Pairing QR code.
 
+To show the Pairing QR code again later, for example for another iPhone:
+
+```powershell
+& "$env:LOCALAPPDATA\voice-for-terminal\app\venv\Scripts\voice-for-terminal-pair.exe"
+```
+
 **Uninstall**, keeping the config, certificate and bearer token (so a reinstall needs no new Pairing), the speech models and the logs:
 
 ```powershell
