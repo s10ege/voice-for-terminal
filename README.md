@@ -76,6 +76,7 @@ flowchart LR
 ### Repository Layout
 
 - [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
+- [`install.ps1`](install.ps1) - One-line installer, upgrader and uninstaller for the Windows Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
@@ -231,6 +232,34 @@ The Receiver copies each Transcript to the clipboard and sends `Cmd+V`. It strip
 
 The keystroke uses the position of `V` on a US keyboard, so layouts that move that key, such as Turkish F and Dvorak, do not paste correctly yet ([#52](https://github.com/s10ege/voice-for-terminal/issues/52)).
 
+## Receiver Setup (Windows)
+
+Needs 64-bit Windows 10 or newer with the [Microsoft Visual C++ Runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Python is not needed: the installer brings its own. Paste this into a normal PowerShell window, not one running as administrator:
+
+```powershell
+irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1 | iex
+```
+
+It installs the Receiver for your Windows account, starts it now and at every logon without a window, prints the expected seconds per typical Dictation and shows the Pairing QR code. With an NVIDIA GPU, the first install downloads about 2.9 GB (CUDA libraries and the speech model), otherwise about 0.7 GB. Run the same command again to upgrade; it keeps your config, bearer token and certificate.
+
+**Same Wi-Fi:** Windows Defender Firewall blocks your iPhone until an administrator allows the Receiver once. The installer explains the rule, asks you, and then Windows asks for approval for that one step. If you say no, the install still finishes and prints the exact command to run later. Do not click **Allow** in Windows' own firewall prompt without an administrator account, because Windows then creates a rule that blocks the Receiver. An existing `tailscale serve` route to the Receiver needs no firewall rule, and its address goes into the Pairing QR code.
+
+**Uninstall**, keeping the config, certificate and bearer token (so a reinstall needs no new Pairing), the speech models and the logs:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1))) -Uninstall
+```
+
+Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs, shared caches or Tailscale.
+
+| What | Where |
+| --- | --- |
+| Config, bearer token and certificate | `%USERPROFILE%\.config\voice-for-terminal` |
+| Private Python and packages | `%LOCALAPPDATA%\voice-for-terminal\app` |
+| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` (or your own `HF_HOME`, which is never removed) |
+| Log | `%LOCALAPPDATA%\voice-for-terminal\logs\receiver.log` |
+| Logon task | `voice-for-terminal` in Task Scheduler |
+
 ## Receiver Setup (Linux / Wayland / Hyprland)
 
 ### Quick Install
@@ -356,7 +385,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
 - `engine` - `"auto"` picks the speech engine for this computer, or set `"mlx"` (Apple Silicon on macOS 14+) or `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
-- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. On Windows it does the same for any other CUDA failure. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.

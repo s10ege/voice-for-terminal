@@ -41,6 +41,8 @@ def test_script_is_ascii_because_windows_powershell_misreads_anything_else() -> 
 
 def powershell(script: str, env: dict[str, str] | None = None, timeout: float = 900) -> subprocess.CompletedProcess[str]:
     """Run `script` in Windows PowerShell 5.1, the version every Windows 10 and 11 has."""
+    # CI starts pytest from PowerShell 7, whose module path makes 5.1 load the wrong modules.
+    env = {key: value for key, value in (env or os.environ).items() if key.upper() != "PSMODULEPATH"}
     return subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
         env=env,

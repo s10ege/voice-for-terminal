@@ -74,7 +74,7 @@ jobs:
     steps:
       - shell: powershell
         run: |
-          $password = "Vft-$([guid]::NewGuid())"
+          $password = "Vft-$("$([guid]::NewGuid())".Substring(0, 9))"
           net user vftstd $password /add | Out-Null
           $credential = New-Object Management.Automation.PSCredential 'vftstd', (ConvertTo-SecureString $password -AsPlainText -Force)
           New-Item -ItemType Directory C:\probe | Out-Null
