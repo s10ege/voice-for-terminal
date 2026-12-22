@@ -234,7 +234,6 @@ jobs:
           VOICE_FOR_TERMINAL_BUNDLE_ID = ${BUNDLE_ID}
           DEVELOPMENT_TEAM = ${TEAM_ID}
           CODE_SIGN_STYLE = Manual
-          CODE_SIGN_IDENTITY = Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER = \$(PROFILE_\$(TARGET_NAME))
           EOF
 
@@ -346,13 +345,16 @@ jobs:
           # older run is re-run after a newer one has uploaded.
           BUILD_NUMBER=$(date -u +%s)
           echo "TestFlight build number ${BUILD_NUMBER} (${GITHUB_REF_NAME}, ${GITHUB_SHA})" >> "$GITHUB_STEP_SUMMARY"
+          # XcodeGen sets a development CODE_SIGN_IDENTITY on the app target, which only a
+          # command-line setting overrides.
           xcodebuild archive \
             -project ios/VoiceForTerminal.xcodeproj \
             -scheme VoiceForTerminal \
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "${RUNNER_TEMP}/VoiceForTerminal.xcarchive" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGN_IDENTITY="Apple Distribution"
 
       - name: Upload to TestFlight
         env:
