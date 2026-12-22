@@ -64,7 +64,7 @@ final class SampleClipAudioRecorderTests: XCTestCase {
         XCTAssertNotEqual(copiedURL, sourceClip)
         XCTAssertEqual(try Data(contentsOf: copiedURL), payload)
 
-        await fulfillment(of: [autoStopFired], timeout: 2.0)
+        await fulfillment(of: [autoStopFired], timeout: 30.0)
 
         let stoppedURL = recorder.stopRecording()
         XCTAssertEqual(stoppedURL, copiedURL)

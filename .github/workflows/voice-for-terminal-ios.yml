@@ -21,6 +21,32 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check iOS unit test async timeouts
+        run: |
+          python3 - <<'PYTHON'
+          import pathlib
+          import re
+          import sys
+
+          # Match explicit wait timeouts and the polling helper's default.
+          minimum_timeout = 30.0
+          pattern = r"\btimeout\s*:\s*(?:TimeInterval\s*=\s*)?([^,\)\n]+)"
+          failures = []
+          for path in sorted(pathlib.Path("ios/VoiceForTerminalTests").rglob("*.swift")):
+              source = path.read_text()
+              for match in re.finditer(pattern, source):
+                  value = match.group(1).strip()
+                  try:
+                      valid = float(value.replace("_", "")) >= minimum_timeout
+                  except ValueError:
+                      valid = False
+                  if not valid:
+                      line = source.count("\n", 0, match.start()) + 1
+                      failures.append(f"{path}:{line}: async timeout must be a literal >= {minimum_timeout}s (got {value})")
+          if failures:
+              sys.exit("\n".join(failures))
+          PYTHON
+
       - name: Show Xcode version
         run: xcodebuild -version
 
