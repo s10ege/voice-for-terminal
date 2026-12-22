@@ -32,12 +32,13 @@ class Layout:
     klid: str
     altgr: str  # Letters whose key types something while AltGr (Ctrl+Alt) is held.
     keys: dict[str, int] = field(default_factory=dict)  # Letters not on their own VK_A..VK_Z.
+    default: str = "v"  # The letter of the choice marked as default.
 
 
 US = Layout("US QWERTY", "00000409", "")
 BRITISH = Layout("British", "00000809", "euioa")
 TURKISH_Q = Layout("Turkish Q", "0000041f", "qetias", {"i": VK_OEM_7})
-TURKISH_F = Layout("Turkish F", "0001041f", "qeta")
+TURKISH_F = Layout("Turkish F", "0001041f", "bdefhijpqstuvwxy", default="m")
 DVORAK = Layout("US Dvorak", "00010409", "")
 CZECH = Layout("Czech", "00000405", "vbn")
 LAYOUTS = (US, BRITISH, TURKISH_Q, TURKISH_F, DVORAK)
@@ -182,7 +183,7 @@ def test_a_taken_shortcut_is_a_warning_not_a_crash(tmp_path: Path, caplog: pytes
 def test_five_choices_that_type_nothing_with_altgr(layout: Layout) -> None:
     choices = hotkey.windows_choices(_keyboard(FakeUser32(layout)))
     assert len(choices) == 5
-    assert choices[0] == ("ctrl+alt+v", "Ctrl+Alt+V")
+    assert choices[0] == (f"ctrl+alt+{layout.default}", f"Ctrl+Alt+{layout.default.upper()}")
     for value, _label in choices:
         shortcut = hotkey.parse_shortcut(value)
         assert value.startswith("ctrl+alt+"), "the Windows key is reserved by Windows"
@@ -255,7 +256,8 @@ def test_real_layouts_keep_paste_keys_and_offer_five_choices(layout: Layout) -> 
         keyboard._active_layout = lambda: handle  # type: ignore[method-assign]
         assert keyboard.keycode_for("v") == VK_V
         choices = hotkey.windows_choices(keyboard)
-        assert len(choices) == 5 and choices[0][0] == "ctrl+alt+v"
+        assert len(choices) == 5, choices
+        assert choices[0][0] == f"ctrl+alt+{layout.default}", choices
     finally:
         if handle not in before:
             user32.UnloadKeyboardLayout(handle)

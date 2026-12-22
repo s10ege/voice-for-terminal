@@ -33,8 +33,9 @@ SHORTCUT_CHOICES = (
     ("cmd+ctrl+u", "Cmd+Ctrl+U"),
     ("cmd+ctrl+y", "Cmd+Ctrl+Y"),
 )
-# Windows keeps the Windows key for itself, so its choices are Ctrl+Alt with these letters.
-_WINDOWS_LETTERS = "vbjymnkhgu"
+# Windows keeps the Windows key for itself, so its choices are Ctrl+Alt with letters from this list, in
+# order of preference. It is long because Turkish F alone types with AltGr on V, B, J, Y, H and U.
+_WINDOWS_LETTERS = "vbjymnkhguzrlcoa"
 
 
 @dataclass(frozen=True)
