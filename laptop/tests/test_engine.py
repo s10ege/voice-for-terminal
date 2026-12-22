@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 from types import SimpleNamespace
 
@@ -177,6 +178,31 @@ def test_auto_cuda_inference_oom_releases_gpu_model_and_retries_once(
     assert transcriber.transcribe(clip) == "hello"
     assert fake.runs == ["cuda", "cpu", "cpu"]
     assert len(fake.loads) == 2
+
+
+def test_auto_cuda_inference_oom_releases_a_gpu_model_held_by_a_reference_cycle(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes
+) -> None:
+    fake = _OomModels(infer_oom=True)
+
+    class CyclicModel(fake.model_class):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)
+            # huggingface_hub leaves a cycle like this when it cannot reach the Hub.
+            self.cycle = self
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", CyclicModel)
+    transcriber, _choice = load_transcriber(Config(), facts=LINUX_NVIDIA)
+
+    # Without automatic collection, only an explicit release can free the cycle.
+    gc.disable()
+    try:
+        assert transcriber.transcribe(clip) == "hello"
+    finally:
+        gc.enable()
+
+    assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
+    assert fake.live_at_load == []
 
 
 @pytest.mark.parametrize("compute_type", ["float16", "int8_float16"])

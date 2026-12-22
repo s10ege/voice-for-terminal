@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import glob
 import io
 import logging
@@ -158,6 +159,8 @@ class WhisperTranscriber:
         )
         # Free the GPU model before the CPU one loads, and never fall back twice.
         self._model = None
+        # huggingface_hub can leave the model in a reference cycle when the Hub is unreachable.
+        gc.collect()
         self._model_path = self._cpu_fallback_model
         self._requested_device = "cpu"
         self._compute_type = CPU_COMPUTE_TYPE
