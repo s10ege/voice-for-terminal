@@ -822,7 +822,7 @@ install_python_package_macos() {
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
     rm -rf "$venv_dir"
-    "$uv_bin" venv --managed-python --python 3.12 "$venv_dir" </dev/null
+    UV_PYTHON_PREFERENCE=only-managed "$uv_bin" venv --python 3.12 "$venv_dir" </dev/null
   fi
 
   info "Installing the Receiver..."
@@ -1017,8 +1017,8 @@ wait_for_health_macos() {
 # that file, asks once, and asks again only when the runtime path changed.
 guide_accessibility() {
   local venv_python="$1"
-  local config_dir="$2"
-  local marker="$config_dir/accessibility-runtime"
+  local runtime_dir="$2"
+  local marker="$runtime_dir/accessibility-runtime"
   local target previous=""
 
   target="$("$venv_python" -c 'from voice_for_terminal.paste import _accessibility_target; print(_accessibility_target())' </dev/null)" \
@@ -1032,7 +1032,7 @@ guide_accessibility() {
     return 0
   fi
 
-  mkdir -p "$config_dir"
+  mkdir -p "$runtime_dir"
   printf '\n'
   if [[ -n "$previous" ]]; then
     info "The Receiver's private Python changed (it was $previous), and macOS ties Accessibility to that exact file."
@@ -1093,7 +1093,7 @@ run_install_macos() {
     tailscale_serving=1
   fi
 
-  guide_accessibility "$venv_python" "$config_dir"
+  guide_accessibility "$venv_python" "$install_dir/runtime"
 
   wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file"
 

@@ -160,7 +160,10 @@ exit 0
         )
 
     def set_uv(self, *, enabled: bool) -> None:
-        """Without `enabled`, uv is not on PATH; `uv-base` is what the uv installer drops."""
+        """Without `enabled`, uv is not on PATH; `uv-base` is what the uv installer drops.
+
+        The uv on PATH is an old one that, like uv 0.5.0, has no --managed-python flag.
+        """
         super().set_uv(enabled=True)
         base = self.bin_dir / "uv-base"
         (self.bin_dir / "uv").replace(base)
@@ -169,6 +172,13 @@ exit 0
                 self.bin_dir / "uv",
                 f"""#!/usr/bin/env bash
 echo "uv-env UV_PYTHON_INSTALL_DIR=${{UV_PYTHON_INSTALL_DIR:-}} UV_CACHE_DIR=${{UV_CACHE_DIR:-}}" >> "{self.log_file}"
+if [[ "$1" == venv ]]; then
+  echo "uv-venv-preference ${{UV_PYTHON_PREFERENCE:-}}" >> "{self.log_file}"
+  if [[ " $* " == *" --managed-python "* ]]; then
+    echo "error: unexpected argument '--managed-python' found" >&2
+    exit 2
+  fi
+fi
 exec "{base}" "$@"
 """,
             )
@@ -259,7 +269,7 @@ def test_fresh_macos_install_provisions_private_python_service_and_pairing(tmp_p
     assert (h.install_dir / ".hidden-file").is_file()
     assert any(c.startswith("uv-installed UV_UNMANAGED_INSTALL=") for c in calls)
     assert any(c.startswith("curl -LsSf https://astral.sh/uv/0.12.22/install.sh") for c in calls)
-    assert f"uv venv --managed-python --python 3.12 {venv}" in calls
+    assert f"uv venv --python 3.12 {venv}" in calls
     assert f"uv pip install --python {venv_python} -e {h.install_dir / 'laptop'}" in calls
     uv_env = [c for c in calls if c.startswith("uv-env ")]
     assert uv_env == [] or all(
@@ -332,7 +342,8 @@ def test_macos_uses_an_installed_uv_and_the_smaller_download_off_apple_silicon(t
 
     calls = h.calls()
     assert not any(c.startswith("uv-installed") for c in calls)
-    assert f"uv venv --managed-python --python 3.12 {h.install_dir / '.venv'}" in calls
+    assert "uv-venv-preference only-managed" in calls
+    assert f"uv venv --python 3.12 {h.install_dir / '.venv'}" in calls
     assert any(
         c == f"uv-env UV_PYTHON_INSTALL_DIR={h.install_dir / 'runtime' / 'python'} "
         f"UV_CACHE_DIR={h.install_dir / 'runtime' / 'cache'}"
@@ -382,7 +393,7 @@ def test_rerun_upgrades_in_place_and_keeps_config_token_certificate_and_runtime(
     config_file = h.config_dir / "config.toml"
     config_before = config_file.read_text(encoding="utf-8")
     identity = tls.load_identity(h.tls_dir)
-    marker = h.config_dir / "accessibility-runtime"
+    marker = h.install_dir / "runtime" / "accessibility-runtime"
     runtime_before = marker.read_text(encoding="utf-8")
     venv_python = h.install_dir / ".venv" / "bin" / "python"
     venv_python_before = venv_python.read_text(encoding="utf-8")
@@ -469,7 +480,7 @@ def cfg_token(config_file: Path) -> str:
 def test_changed_runtime_guides_a_fresh_accessibility_grant(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     assert h.run().returncode == 0
-    marker = h.config_dir / "accessibility-runtime"
+    marker = h.install_dir / "runtime" / "accessibility-runtime"
     new_target = marker.read_text(encoding="utf-8").strip()
     marker.write_text("/old/runtime/python3.12\n", encoding="utf-8")
 
@@ -480,6 +491,18 @@ def test_changed_runtime_guides_a_fresh_accessibility_grant(tmp_path: Path) -> N
     assert "The Receiver's private Python changed (it was /old/runtime/python3.12)" in output
     assert f"  {new_target}" in output
     assert marker.read_text(encoding="utf-8").strip() == new_target
+
+
+def test_reinstall_after_uninstall_asks_for_accessibility_again(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    assert _uninstall(h).returncode == 0
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "Pasting needs Accessibility" in res.stdout
+    assert "your earlier choice still applies" not in res.stdout
 
 
 def test_installer_waits_for_the_restarted_launch_agent_not_a_stale_receiver(tmp_path: Path) -> None:
