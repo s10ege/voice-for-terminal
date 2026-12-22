@@ -91,6 +91,10 @@ final class SetupFlowUITests: XCTestCase {
             tailscaleStep3.label.contains("tailscale serve --bg http://127.0.0.1:8765"),
             "Expected Windows tailscale serve command, got: \(tailscaleStep3.label)"
         )
+        XCTAssertFalse(
+            tailscaleStep3.label.localizedCaseInsensitiveContains("administrator"),
+            "Windows proxy target does not require administrator, got: \(tailscaleStep3.label)"
+        )
         attachScreenshot("5-setup-step2-anywhere-windows")
 
         app.buttons["setupFlowSkipButton"].tap()

@@ -100,14 +100,17 @@ final class SetupFlowTests: XCTestCase {
         for system in ComputerSystem.allCases {
             let steps = SetupConnectionMode.sameWiFi.steps(for: system)
             XCTAssertEqual(steps.map(\.number), [1, 2, 3])
+            XCTAssertEqual(steps[0].text, "Keep your iPhone on the same Wi-Fi as your computer.")
             let combined = steps.map(\.text).joined(separator: " ")
             XCTAssertTrue(combined.contains("same Wi-Fi"))
-            XCTAssertTrue(combined.contains("Nothing extra to install"))
             XCTAssertTrue(combined.contains("Pairing QR code"))
             XCTAssertTrue(combined.contains("Save & Test"))
             XCTAssertTrue(combined.contains("local network"))
+            XCTAssertFalse(combined.localizedCaseInsensitiveContains("nothing extra"))
             XCTAssertFalse(combined.localizedCaseInsensitiveContains("tailscale"))
         }
+        XCTAssertTrue(SetupConnectionMode.sameWiFi.stepsFooter.hasPrefix("Your Receiver is found by name"))
+        XCTAssertFalse(SetupConnectionMode.sameWiFi.stepsFooter.localizedCaseInsensitiveContains("nothing extra"))
     }
 
     func testAnywhereStepsCoverTailscaleWalkthroughPerComputerSystem() {
@@ -136,7 +139,8 @@ final class SetupFlowTests: XCTestCase {
 
         let windowsExposeStep = SetupConnectionMode.anywhere.steps(for: .windows)[2].text
         XCTAssertTrue(windowsExposeStep.contains("tailscale serve --bg http://127.0.0.1:8765"))
-        XCTAssertTrue(windowsExposeStep.contains("PowerShell as administrator"))
+        XCTAssertTrue(windowsExposeStep.contains("in PowerShell"))
+        XCTAssertFalse(windowsExposeStep.localizedCaseInsensitiveContains("administrator"))
 
         let macExposeStep = SetupConnectionMode.anywhere.steps(for: .macOS)[2].text
         let linuxExposeStep = SetupConnectionMode.anywhere.steps(for: .linux)[2].text

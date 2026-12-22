@@ -96,7 +96,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
     var stepsFooter: String {
         switch self {
         case .sameWiFi:
-            return "Nothing extra to install. Your Receiver is found by name, so a changed IP address needs no new Pairing."
+            return "Your Receiver is found by name, so a changed IP address needs no new Pairing."
         case .anywhere:
             return "Both paths work side by side: a Pairing QR code with Same Wi-Fi and Tailscale tries Same Wi-Fi first and switches to Tailscale automatically when you are away from that Wi-Fi."
         }
@@ -126,7 +126,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
             return [
                 SetupStepItem(
                     number: 1,
-                    text: "Keep your iPhone on the same Wi-Fi as your computer. Nothing extra to install."
+                    text: "Keep your iPhone on the same Wi-Fi as your computer."
                 ),
                 SetupStepItem(
                     number: 2,
@@ -143,7 +143,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
             case .macOS, .linux:
                 exposeStep = "Run the Receiver install command on your computer again. It sets up Tailscale Serve (tailscale serve --bg) and shows a new Pairing QR code with your Tailscale URL."
             case .windows:
-                exposeStep = "Run tailscale serve --bg http://127.0.0.1:8765 in PowerShell as administrator, then run the Receiver install command again in a normal PowerShell window so the Pairing QR code includes your Tailscale URL."
+                exposeStep = "Run tailscale serve --bg http://127.0.0.1:8765 in PowerShell, then run the Receiver install command again so the Pairing QR code includes your Tailscale URL."
             }
 
             return [
