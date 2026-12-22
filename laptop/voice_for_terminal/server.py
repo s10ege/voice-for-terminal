@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 TLS_HANDSHAKE_TIMEOUT = 10.0
 LAN_IDLE_TIMEOUT = 60.0
+CLOSE_DRAIN_TIMEOUT = 10.0
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -107,6 +108,20 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
             self.request.do_handshake()
             self.request.settimeout(LAN_IDLE_TIMEOUT)
         super().setup()
+
+    def finish(self) -> None:
+        super().finish()
+        # Closing a socket with unread request bytes resets the connection, which can discard a
+        # rejection before the client reads it. End our side, then read until the client closes.
+        deadline = time.monotonic() + CLOSE_DRAIN_TIMEOUT
+        try:
+            self.request.shutdown(socket.SHUT_WR)
+            while (remaining := deadline - time.monotonic()) > 0:
+                self.request.settimeout(remaining)
+                if not self.request.recv(65536):
+                    break
+        except OSError:
+            pass  # The client is already gone or never closed; the server closes the socket next.
 
     def log_message(self, format: str, *args: object) -> None:
         logger.info("%s - %s", self.address_string(), format % args)

@@ -180,6 +180,34 @@ def test_dictate_rejects_body_over_limit() -> None:
         assert pasted == []
 
 
+@pytest.mark.parametrize(
+    ("path", "extra_headers", "expected_status"),
+    [
+        ("/dictate", {"Authorization": "Bearer wrong-token"}, 401),
+        ("/dictate", {LANGUAGE_HEADER: "yue"}, 400),
+        ("/dictate", {}, 413),
+        ("/missing", {}, 404),
+    ],
+)
+def test_rejection_reaches_a_client_that_is_still_uploading(
+    path: str, extra_headers: dict[str, str | bytes], expected_status: int
+) -> None:
+    # Larger than the socket buffers, so the upload only completes if the server keeps reading.
+    body = b"\n" * (16 * 1024 * 1024)
+    with running_server(max_body_bytes=1024) as (addr, stub, pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            path,
+            body=body,
+            headers={"Authorization": "Bearer test-secret", **extra_headers},
+        )
+        assert status == expected_status
+        assert "error" in payload
+        assert stub.received == []
+        assert pasted == []
+
+
 def test_dictate_returns_400_on_undecodable_audio() -> None:
     def bad_audio(_data: bytes) -> str:
         raise AudioDecodeError("corrupt m4a")
