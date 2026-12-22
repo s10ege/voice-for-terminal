@@ -240,10 +240,17 @@ print(json.dumps({
 
     # The venv's pythonw.exe only launches the private Python's pythonw.exe. That one opens the port,
     # so firewall rules name it. Nothing else uses it: every rule for it belongs to the Receiver.
-    function Get-ReceiverFirewallRule {
-        Get-NetFirewallApplicationFilter |
-            Where-Object { $_.Program -like "$PythonDir\*" } |
-            Get-NetFirewallRule
+    # Returns whether there are any, or $null when Windows cannot say. Never fatal.
+    function Test-ReceiverFirewallRule {
+        try {
+            return [bool](Get-NetFirewallApplicationFilter -ErrorAction Stop |
+                    Where-Object { $_.Program -like "$PythonDir\*" } |
+                    Get-NetFirewallRule -ErrorAction Stop)
+        }
+        catch {
+            Write-Warn "Could not read the Windows Firewall rules: $_"
+            return $null
+        }
     }
 
     # What the firewall must let in for the same Wi-Fi: the rules below are made and checked from this list.
@@ -552,7 +559,7 @@ except PairError:
         if (-not $Purge) {
             Write-Info 'Removed the Receiver, its logon task and its private Python.'
             Write-Info "Kept the config, certificate and bearer token in $ConfigDir, so a reinstall needs no new Pairing."
-            if (Get-ReceiverFirewallRule) {
+            if (Test-ReceiverFirewallRule) {
                 Write-Info "Kept the Receiver's Windows Firewall rules."
             }
             Write-Info "Kept the speech models and logs in $DataDir. To remove everything, run: & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge"
@@ -561,17 +568,24 @@ except PairError:
 
         Remove-Tree $DataDir
         Remove-Tree $ConfigDir
-        $exception = ''
-        if (Get-ReceiverFirewallRule) {
+        $rulesLeft = Test-ReceiverFirewallRule
+        if ($rulesLeft) {
             Write-Info "Removing the Receiver's Windows Firewall rules needs administrator approval once."
             Invoke-Elevated (Get-FirewallRemoveCommand)
-            if (Get-ReceiverFirewallRule) {
-                Write-Warn "The Receiver's firewall rules are still there. To remove them, run this line in PowerShell as administrator:"
-                Write-Host ''
-                Write-Host "  $(Get-FirewallRemoveCommand)"
-                Write-Host ''
-                $exception = ' except those firewall rules'
+            $rulesLeft = Test-ReceiverFirewallRule
+        }
+        $exception = ''
+        if ($rulesLeft -ne $false) {
+            $state, $exception = if ($rulesLeft) {
+                'are still there', ' except those firewall rules'
             }
+            else {
+                'may still be there', ', but its firewall rules may be left'
+            }
+            Write-Warn "The Receiver's firewall rules $state. To remove them, run this line in PowerShell as administrator:"
+            Write-Host ''
+            Write-Host "  $(Get-FirewallRemoveCommand)"
+            Write-Host ''
         }
         Write-Info "Removed the Receiver and everything it owned$exception. Your GPU driver, other Python installs, shared caches and Tailscale were not touched."
     }

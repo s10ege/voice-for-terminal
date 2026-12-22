@@ -415,6 +415,14 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert len(machine.firewall_rules()) == 2
     assert machine.elevation_count() == 2
 
+    # A computer that cannot list its firewall rules, for example with the firewall service disabled.
+    unreadable = "function Get-NetFirewallApplicationFilter { throw 'The service cannot be started.' }; "
+    output = machine.install(f"{unreadable}& '{INSTALL_SCRIPT}' -Uninstall")
+    assert machine.returncode == 0
+    assert "Could not read the Windows Firewall rules: The service cannot be started." in output
+    assert "Kept the Receiver's Windows Firewall rules" not in output
+    assert "Kept the speech models and logs" in output.splitlines()[-1]
+
     # A reinstall on a computer with an NVIDIA driver and Tailscale already in use. CI has no GPU,
     # so this also covers a GPU that turns out to be unusable.
     machine.stub("nvidia-smi", "exit /b 0")
@@ -453,6 +461,16 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         "New-NetFirewallRule -DisplayName vft-owner-rule -Direction Inbound -Action Allow -Protocol TCP "
         "-LocalPort 18766 -Program 'C:\\owner\\app.exe' | ForEach-Object { @{ Name = $_.Name } }"
     )
+    # When the firewall rules cannot be read, purge does not claim that they are gone.
+    output = machine.install(f"{unreadable}& '{INSTALL_SCRIPT}' -Uninstall -Purge")
+    assert machine.returncode == 0
+    assert machine.elevation_count() == 2
+    assert "Could not read the Windows Firewall rules: The service cannot be started." in output
+    assert "Remove-NetFirewallRule" in output
+    assert "its firewall rules may be left." in output.splitlines()[-1]
+    assert not machine.data_dir.exists()
+    assert not machine.config_dir.exists()
+
     # Without administrator approval the firewall rules stay, and the last line says so.
     output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge", approve=False)
     assert machine.returncode == 0
