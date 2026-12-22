@@ -157,8 +157,9 @@ def test_a_stalled_client_does_not_block_other_clients(identity: tls.TlsIdentity
 
 @contextmanager
 def capped_lan_server(
-    identity: tls.TlsIdentity, max_connections: int
+    identity: tls.TlsIdentity, max_connections: int, request_header_timeout: float | None = None
 ) -> Iterator[VoiceForTerminalServer]:
+    extra = {} if request_header_timeout is None else {"request_header_timeout": request_header_timeout}
     server = VoiceForTerminalServer(
         ("127.0.0.1", 0),
         token="lan-secret",
@@ -166,6 +167,7 @@ def capped_lan_server(
         paste_enabled=False,
         ssl_context=tls.server_ssl_context(identity),
         max_connections=max_connections,
+        **extra,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -265,6 +267,101 @@ def test_an_idle_connection_after_the_handshake_is_dropped(
             idle.close()
 
     assert received == b""
+
+
+def _secure_socket(identity: tls.TlsIdentity, server: VoiceForTerminalServer) -> ssl.SSLSocket:
+    raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
+    return trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
+
+
+def _closed_by_server(sock: socket.socket) -> bool:
+    try:
+        return sock.recv(1) == b""
+    except (ssl.SSLError, ConnectionError):
+        return True
+
+
+def _wait_for_health(server: VoiceForTerminalServer, identity: tls.TlsIdentity) -> None:
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            status, payload = https_request(
+                server, trusting(identity), identity.hostname, "GET", "/health"
+            )
+            break
+        except (OSError, http.client.HTTPException):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+    assert (status, payload) == (200, {"ok": True})
+
+
+def test_a_connection_that_never_starts_the_handshake_is_closed_and_its_slot_released(
+    identity: tls.TlsIdentity,
+) -> None:
+    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.3) as server:
+        silent = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
+        try:
+            assert _closed_by_server(silent)
+        finally:
+            silent.close()
+        _wait_for_health(server, identity)
+
+
+def test_a_connection_that_completes_the_handshake_but_sends_no_request_is_closed(
+    identity: tls.TlsIdentity,
+) -> None:
+    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.3) as server:
+        secure = _secure_socket(identity, server)
+        try:
+            assert _closed_by_server(secure)
+        finally:
+            secure.close()
+        _wait_for_health(server, identity)
+
+
+def test_a_connection_that_sends_its_request_headers_too_slowly_is_closed(
+    identity: tls.TlsIdentity,
+) -> None:
+    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.4) as server:
+        secure = _secure_socket(identity, server)
+        try:
+            closed = False
+            for byte in b"GET /health HTTP/1.1\r\nHost: x\r\nX-Slow: " + b"a" * 100:
+                try:
+                    secure.sendall(bytes([byte]))
+                except (ssl.SSLError, OSError):
+                    closed = True
+                    break
+                time.sleep(0.05)
+            assert closed or _closed_by_server(secure)
+        finally:
+            secure.close()
+        _wait_for_health(server, identity)
+
+
+def test_a_slow_upload_that_keeps_sending_is_not_cut_off(identity: tls.TlsIdentity) -> None:
+    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.4) as server:
+        secure = _secure_socket(identity, server)
+        try:
+            secure.sendall(
+                b"POST /dictate HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mp4\r\n"
+                b"Authorization: Bearer lan-secret\r\nContent-Length: 10\r\n\r\n"
+            )
+            for _ in range(10):
+                time.sleep(0.1)
+                secure.sendall(b"a")
+            response = b""
+            while b"merhaba Claude Code" not in response:
+                chunk = secure.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+        finally:
+            secure.close()
+
+    assert response.startswith(b"HTTP/1.1 200")
+    assert b"merhaba Claude Code" in response
 
 
 def _free_port() -> int:
