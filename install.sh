@@ -1179,14 +1179,48 @@ rewrite_keybind_block() {
   TMP_CONFIG=""
 }
 
-# Puts the saved shortcut into Omarchy's or Hyprland's config, or says what to bind.
+remove_keybind_blocks() {
+  local keybind_file
+  for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
+    if has_keybind_block "$keybind_file"; then
+      rewrite_keybind_block "$keybind_file" ""
+      info "Removed the Start-Dictation keybind from $keybind_file."
+    fi
+  done
+}
+
+is_hyprland_or_unknown_session() {
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_CURRENT_DESKTOP:-}" ]]; then
+    return 0
+  fi
+  case ":${XDG_CURRENT_DESKTOP}:" in
+    *:[Hh][Yy][Pp][Rr][Ll][Aa][Nn][Dd]:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Puts the saved shortcut into Omarchy's or Hyprland's config, removes managed blocks when
+# explicitly cleared, or says what to bind.
 wire_start_dictation_keybind() {
   local venv_python="$1"
   local config_file="$2"
   local shortcut keys mods key combo file="" comment="" line="" block answer=""
 
-  shortcut="$(config_value "$venv_python" "$config_file" start_dictation_shortcut)" || return 0
-  [[ -n "$shortcut" ]] || return 0
+  shortcut="$("$venv_python" - "$config_file" <<'PY'
+import pathlib, sys, tomllib
+from voice_for_terminal.config import load_config
+
+path = pathlib.Path(sys.argv[1]).expanduser()
+cfg = load_config(path)
+if "start_dictation_shortcut" not in tomllib.loads(path.read_text(encoding="utf-8")):
+    sys.exit(3)
+print(cfg.start_dictation_shortcut.strip())
+PY
+)" || return 0
+  if [[ -z "$shortcut" ]]; then
+    remove_keybind_blocks
+    return 0
+  fi
   if ! keys="$("$venv_python" -m voice_for_terminal.linux_shortcut keys "$shortcut" </dev/null)"; then
     warn "No keybind was set up. Fix start_dictation_shortcut in $config_file and re-run this installer."
     return 0
@@ -1195,14 +1229,16 @@ wire_start_dictation_keybind() {
   key="${keys#*$'\t'}"
   combo="${mods// / + } + $key"
 
-  if command -v omarchy-clipboard-paste-text >/dev/null 2>&1 && [[ -f "$HOME/.config/hypr/bindings.lua" ]]; then
-    file="$HOME/.config/hypr/bindings.lua"
-    comment="--"
-    line="o.bind(\"$combo\", \"/voice for terminal nudge\", \"$NOTIFY_COMMAND\")"
-  elif [[ -f "$HOME/.config/hypr/hyprland.conf" ]]; then
-    file="$HOME/.config/hypr/hyprland.conf"
-    comment="#"
-    line="bind = $mods, $key, exec, $NOTIFY_COMMAND"
+  if is_hyprland_or_unknown_session; then
+    if command -v omarchy-clipboard-paste-text >/dev/null 2>&1 && [[ -f "$HOME/.config/hypr/bindings.lua" ]]; then
+      file="$HOME/.config/hypr/bindings.lua"
+      comment="--"
+      line="o.bind(\"$combo\", \"/voice for terminal nudge\", \"$NOTIFY_COMMAND\")"
+    elif [[ -f "$HOME/.config/hypr/hyprland.conf" ]]; then
+      file="$HOME/.config/hypr/hyprland.conf"
+      comment="#"
+      line="bind = $mods, $key, exec, $NOTIFY_COMMAND"
+    fi
   fi
 
   if [[ -n "$file" ]]; then
@@ -1528,18 +1564,16 @@ run_uninstall() {
     remove_or_keep_dir "$purge" "$HOME/Library/Logs/voice-for-terminal" "logs"
   else
     remove_or_keep_dir "$purge" "$HOME/.cache/voice-for-terminal" "downloaded benchmark data"
-    local keybind_file
-    for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
-      if ! has_keybind_block "$keybind_file"; then
-        continue
-      fi
-      if [[ "$purge" -eq 1 ]]; then
-        rewrite_keybind_block "$keybind_file" ""
-        info "Removed the Start-Dictation keybind from $keybind_file."
-      else
-        info "Kept the Start-Dictation keybind in $keybind_file."
-      fi
-    done
+    if [[ "$purge" -eq 1 ]]; then
+      remove_keybind_blocks
+    else
+      local keybind_file
+      for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
+        if has_keybind_block "$keybind_file"; then
+          info "Kept the Start-Dictation keybind in $keybind_file."
+        fi
+      done
+    fi
     info "The speech model stays in the Hugging Face cache (normally $HOME/.cache/huggingface), which other apps may share. Logs stay in the systemd journal."
   fi
   if [[ "$purge" -eq 0 ]]; then

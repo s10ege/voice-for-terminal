@@ -648,7 +648,13 @@ exit 7
             timeout=30,
         )
 
-    def run_with_terminal(self, typed: str, *, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    def run_with_terminal(
+        self,
+        typed: str,
+        *,
+        timeout: float = 60,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         """Run install.sh with a terminal on stdin; `typed` is what the person types."""
         command = [str(self.bin_dir / "bash"), str(INSTALL_SCRIPT)]
         master, slave = pty.openpty()
@@ -664,7 +670,7 @@ exit 7
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                env=self.env(),
+                env=self.env(extra_env),
                 start_new_session=True,
             ) as proc:
                 try:
@@ -1609,7 +1615,7 @@ def test_keybind_follows_the_detected_layout(
     assert f"bind = SUPER SHIFT, {key}, exec, {NOTIFY}\n" in conf.read_text(encoding="utf-8")
 
 
-def test_only_purge_removes_the_managed_keybind(tmp_path: Path) -> None:
+def test_uninstall_keeps_and_purge_removes_the_managed_keybind(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     original = 'o.bind("SUPER + SHIFT + R", "SSH", "ssh")\n'
     lua = _hypr_file(h, "bindings.lua", original)
@@ -1638,3 +1644,149 @@ def test_only_purge_removes_the_managed_keybind(tmp_path: Path) -> None:
     assert purged.returncode == 0, purged.stderr
     assert lua.is_symlink()
     assert lua.read_text(encoding="utf-8") == original
+
+
+def test_empty_saved_shortcut_removes_managed_keybinds_on_rerun(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    original_conf = "bind = SUPER, Q, killactive\n"
+    original_lua = 'o.bind("SUPER + SHIFT + R", "SSH", "ssh")\n'
+    conf = _hypr_file(h, "hyprland.conf", original_conf)
+    assert h.run_with_terminal("\ny\n").returncode == 0
+    assert BEGIN in conf.read_text(encoding="utf-8")
+
+    lua = _hypr_file(h, "bindings.lua", original_lua)
+    assert h.run_with_terminal("y\n").returncode == 0
+    assert BEGIN in lua.read_text(encoding="utf-8")
+
+    config = _config_file(h)
+    config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", ""), encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == ""
+    assert conf.read_text(encoding="utf-8") == original_conf
+    assert lua.read_text(encoding="utf-8") == original_lua
+    assert MANUAL_HINT not in res.stdout
+    assert f"Removed the Start-Dictation keybind from {lua}" in res.stdout
+    assert f"Removed the Start-Dictation keybind from {conf}" in res.stdout
+
+
+def test_missing_or_unreadable_shortcut_leaves_managed_keybind_alone(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "before = 1\n")
+    assert h.run_with_terminal("\ny\n").returncode == 0
+    installed = conf.read_text(encoding="utf-8")
+
+    config = _config_file(h)
+    without_key = "\n".join(
+        line for line in config.read_text(encoding="utf-8").splitlines() if not line.startswith("start_dictation_shortcut")
+    ) + "\n"
+    config.write_text(without_key, encoding="utf-8")
+
+    venv_python = h.home / ".local" / "share" / "voice-for-terminal" / ".venv" / "bin" / "python"
+    real_stub = venv_python.with_name("python-real")
+    venv_python.rename(real_stub)
+    _write_exec(
+        venv_python,
+        f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "voice_for_terminal.linux_shortcut" && "${{3:-}}" == "choices" ]]; then
+  exit 1
+fi
+exec "{real_stub}" "$@"
+""",
+    )
+
+    missing_res = h.run()
+    assert missing_res.returncode == 0, missing_res.stderr
+    assert conf.read_text(encoding="utf-8") == installed
+
+    real_stub.rename(venv_python)
+    config.write_text(without_key + 'start_dictation_shortcut = "cmd+v"\n', encoding="utf-8")
+    invalid_res = h.run()
+    assert invalid_res.returncode == 0, invalid_res.stderr
+    assert conf.read_text(encoding="utf-8") == installed
+
+    config.write_text(without_key + "start_dictation_shortcut = 123\n", encoding="utf-8")
+    unreadable_res = h.run()
+    assert unreadable_res.returncode != 0
+    assert conf.read_text(encoding="utf-8") == installed
+
+
+@pytest.mark.parametrize(
+    "session_env",
+    [
+        {"HYPRLAND_INSTANCE_SIGNATURE": "sig-1"},
+        {"XDG_CURRENT_DESKTOP": "Hyprland"},
+        {"XDG_CURRENT_DESKTOP": "Omarchy:Hyprland"},
+        {"HYPRLAND_INSTANCE_SIGNATURE": "sig-1", "XDG_CURRENT_DESKTOP": "sway"},
+        {"HYPRLAND_INSTANCE_SIGNATURE": "", "XDG_CURRENT_DESKTOP": ""},
+    ],
+)
+def test_hyprland_or_unknown_session_wires_and_updates_managed_keybind(
+    tmp_path: Path, session_env: dict[str, str]
+) -> None:
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "before = 1\n")
+
+    first = h.run_with_terminal("\ny\n", extra_env=session_env)
+    assert first.returncode == 0, first.stderr
+    assert f"bind = SUPER SHIFT, V, exec, {NOTIFY}\n" in conf.read_text(encoding="utf-8")
+    assert MANUAL_HINT not in first.stdout
+
+    config = _config_file(h)
+    config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", "super+alt+v"), encoding="utf-8")
+
+    rerun = h.run(extra_env=session_env)
+    assert rerun.returncode == 0, rerun.stderr
+    assert f"bind = SUPER ALT, V, exec, {NOTIFY}\n" in conf.read_text(encoding="utf-8")
+    assert MANUAL_HINT not in rerun.stdout
+
+
+@pytest.mark.parametrize(
+    ("filename", "desktop"),
+    [
+        ("hyprland.conf", "sway"),
+        ("bindings.lua", "sway"),
+        ("hyprland.conf", "ubuntu:GNOME"),
+    ],
+)
+def test_other_desktop_leaves_old_hyprland_files_alone_and_prints_command(
+    tmp_path: Path, filename: str, desktop: str
+) -> None:
+    h = InstallerHarness(tmp_path)
+    target = _hypr_file(h, filename, "existing = 1\n")
+    assert h.run_with_terminal("\ny\n", extra_env={"HYPRLAND_INSTANCE_SIGNATURE": "sig-1"}).returncode == 0
+    installed = target.read_text(encoding="utf-8")
+    assert BEGIN in installed
+
+    config = _config_file(h)
+    config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", "super+alt+v"), encoding="utf-8")
+
+    other_env = {"HYPRLAND_INSTANCE_SIGNATURE": "", "XDG_CURRENT_DESKTOP": desktop}
+    rerun = h.run(extra_env=other_env)
+
+    assert rerun.returncode == 0, rerun.stderr
+    assert target.read_text(encoding="utf-8") == installed
+    assert MANUAL_HINT in rerun.stdout
+    assert "bind SUPER + ALT + V" in rerun.stdout
+    assert NOTIFY in rerun.stdout
+
+
+def test_other_desktop_interactive_install_does_not_prompt_for_old_hyprland_files(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    original_lua = 'o.bind("SUPER + SHIFT + R", "SSH", "ssh")\n'
+    original_conf = "monitor = , preferred, auto, 1\n"
+    lua = _hypr_file(h, "bindings.lua", original_lua)
+    conf = _hypr_file(h, "hyprland.conf", original_conf)
+
+    res = h.run_with_terminal("\n", extra_env={"HYPRLAND_INSTANCE_SIGNATURE": "", "XDG_CURRENT_DESKTOP": "sway"})
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == "super+shift+v"
+    assert lua.read_text(encoding="utf-8") == original_lua
+    assert conf.read_text(encoding="utf-8") == original_conf
+    assert "Add the keybind" not in res.stdout
+    assert MANUAL_HINT in res.stdout
+    assert "bind SUPER + SHIFT + V" in res.stdout
+    assert NOTIFY in res.stdout
