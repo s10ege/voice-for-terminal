@@ -153,11 +153,11 @@ Environment overrides:
         $null = New-Item -ItemType Directory -Force -Path $uvDir
         $zip = Join-Path $uvDir 'uv.zip'
         Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip"
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash -ne $UvSha256) {
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $zip -ErrorAction Stop).Hash -ne $UvSha256) {
             Remove-Item -LiteralPath $zip
             throw 'The uv download does not match its expected checksum. Run the installer again.'
         }
-        Expand-Archive -LiteralPath $zip -DestinationPath $uvDir -Force
+        Expand-Archive -LiteralPath $zip -DestinationPath $uvDir -Force -ErrorAction Stop
         Remove-Item -LiteralPath $zip
     }
 
@@ -170,7 +170,7 @@ Environment overrides:
         $archiveUrl = if ($env:VOICE_FOR_TERMINAL_ARCHIVE_URL) { $env:VOICE_FOR_TERMINAL_ARCHIVE_URL } else { $DefaultArchiveUrl }
         Write-Info 'Downloading the Receiver...'
         Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri $archiveUrl
-        Expand-Archive -LiteralPath $zip -DestinationPath $sourceDir
+        Expand-Archive -LiteralPath $zip -DestinationPath $sourceDir -ErrorAction Stop
         return Join-Path (Get-ChildItem -LiteralPath $sourceDir -Directory | Select-Object -First 1).FullName 'laptop'
     }
 

@@ -440,6 +440,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     # When Windows refuses to remove the logon task, nothing is removed. Like the real command, this one
     # comes from a module, so it does not see the installer's error preference.
     refused = (
+        "Import-Module ScheduledTasks; "
         "New-Module { function Unregister-ScheduledTask { [CmdletBinding()] param($TaskName, [switch]$Confirm) "
         "Write-Error 'Access is denied.' } } | Import-Module; "
     )
