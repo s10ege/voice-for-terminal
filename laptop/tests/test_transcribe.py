@@ -19,13 +19,16 @@ AAC_FRAME_SAMPLES = 1024
 
 def _make_aac_m4a_sine(duration_s: float, sample_rate: int) -> bytes:
     """Encode a continuous 440 Hz mono sine as AAC in an .m4a container, like the iOS recorder."""
-    n_samples = int(duration_s * sample_rate)
-    t = np.arange(n_samples) / sample_rate
-    pcm = (0.5 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    t = np.arange(int(duration_s * sample_rate)) / sample_rate
+    return _make_aac_m4a((0.5 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32), sample_rate)
+
+
+def _make_aac_m4a(pcm: np.ndarray, sample_rate: int) -> bytes:
+    """Encode mono float32 samples as AAC in an .m4a container."""
     buf = io.BytesIO()
     with av.open(buf, mode="w", format="mp4") as container:
         stream = container.add_stream("aac", rate=sample_rate, layout="mono")
-        for start in range(0, n_samples, AAC_FRAME_SAMPLES):
+        for start in range(0, pcm.size, AAC_FRAME_SAMPLES):
             chunk = pcm[start : start + AAC_FRAME_SAMPLES].reshape(1, -1)
             frame = av.AudioFrame.from_ndarray(chunk, format="fltp", layout="mono")
             frame.sample_rate = sample_rate

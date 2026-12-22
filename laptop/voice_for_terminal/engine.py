@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
+from pathlib import Path
 import platform
 
-from voice_for_terminal.config import Config
-from voice_for_terminal.transcribe import WhisperTranscriber, cuda_device_count
+from faster_whisper import available_models
+
+from voice_for_terminal.config import Config, ConfigError
+from voice_for_terminal.transcribe import (
+    CPU_COMPUTE_TYPE,
+    MLXTranscriber,
+    TranscriptionError,
+    WhisperTranscriber,
+    cuda_device_count,
+)
 
 
 logger = logging.getLogger(__name__)
 
 FASTER_WHISPER = "faster-whisper"
+MLX = "mlx"
+MLX_MODEL = "mlx-community/whisper-large-v3-turbo"
 GPU_MODEL = "large-v3-turbo"
 # Default for the processor. The Intel Mac default is still to be measured (small or base).
 CPU_MODEL = "small"
@@ -25,6 +36,7 @@ class Facts:
     system: str  # platform.system(): "Linux", "Darwin" or "Windows"
     machine: str  # "arm64" or "x86_64"
     nvidia_gpu: bool = False
+    macos_major: int = 0
 
 
 @dataclass(frozen=True)
@@ -47,10 +59,12 @@ def detect_facts() -> Facts:
     system = platform.system()
     machine = platform.machine().lower()
     machine = {"aarch64": "arm64", "amd64": "x86_64"}.get(machine, machine)
+    major = platform.mac_ver()[0].split(".")[0] if system == "Darwin" else ""
     return Facts(
         system=system,
         machine=machine,
         nvidia_gpu=system != "Darwin" and cuda_device_count() > 0,
+        macos_major=int(major) if major.isdecimal() else 0,
     )
 
 
@@ -68,7 +82,17 @@ def choose_engine(
     the automatic choice on faster-whisper.
     """
     model = model.strip()
-    # Ticket #22 adds the MLX engine for Apple Silicon here.
+    supports_mlx = facts.system == "Darwin" and facts.machine == "arm64" and facts.macos_major >= 14
+    if engine == MLX or (engine == "auto" and supports_mlx and device == "auto"):
+        if not supports_mlx:
+            raise ConfigError("MLX requires Apple Silicon and macOS 14 or newer")
+        if device != "auto":
+            raise ConfigError('MLX requires device = "auto". Use faster-whisper for CPU or CUDA.')
+        reason = "engine set in config" if engine == MLX else "Apple Silicon with macOS 14 or newer"
+        if model in {"", "turbo", GPU_MODEL}:
+            model = MLX_MODEL
+        return EngineChoice(MLX, model, "gpu", "float16", reason)
+
     if device != "auto":
         reason = "device set in config"
     elif facts.nvidia_gpu:
@@ -83,9 +107,22 @@ def choose_engine(
     return EngineChoice(FASTER_WHISPER, model or default_model, device, compute_type, reason)
 
 
+def _faster_whisper_model(model: str) -> str:
+    """The configured model if faster-whisper can load it, else the CPU default.
+
+    An MLX repository ID or MLX model directory must never reach faster-whisper.
+    """
+    model = model.strip()
+    if model and (model in available_models() or (Path(model) / "model.bin").is_file()):
+        return model
+    if model:
+        logger.warning("Model %s is not a faster-whisper model; using %s instead.", model, CPU_MODEL)
+    return CPU_MODEL
+
+
 def load_transcriber(
     config: Config, facts: Facts | None = None
-) -> tuple[WhisperTranscriber, EngineChoice]:
+) -> tuple[WhisperTranscriber | MLXTranscriber, EngineChoice]:
     """Choose the engine for this computer, log the choice and load its model."""
     choice = choose_engine(
         facts if facts is not None else detect_facts(),
@@ -94,6 +131,25 @@ def load_transcriber(
         device=config.device,
         compute_type=config.compute_type,
     )
+    if choice.engine == MLX:
+        try:
+            mlx = MLXTranscriber(choice.model, language=config.language, initial_prompt=config.initial_prompt)
+        except TranscriptionError as exc:
+            if config.engine != "auto":
+                raise
+            logger.warning("%s. Falling back to faster-whisper on CPU.", exc)
+            choice = EngineChoice(
+                FASTER_WHISPER,
+                _faster_whisper_model(config.model),
+                "cpu",
+                CPU_COMPUTE_TYPE,
+                "MLX failed to load",
+            )
+        else:
+            choice = replace(choice, device=mlx.device)
+            logger.info("Speech engine: %s", choice.describe())
+            return mlx, choice
+
     logger.info("Speech engine: %s", choice.describe())
     transcriber = WhisperTranscriber(
         model_path=choice.model,

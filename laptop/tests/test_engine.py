@@ -3,23 +3,30 @@
 from __future__ import annotations
 
 import gc
+import io
 import logging
+import sys
 from types import SimpleNamespace
+import wave
 
 import faster_whisper
+import numpy as np
 import pytest
 
-from voice_for_terminal.config import Config
+from voice_for_terminal.config import Config, ConfigError
 from voice_for_terminal.engine import EngineChoice, Facts, choose_engine, load_transcriber
+from voice_for_terminal.speed import SAMPLE_CLIP
+from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 
 
-APPLE_SILICON = Facts("Darwin", "arm64")
-INTEL_MAC = Facts("Darwin", "x86_64")
+APPLE_SILICON = Facts("Darwin", "arm64", macos_major=14)
+INTEL_MAC = Facts("Darwin", "x86_64", macos_major=15)
 LINUX_NVIDIA = Facts("Linux", "x86_64", nvidia_gpu=True)
 LINUX_CPU = Facts("Linux", "x86_64")
 WINDOWS_NVIDIA = Facts("Windows", "x86_64", nvidia_gpu=True)
 WINDOWS_CPU = Facts("Windows", "x86_64")
 
+MLX_TURBO = ("mlx", "mlx-community/whisper-large-v3-turbo", "gpu", "float16")
 CUDA_TURBO = ("faster-whisper", "large-v3-turbo", "cuda", "int8")
 CPU_SMALL = ("faster-whisper", "small", "cpu", "int8")
 
@@ -27,7 +34,14 @@ CPU_SMALL = ("faster-whisper", "small", "cpu", "int8")
 @pytest.mark.parametrize(
     ("facts", "overrides", "expected"),
     [
-        pytest.param(APPLE_SILICON, {}, CPU_SMALL, id="apple-silicon"),
+        pytest.param(APPLE_SILICON, {}, MLX_TURBO, id="apple-silicon"),
+        pytest.param(Facts("Darwin", "arm64", macos_major=13), {}, CPU_SMALL, id="ventura"),
+        pytest.param(APPLE_SILICON, {"engine": "mlx"}, MLX_TURBO, id="explicit-mlx"),
+        pytest.param(APPLE_SILICON, {"model": "large-v3-turbo"}, MLX_TURBO, id="large-v3-turbo-name"),
+        pytest.param(APPLE_SILICON, {"model": "turbo"}, MLX_TURBO, id="turbo-alias"),
+        pytest.param(
+            APPLE_SILICON, {"model": "/models/mlx"}, ("mlx", "/models/mlx", "gpu", "float16"), id="local-mlx"
+        ),
         pytest.param(INTEL_MAC, {}, CPU_SMALL, id="intel-mac"),
         # Same as before the automatic choice: large-v3-turbo on CUDA with int8.
         pytest.param(LINUX_NVIDIA, {}, CUDA_TURBO, id="linux-nvidia"),
@@ -279,3 +293,173 @@ def test_auto_cuda_non_oom_error_does_not_fall_back(monkeypatch: pytest.MonkeyPa
 
     with pytest.raises(TranscriptionError, match="libcublas"):
         load_transcriber(Config(), facts=LINUX_NVIDIA)
+
+
+@pytest.mark.parametrize("facts", [INTEL_MAC, Facts("Darwin", "arm64", macos_major=13), LINUX_CPU])
+def test_explicit_mlx_requires_a_supported_mac(facts: Facts) -> None:
+    with pytest.raises(ConfigError, match="Apple Silicon"):
+        choose_engine(facts, engine="mlx")
+
+
+def test_explicit_mlx_rejects_faster_whisper_device() -> None:
+    with pytest.raises(ConfigError, match="device"):
+        choose_engine(APPLE_SILICON, engine="mlx", device="cpu")
+
+
+@pytest.mark.parametrize("configured", ["", "tr"])
+def test_mlx_transcribes_clip_with_per_dictation_language(
+    monkeypatch: pytest.MonkeyPatch, configured: str
+) -> None:
+    loaded: list[tuple[str, str]] = []
+    languages: list[str | None] = []
+
+    def transcribe(audio, *, path_or_hf_repo, language, initial_prompt, condition_on_previous_text):
+        if language == "invalid":
+            raise ValueError("Unsupported language")
+        assert path_or_hf_repo == MLX_TURBO[1]
+        assert audio.ndim == 1 and audio.dtype == "float32"
+        assert initial_prompt == "GitHub"
+        assert not condition_on_previous_text
+        languages.append(language)
+        return {"text": "  merhaba GitHub "}
+
+    holder = SimpleNamespace(get_model=lambda path, dtype: loaded.append((path, dtype)))
+    core = SimpleNamespace(float16="fp16", cpu="cpu", default_device=lambda: "gpu")
+    monkeypatch.setitem(sys.modules, "mlx.core", core)
+    module = SimpleNamespace(ModelHolder=holder, transcribe=transcribe)
+    monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", module)
+    receiver, choice = load_transcriber(Config(language=configured, initial_prompt=" GitHub "), APPLE_SILICON)
+    assert choice.engine == "mlx"
+    assert loaded == [(MLX_TURBO[1], "fp16")]
+
+    clip = SAMPLE_CLIP.read_bytes()
+    for language in ("tr", "en", None):
+        assert receiver.transcribe(clip, language=language) == "merhaba GitHub"
+    assert languages == ["tr", "en", configured or None]
+    with pytest.raises(AudioDecodeError):
+        receiver.transcribe(b"")
+    with pytest.raises(TranscriptionError, match="Unsupported language"):
+        receiver.transcribe(clip, language="invalid")
+
+
+def test_only_automatic_mlx_falls_back_when_loading_fails(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setitem(sys.modules, "mlx.core", None)
+    loaded: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda model, **kw: loaded.append((model, kw)))
+
+    _, choice = load_transcriber(Config(), APPLE_SILICON)
+    assert choice.engine == "faster-whisper"
+    assert loaded == [("small", {"device": "cpu", "compute_type": "int8"})]
+    assert "Failed to load MLX" in caplog.text
+
+    with pytest.raises(TranscriptionError, match="Failed to load MLX"):
+        load_transcriber(Config(engine="mlx"), APPLE_SILICON)
+
+
+def _install_fake_mlx(monkeypatch: pytest.MonkeyPatch, calls: list[object]) -> None:
+    def transcribe(audio, **kwargs):
+        calls.append(audio)
+        return {"text": "invented text"}
+
+    core = SimpleNamespace(float16="fp16", cpu="cpu", default_device=lambda: "gpu")
+    monkeypatch.setitem(sys.modules, "mlx.core", core)
+    module = SimpleNamespace(ModelHolder=SimpleNamespace(get_model=lambda path, dtype: None), transcribe=transcribe)
+    monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", module)
+
+
+def test_mlx_silent_clip_gives_an_empty_transcript_and_pastes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_server import _request, running_server
+    from test_transcribe import _make_aac_m4a
+
+    calls: list[object] = []
+    _install_fake_mlx(monkeypatch, calls)
+    mlx, choice = load_transcriber(Config(), APPLE_SILICON)
+    assert choice.engine == "mlx"
+
+    headers = {"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"}
+    silence = _make_aac_m4a(np.zeros(16000 * 2, dtype=np.float32), 16000)
+    with running_server(transcribe_fn=mlx.transcribe) as (addr, _stub, pasted):
+        status, payload = _request(addr, "POST", "/dictate", body=silence, headers=headers)
+        assert (status, payload["text"]) == (200, "")
+        assert pasted == []
+        assert calls == []
+
+        status, _payload = _request(addr, "POST", "/dictate", body=SAMPLE_CLIP.read_bytes(), headers=headers)
+        assert status == 200
+        assert pasted == ["invented text"]
+        assert len(calls) == 1
+
+
+def test_mlx_gets_the_clip_without_its_long_silences(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[np.ndarray] = []
+    _install_fake_mlx(monkeypatch, calls)
+    receiver, _choice = load_transcriber(Config(), APPLE_SILICON)
+    with wave.open(str(SAMPLE_CLIP), "rb") as sample:
+        params = sample.getparams()
+        speech = sample.readframes(params.nframes)
+    silence = bytes(params.framerate * params.sampwidth * 10)
+    clip = io.BytesIO()
+    with wave.open(clip, "wb") as out:
+        out.setparams(params)
+        out.writeframes(silence + speech + silence + speech + silence)
+
+    assert receiver.transcribe(clip.getvalue()) == "invented text"
+
+    [audio] = calls
+    # Both spoken parts are kept, and the 30 seconds of silence around them are gone.
+    assert params.nframes < audio.size < 2 * params.nframes + 2 * params.framerate
+
+
+@pytest.mark.parametrize("compute_type", ["float16", "int8_float16"])
+def test_mlx_fallback_ignores_a_gpu_only_compute_type(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes, compute_type: str
+) -> None:
+    fake = _OomModels()
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    monkeypatch.setitem(sys.modules, "mlx.core", None)
+
+    transcriber, choice = load_transcriber(Config(compute_type=compute_type), APPLE_SILICON)
+
+    assert choice.compute_type == "int8"
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.loads == [("small", "cpu")]
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        ("", "small"),
+        ("mlx-community/whisper-large-v3-turbo", "small"),
+        ("/models/mlx", "small"),
+        ("large-v3-turbo", "large-v3-turbo"),
+        ("medium", "medium"),
+    ],
+)
+def test_mlx_fallback_always_gets_a_faster_whisper_model(
+    monkeypatch: pytest.MonkeyPatch, configured: str, expected: str
+) -> None:
+    monkeypatch.setitem(sys.modules, "mlx.core", None)
+    loaded: list[str] = []
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda model, **kw: loaded.append(model))
+
+    _, choice = load_transcriber(Config(model=configured), APPLE_SILICON)
+
+    assert choice.engine == "faster-whisper"
+    assert loaded == [expected]
+
+
+def test_mlx_fallback_keeps_a_local_ctranslate2_directory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    (tmp_path / "model.bin").write_bytes(b"")
+    monkeypatch.setitem(sys.modules, "mlx.core", None)
+    loaded: list[str] = []
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda model, **kw: loaded.append(model))
+
+    load_transcriber(Config(model=str(tmp_path)), APPLE_SILICON)
+
+    assert loaded == [str(tmp_path)]
