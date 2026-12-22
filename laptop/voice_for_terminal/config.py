@@ -40,6 +40,7 @@ class Config:
     ntfy_topic_url: str = ""
     ntfy_token: str = ""
     ntfy_click_url: str = DEFAULT_NTFY_CLICK_URL
+    start_dictation_shortcut: str = ""
     config_path: Path = DEFAULT_CONFIG_PATH
 
     @property
@@ -156,6 +157,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         ntfy_topic_url=str(_require_type(raw, "ntfy_topic_url", str, "")),
         ntfy_token=str(_require_type(raw, "ntfy_token", str, "")),
         ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, DEFAULT_NTFY_CLICK_URL)),
+        start_dictation_shortcut=str(_require_type(raw, "start_dictation_shortcut", str, "")),
         config_path=path,
     )
 

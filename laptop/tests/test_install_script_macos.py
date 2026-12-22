@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pty
 import shutil
 import stat
 import subprocess
@@ -909,3 +910,71 @@ def test_linux_install_summary_documents_both_uninstall_flags(tmp_path: Path) ->
     assert res.returncode == 0, res.stderr
     assert "install.sh --uninstall " in res.stdout
     assert "install.sh --uninstall --purge" in res.stdout
+
+
+def _run_with_terminal(h: MacHarness, typed: str) -> subprocess.CompletedProcess[str]:
+    """Run install.sh with a terminal on stdin; `typed` is what the person types."""
+    master, slave = pty.openpty()
+    try:
+        os.write(master, typed.encode())
+        return subprocess.run(
+            [str(h.bin_dir / "bash"), str(INSTALL_SCRIPT)],
+            text=True,
+            capture_output=True,
+            env=h.env(),
+            stdin=slave,
+            start_new_session=True,
+            timeout=60,
+        )
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def _shortcut(h: MacHarness) -> str:
+    return load_config(h.config_dir / "config.toml").start_dictation_shortcut
+
+
+def test_noninteractive_install_saves_the_default_start_dictation_shortcut(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == "ctrl+alt+v"
+    assert 'start_dictation_shortcut = "ctrl+alt+v"' in (h.config_dir / "config.toml").read_text(encoding="utf-8")
+    assert "no terminal to ask on, so using the default" in res.stdout
+    assert "ntfy_topic_url" in res.stdout + res.stderr
+
+
+def test_interactive_install_offers_five_choices_plus_skip_and_saves_the_pick(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    res = _run_with_terminal(h, "2\n")
+    assert res.returncode == 0, res.stderr
+    menu = [line for line in res.stdout.splitlines() if line.lstrip()[:2] in {f"{n})" for n in range(1, 6)}]
+    assert len(menu) == 5
+    assert "(default)" in menu[0] and "Ctrl+Option+V" in menu[0]
+    assert "s) Skip" in res.stdout
+    assert _shortcut(h) == "ctrl+alt+d"
+
+
+@pytest.mark.parametrize(("typed", "saved"), [("\n", "ctrl+alt+v"), ("s\n", ""), ("9\nx\n5\n", "cmd+ctrl+v")])
+def test_interactive_install_default_skip_and_retry(tmp_path: Path, typed: str, saved: str) -> None:
+    h = _mac(tmp_path)
+    res = _run_with_terminal(h, typed)
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == saved
+
+
+@pytest.mark.parametrize("existing", ['start_dictation_shortcut = "cmd+ctrl+v"', 'start_dictation_shortcut = ""'])
+def test_upgrade_keeps_the_saved_start_dictation_choice(tmp_path: Path, existing: str) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    config_file = h.config_dir / "config.toml"
+    text = config_file.read_text(encoding="utf-8").replace('start_dictation_shortcut = "ctrl+alt+v"', existing)
+    config_file.write_text(text, encoding="utf-8")
+
+    res = _run_with_terminal(h, "2\n")
+
+    assert res.returncode == 0, res.stderr
+    assert config_file.read_text(encoding="utf-8") == text
+    assert "keeping the choice saved" in res.stdout
+    assert "Ctrl+Option+V" not in res.stdout
