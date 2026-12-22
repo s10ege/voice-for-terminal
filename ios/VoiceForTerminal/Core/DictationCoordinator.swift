@@ -182,6 +182,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     private func startRecording(requestPermissionIfNeeded: Bool) async throws {
+        pruneUnsentClips()
         guard !isStarting, !isRecording, !isUploading else { return }
 
         guard settingsStore.isConfigured else {
@@ -264,18 +265,14 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func retryUnsentClip(_ clip: UnsentClip) async {
+        pruneUnsentClips()
         guard !isStarting, !isRecording, !isUploading,
               settingsStore.unsentClips.contains(where: { $0.id == clip.id })
         else { return }
-        let fileURL = settingsStore.fileURL(for: clip)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            removeUnsentClip(clip)
-            return
-        }
         beginUploadBackgroundTask()
         defer { endUploadBackgroundTask() }
         await uploadFile(
-            fileURL,
+            settingsStore.fileURL(for: clip),
             language: clip.language,
             startedAt: Date(),
             audioDuration: nil,
@@ -303,7 +300,7 @@ final class DictationCoordinator: ObservableObject {
                 removeUnsentClip(clip)
             }
         }
-        unsentClips = settingsStore.unsentClips
+        publishUnsentClips()
     }
 
     private func handleAutoStop(reason: SilenceDetector.StopReason) async {
@@ -336,13 +333,12 @@ final class DictationCoordinator: ObservableObject {
         // The clip is on the Unsent Clip list before the request starts, so a relaunch mid-upload
         // still finds it, and nothing a later upload does can replace it.
         saveUnsentClip(fileURL, language: language)
-        uploadingClipID = fileURL.lastPathComponent
-        defer { uploadingClipID = nil }
 
         let endpoints = settingsStore.receiverEndpoints
         guard !endpoints.isEmpty else {
             let message = DictationClientError.invalidBaseURL.localizedDescription
             lastStatusMessage = message
+            pruneUnsentClips()
             if updateLiveActivity {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
             }
@@ -351,6 +347,7 @@ final class DictationCoordinator: ObservableObject {
 
         let token = settingsStore.loadToken()
         isUploading = true
+        uploadingClipID = fileURL.lastPathComponent
 
         let request = Task {
             try await client.uploadRecording(
@@ -362,7 +359,6 @@ final class DictationCoordinator: ObservableObject {
             )
         }
         uploadTask = request
-        defer { uploadTask = nil }
 
         if updateLiveActivity {
             await liveActivityManager.updateUploading(startedAt: startedAt)
@@ -372,18 +368,33 @@ final class DictationCoordinator: ObservableObject {
             let transcript = try await request.value
             removeUnsentClip(fileName: fileURL.lastPathComponent)
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
-            // Clear before ending the Live Activity so the UI never shows "Sending" next to the result.
-            isUploading = false
+            finishUpload()
             if updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
         } catch {
             let message = error.localizedDescription
             lastStatusMessage = message
-            isUploading = false
+            finishUpload()
             if updateLiveActivity {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
             }
+        }
+    }
+
+    /// Runs before the Live Activity ends: the UI never shows "Sending" next to the result, and a
+    /// new upload may start while that end is still pending.
+    private func finishUpload() {
+        isUploading = false
+        uploadingClipID = nil
+        uploadTask = nil
+        pruneUnsentClips()
+    }
+
+    /// A new recording is listed only once its first upload fails; a clip being retried stays listed.
+    private func publishUnsentClips() {
+        unsentClips = settingsStore.unsentClips.filter { clip in
+            clip.id != uploadingClipID || unsentClips.contains(clip)
         }
     }
 
@@ -394,7 +405,6 @@ final class DictationCoordinator: ObservableObject {
             clips.append(UnsentClip(fileName: fileURL.lastPathComponent, language: language, savedAt: now()))
             settingsStore.unsentClips = clips
         }
-        unsentClips = settingsStore.unsentClips
     }
 
     private func removeUnsentClip(_ clip: UnsentClip) {
@@ -403,7 +413,7 @@ final class DictationCoordinator: ObservableObject {
 
     private func removeUnsentClip(fileName: String) {
         settingsStore.unsentClips.removeAll { $0.fileName == fileName }
-        unsentClips = settingsStore.unsentClips
+        publishUnsentClips()
     }
 
     private func setRecordingActive(_ active: Bool) {

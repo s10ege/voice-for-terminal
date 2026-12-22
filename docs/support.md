@@ -28,7 +28,7 @@
 
 ### Upload failed or timed out
 - /voice for terminal never auto-resends a failed recording so text is not pasted twice.
-- Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted. Starting a new dictation never replaces an earlier unsent recording.
+- Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs. Starting a new dictation never replaces an earlier unsent recording.
 - Once your receiver is reachable again, open /voice for terminal and tap **Send Again** (or **Discard Clip**) on each recording under **Unsent Clips**.
 
 ## Reporting a Bug or Requesting Help

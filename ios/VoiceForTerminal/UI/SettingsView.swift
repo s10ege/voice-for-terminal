@@ -219,7 +219,7 @@ struct SettingsView: View {
 
                 if !coordinator.unsentClips.isEmpty {
                     Section("Unsent Clips") {
-                        Text("Clips that could not be sent are kept for up to 1 hour, even if you close the app, then deleted.")
+                        Text("Clips that could not be sent are kept for up to 1 hour, even if you close the app, then deleted the next time the app runs.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
 

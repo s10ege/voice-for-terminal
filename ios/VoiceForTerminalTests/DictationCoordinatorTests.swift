@@ -85,6 +85,7 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
     var areActivitiesEnabled: Bool = true
     var startError: Error?
     var onStartListening: (@MainActor () async throws -> Void)?
+    var onFinishFailed: (@MainActor () async -> Void)?
 
     private(set) var startListeningCount = 0
     private(set) var updateUploadingCount = 0
@@ -116,6 +117,9 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
     func finishFailed(startedAt: Date, message: String) async {
         finishFailedCount += 1
         lastFailedMessage = message
+        if let onFinishFailed {
+            await onFinishFailed()
+        }
     }
 
     func endImmediately() async {
@@ -797,6 +801,192 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertTrue(lateLaunch.unsentClips.isEmpty)
         XCTAssertTrue(lateStore.unsentClips.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: clipURL.path))
+    }
+
+    @MainActor
+    func testExpiredUnsentClipIsDeletedInsteadOfSentOnRetry() async throws {
+        let store = makeSettingsStore(language: .auto)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let transport = CoordinatorMockHTTPTransport(defaultHandler: { _ in (Data(), failResponse) })
+        let clock = TestClock(Date(timeIntervalSince1970: 1_000_000))
+        let clipURL = tempDir.appendingPathComponent("clip.m4a")
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager(),
+            now: { clock.date }
+        )
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(coordinator.unsentClips.count, 1)
+
+        clock.advance(by: 60 * 60)
+        await coordinator.retryUnsentClip(coordinator.unsentClips[0])
+
+        XCTAssertEqual(transport.requestCount, 1)
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertTrue(store.unsentClips.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clipURL.path))
+    }
+
+    @MainActor
+    func testStartingADictationDeletesExpiredUnsentClip() async throws {
+        let store = makeSettingsStore(language: .auto)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let transport = CoordinatorMockHTTPTransport(defaultHandler: { _ in (Data(), failResponse) })
+        let clock = TestClock(Date(timeIntervalSince1970: 1_000_000))
+        let olderClipURL = tempDir.appendingPathComponent("older.m4a")
+        let recorder = CoordinatorTestRecorder(fileURL: olderClipURL)
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: recorder,
+            liveActivityManager: CoordinatorTestLiveActivityManager(),
+            now: { clock.date }
+        )
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: olderClipURL.path))
+
+        clock.advance(by: 60 * 60)
+        recorder.nextFileURL = tempDir.appendingPathComponent("newer.m4a")
+        try await coordinator.startRecording()
+
+        XCTAssertTrue(coordinator.isRecording)
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertTrue(store.unsentClips.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: olderClipURL.path))
+        await coordinator.stopAndUpload()
+    }
+
+    @MainActor
+    func testRetryThatFailsAfterTheHourDeletesTheClip() async throws {
+        let store = makeSettingsStore(language: .auto)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let clock = TestClock(Date(timeIntervalSince1970: 1_000_000))
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(), failResponse) },
+            { _ in
+                clock.advance(by: 60)
+                return (Data(), failResponse)
+            },
+        ])
+        let clipURL = tempDir.appendingPathComponent("clip.m4a")
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager(),
+            now: { clock.date }
+        )
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+
+        clock.advance(by: 59 * 60)
+        await coordinator.retryUnsentClip(coordinator.unsentClips[0])
+
+        XCTAssertEqual(transport.requestCount, 2)
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertTrue(store.unsentClips.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clipURL.path))
+    }
+
+    @MainActor
+    func testNewRecordingIsListedOnlyAfterItsUploadFailsAndStaysListedDuringRetry() async throws {
+        let store = makeSettingsStore(language: .auto)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let firstGate = UploadGate()
+        let retryGate = UploadGate()
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in
+                await firstGate.wait()
+                return (Data(), failResponse)
+            },
+            { _ in
+                await retryGate.wait()
+                return (Data(#"{"text":"hello"}"#.utf8), okResponse)
+            },
+        ])
+        let clipURL = tempDir.appendingPathComponent("clip.m4a")
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: clipURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        try await coordinator.startRecording()
+        let upload = Task { @MainActor in await coordinator.stopAndUpload() }
+        await waitUntil { coordinator.isUploading }
+        coordinator.pruneUnsentClips()
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertEqual(store.unsentClips.map(\.fileName), ["clip.m4a"])
+
+        firstGate.open()
+        await upload.value
+        XCTAssertEqual(coordinator.unsentClips.map(\.fileName), ["clip.m4a"])
+
+        let clip = coordinator.unsentClips[0]
+        let retry = Task { @MainActor in await coordinator.retryUnsentClip(clip) }
+        await waitUntil { coordinator.isUploading }
+        coordinator.pruneUnsentClips()
+        XCTAssertEqual(coordinator.unsentClips.map(\.fileName), ["clip.m4a"])
+        XCTAssertEqual(coordinator.uploadingClipID, clip.id)
+
+        retryGate.open()
+        await retry.value
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertNil(coordinator.uploadingClipID)
+    }
+
+    @MainActor
+    func testRetryStaysProtectedWhenAnEarlierLiveActivityEndsLate() async throws {
+        let store = makeSettingsStore(language: .auto)
+        let failResponse = makeHTTPResponse(statusCode: 503)
+        let retryGate = UploadGate()
+        let transport = CoordinatorMockHTTPTransport(handlers: [
+            { _ in (Data(), failResponse) },
+            { _ in (Data(), failResponse) },
+            { _ in
+                await retryGate.wait()
+                return (Data(), failResponse)
+            },
+        ])
+        let olderClipURL = tempDir.appendingPathComponent("older.m4a")
+        let recorder = CoordinatorTestRecorder(fileURL: olderClipURL)
+        let liveActivity = CoordinatorTestLiveActivityManager()
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: recorder,
+            liveActivityManager: liveActivity
+        )
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        let older = coordinator.unsentClips[0]
+
+        let liveActivityGate = UploadGate()
+        liveActivity.onFinishFailed = { await liveActivityGate.wait() }
+        recorder.nextFileURL = tempDir.appendingPathComponent("newer.m4a")
+        try await coordinator.startRecording()
+        let newerUpload = Task { @MainActor in await coordinator.stopAndUpload() }
+        await waitUntil { liveActivity.finishFailedCount == 2 }
+        XCTAssertNil(coordinator.uploadingClipID)
+
+        let retry = Task { @MainActor in await coordinator.retryUnsentClip(older) }
+        await waitUntil { coordinator.isUploading }
+        liveActivityGate.open()
+        await newerUpload.value
+
+        XCTAssertEqual(coordinator.uploadingClipID, older.id)
+        coordinator.discardUnsentClip(older)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: olderClipURL.path))
+
+        retryGate.open()
+        await retry.value
+        XCTAssertEqual(coordinator.unsentClips.map(\.fileName), ["older.m4a", "newer.m4a"])
     }
 
     // MARK: - Idle timer & recording lifecycle
