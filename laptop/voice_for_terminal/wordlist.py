@@ -32,9 +32,10 @@ PROMPT_BUDGET_CHARS = 400
 MAX_TERM_CHARS = 64
 _SECTION_HEADER = re.compile(r"^\[([^\]]*)\]$")
 # A path written in a window title, only where a word starts: C:\code\app on Windows, else ~, ~/code/app
-# or /home/me/app. Group 1 runs on to the next character that ends a path.
-_PATH_START = r"[A-Za-z]:[\\/](?=[^\s\\/])" if sys.platform == "win32" else r"~(?=[\s/:]|$)|/(?=[^\s/])"
-_TITLE_PATH = re.compile(rf"""(?<![^\s:;"'<>|])(?=((?:{_PATH_START})[^:;"'<>|]*))""")
+# or /home/me/app. Group 1 is the rest of the title; the path in it ends at one of the _PATH_CUT matches.
+_PATH_START = r"[A-Za-z]:[\\/](?=[^\s\\/])" if sys.platform == "win32" else r"~(?=[\s/:)\]]|$)|/(?=[^\s/])"
+_TITLE_PATH = re.compile(rf"""(?<![^\s:;"'<>|(\[])(?=((?:{_PATH_START}).*))""")
+_PATH_CUT = re.compile(r"""(\s+|[:;"'<>|)\]])""")
 # Programs whose visible shell runs outside the window's process tree. tmux names its client "tmux: client".
 _DETACHED_SHELL_PROGRAM = re.compile(
     r"(?:tmux|tmate|screen|zellij|herdr|byobu|abduco|dtach|ssh|autossh|plink|mosh|mosh-client|et)"
@@ -138,20 +139,20 @@ def find_project_file(directory: Path) -> Path | None:
 
 
 def _title_directories(title: str) -> list[Path]:
-    """The existing directories written in `title`; folder names may contain spaces."""
+    """The directories that the paths in `title` name; a path to a file names its directory.
+
+    Names may contain spaces and brackets, so each path is cut at every place it could end and the
+    longest existing one wins. When a longer piece of it exists than any cut (`/code/app two` in
+    `/code/app two/gone.py`), the title names something missing and no shorter cut is used.
+    """
     found: list[Path] = []
     for match in _TITLE_PATH.finditer(title):
-        words = re.split(r"(\s+)", match.group(1).rstrip())
-        for end in range(len(words), 0, -2):
-            path = Path(os.path.expanduser("".join(words[:end])))
-            try:
-                if not path.is_dir():
-                    continue
-            except OSError:
-                continue
-            if path not in found:
-                found.append(path)
-            break
+        pieces = _PATH_CUT.split(match.group(1))
+        cuts = {Path(os.path.expanduser("".join(pieces[:end]))) for end in range(1, len(pieces) + 1, 2)}
+        existing = [path for path in cuts.union(*(cut.parents for cut in cuts)) if os.path.exists(path)]
+        longest = max(existing, key=lambda path: len(str(path)), default=None)
+        if longest in cuts:
+            found.append(longest.parent if longest.is_file() else longest)
     return found
 
 
@@ -164,10 +165,11 @@ def detect_project_file(
 
     A path in the window title (terminals show their working directory there) is the most
     specific evidence; without one, the working directories of the programs in the window are
-    used. Every directory must lead to the same project file: no window, no project file, or
-    two different project files all mean None, never a guess. Neither source is trusted when
-    the window runs a terminal multiplexer or ssh, whose visible shell is not in the window's
-    process tree, or when the processes cannot be listed to rule that out.
+    used. Every directory must lead to the same project file, and where working directories are
+    known, one of them must lead to the title's project too: anything else means None, never a
+    guess. Neither source is trusted when the window runs a terminal multiplexer or ssh, whose
+    visible shell is not in the window's process tree, or when the processes cannot be listed to
+    rule that out.
     """
     if window is None:
         logger.info("No focused window; using the global word list only")
@@ -176,13 +178,14 @@ def detect_project_file(
     if not processes.names or any(_DETACHED_SHELL_PROGRAM.fullmatch(name) for name in processes.names):
         logger.info("Active project hidden by a multiplexer, ssh or unknown processes; using the global word list only")
         return None
-    directories = _title_directories(window.title) or processes.cwds
-    files = {directory and find_project_file(directory) for directory in directories}
-    if len(files) != 1 or None in files:
+    cwd_files = {cwd and find_project_file(cwd) for cwd in processes.cwds}
+    title_files = {find_project_file(directory) for directory in _title_directories(window.title)}
+    files = title_files or cwd_files
+    if len(files) != 1 or None in files or (cwd_files and not files <= cwd_files):
         logger.info(
-            "Active project unclear (%d directories, %d project files); using the global word list only",
-            len(directories),
-            len(files - {None}),
+            "Active project unclear (%d project files from the title, %d from programs); using the global word list only",
+            len(title_files - {None}),
+            len(cwd_files - {None}),
         )
         return None
     return files.pop()
@@ -311,13 +314,11 @@ class WordLists:
         *,
         focused_window: Callable[[], FocusedWindow | None] = focused_window,
         window_processes: Callable[[int], WindowProcesses] = window_processes,
-        budget: int = PROMPT_BUDGET_CHARS,
     ) -> None:
         self._global_path = global_path
         self._base_prompt = base_prompt
         self._focused_window = focused_window
         self._window_processes = window_processes
-        self._budget = budget
 
     def prompt(self) -> str:
         """The prompt for a Dictation that starts now. Never raises."""
@@ -330,9 +331,4 @@ class WordLists:
                     logger.info("Applied project word list %s", project_file)
         except Exception:
             logger.exception("Project detection failed; using the global word list only")
-        return build_prompt(
-            self._base_prompt,
-            project_terms,
-            read_word_list(self._global_path),
-            budget=self._budget,
-        )
+        return build_prompt(self._base_prompt, project_terms, read_word_list(self._global_path))

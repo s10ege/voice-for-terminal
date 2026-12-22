@@ -344,16 +344,17 @@ When a Dictation arrives, the Receiver looks at the window that has the focus, f
 
 How the directory is found:
 
-- **Hyprland**: a path in the window title, or else the working directories of the shells and programs running in the window.
-- **Windows**: a full path in the window title, such as `C:\code\app`.
-- **macOS**: a path in the window title, such as `~/code/app`. This uses the same Accessibility access as pasting.
+- **Hyprland**: a path in the window title that matches the working directory of a shell or program running in the window. Without a path in the title, those working directories alone.
+- **Windows**: a full path to a folder or file in the window title, such as `C:\code\app`.
+- **macOS**: a path to a folder or file in the window title, such as `~/code/app`. This uses the same Accessibility access as pasting.
 - **Other Linux desktops**: not detected, so only the global list is used.
 
 On Windows and macOS, set your terminal or shell to show the full path in the window title if it does not already. When the Receiver is unsure, it uses the global list only and never picks another project's list. It is unsure when:
 
 - there is no focused window, or its title or processes cannot be read (on macOS, also when Accessibility access is missing);
 - no directory is found, or it has no project file;
-- the shells and programs in the window are in different projects, or one of them is outside the project (some terminals run all their windows as one program, so this can be another window);
+- the window title names more than one project, or on Hyprland a project that no shell or program in the window is in;
+- the title has no path, and the shells and programs in the window are in different projects or one of them is outside the project (some terminals run all their windows as one program, so this can be another window);
 - the window runs a terminal multiplexer (tmux, screen, zellij, herdr and similar) or `ssh`, because the shell you see there runs somewhere else.
 
 The log says which project file was applied. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list.

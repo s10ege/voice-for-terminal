@@ -158,10 +158,17 @@ def test_detects_the_project_from_the_process_working_directory(workspace: Simpl
     assert found == workspace.app / PROJECT_FILE_NAME
 
 
-def test_title_path_wins_over_process_working_directories(workspace: SimpleNamespace) -> None:
+def test_title_path_picks_the_project_among_the_working_directories(workspace: SimpleNamespace) -> None:
     window = FocusedWindow(title=str(workspace.other), pid=42)
-    found = detect_project_file(window, window_processes=_in_window(workspace.app))
+    found = detect_project_file(window, window_processes=_in_window(workspace.app, workspace.bare, workspace.other))
     assert found == workspace.other / PROJECT_FILE_NAME
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_title_path_that_no_working_directory_confirms_is_unsure(workspace: SimpleNamespace, unreadable: bool) -> None:
+    window = FocusedWindow(title=f"git -C {workspace.other} log", pid=42)
+    processes = _in_window(None if unreadable else workspace.app)
+    assert detect_project_file(window, window_processes=processes) is None
 
 
 def test_title_path_to_a_directory_without_a_project_file_is_not_overruled(workspace: SimpleNamespace) -> None:
@@ -179,8 +186,35 @@ def test_title_path_with_spaces_is_not_cut_to_another_project(workspace: SimpleN
 
 
 @pytest.mark.parametrize(
+    ("folder", "title"),
+    [
+        ("other", "{}/main.py - Editor"),
+        ("other", "main.py ({}) - GVIM"),
+        ("other", "[{}] main.py"),
+        ("other", "'{}': vim src/main.py"),
+        ("app two", "{}/main.py - Editor"),
+        ("app (two)", "main.py ({}) - GVIM"),
+        ("app's", "{} - Editor"),
+    ],
+)
+def test_title_names_a_file_or_a_folder_with_punctuation(workspace: SimpleNamespace, folder: str, title: str) -> None:
+    project = workspace.root / folder
+    project.mkdir(exist_ok=True)
+    (project / PROJECT_FILE_NAME).write_text("term\n", encoding="utf-8")
+    (project / "main.py").touch()
+    found = detect_project_file(FocusedWindow(title.format(project), 1), window_processes=_in_window())
+    assert found == project / PROJECT_FILE_NAME
+
+
+def test_title_path_to_a_missing_file_is_not_cut_to_another_project(workspace: SimpleNamespace) -> None:
+    (workspace.root / "app two").mkdir()
+    window = FocusedWindow(title=f"{workspace.root / 'app two' / 'gone.py'} - Editor", pid=1)
+    assert detect_project_file(window, window_processes=_in_window()) is None
+
+
+@pytest.mark.parametrize(
     "title",
-    ["Claude Code / fix", "fix src/tmp handling", "app/home - Code", "~5 min left", "notes.txt~", "https://tmp"],
+    ["Claude Code / fix", "fix src/tmp handling", "app/home - Code", "~5 min left", "notes.txt~", "https://tmp", "~/a/app", "/clear"],
 )
 def test_slashes_and_tildes_that_are_not_paths_do_not_hide_the_project(workspace: SimpleNamespace, title: str) -> None:
     found = detect_project_file(FocusedWindow(title, 1), window_processes=_in_window(workspace.app))
@@ -193,7 +227,7 @@ def test_home_paths_in_a_title(
     workspace: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, title: str, project: str | None
 ) -> None:
     monkeypatch.setenv("HOME", str(workspace.root))
-    found = detect_project_file(FocusedWindow(title, 1), window_processes=_in_window(workspace.app))
+    found = detect_project_file(FocusedWindow(title, 1), window_processes=_in_window(workspace.app, workspace.other))
     assert found == (project and workspace.root / project / PROJECT_FILE_NAME)
 
 
