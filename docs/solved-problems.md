@@ -1,0 +1,41 @@
+# Solved problems
+
+Problems already fixed that could come back somewhere else. Terms are in [GLOSSARY.md](../GLOSSARY.md). Each entry has at most five lines: what went wrong, the cause, the fix, and what stops it coming back.
+
+## A rejected request lost its error
+- Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
+- Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.
+- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73). After a reply with the body unread, the Receiver now ends its side and reads until the client closes, for at most 1 second.
+- Stops it: `VoiceForTerminalHandler.finish` in `laptop/voice_for_terminal/server.py`; tests `test_rejection_reaches_a_client_that_is_still_uploading` (HTTP) and `..._over_https`.
+
+## Overlapping Dictations lost a Transcript
+- Went wrong: two Dictations finishing together pasted the second Transcript twice and never the first.
+- Cause: the clipboard write and the paste keystroke of one request ran while another request wrote the clipboard.
+- Fix: [#71](https://github.com/s10ege/voice-for-terminal/pull/71). One lock covers the copy and the keystroke on every platform.
+- Stops it: `_paste_lock` in `laptop/voice_for_terminal/paste.py`; tests `test_concurrent_wayland_pastes_are_serialized`, `test_macos_concurrent_dictations_do_not_interleave`, `test_overlapping_dictations_each_reach_the_wayland_paste_once`.
+
+## Automatic GPU mode failed when the GPU ran out of memory
+- Went wrong: a Dictation failed with 503 on a computer whose GPU was too small for the model.
+- Cause: automatic mode picked the GPU and never retried elsewhere.
+- Fix: [#72](https://github.com/s10ege/voice-for-terminal/pull/72). In automatic mode only, an out-of-memory error while loading or transcribing frees the GPU model and retries the Clip once on the CPU; a pinned `device = "cuda"` still fails.
+- Stops it: the `test_auto_cuda_*` and `test_explicit_cuda_*` tests in `laptop/tests/test_engine.py`.
+
+## install.sh said "ready" while the new service was broken
+- Went wrong: the installer reported success although the restarted service had failed to start.
+- Cause: it trusted `/health`, which an older Receiver still holding the port kept answering.
+- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73). The installer now requires the service itself to be running without restarts, and otherwise fails with a hint and the log command.
+- Stops it: `test_health_check_rejects_stale_receiver_answering_while_service_crash_loops` and `test_install_rejects_stale_receiver_while_restarted_service_is_still_loading` in `laptop/tests/test_install_script.py`.
+
+## Limits for connections on the same-Wi-Fi Receiver
+- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, and closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`; a slow upload that keeps sending is untouched.
+- Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80).
+- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`).
+
+## iOS async tests flaked on a cold Simulator
+- Went wrong: auto-stop unit tests failed on CI only when the Simulator started cold.
+- Cause: they waited 2 seconds for work on the main actor, which a cold start can stall for longer.
+- Fix: [#66](https://github.com/s10ege/voice-for-terminal/pull/66). Those waits are now 30 seconds; they return as soon as the condition holds.
+- Stops it: nothing yet; `SampleClipAudioRecorderTests` still waits 2 seconds on an auto-stop. Ticket: [#87](https://github.com/s10ege/voice-for-terminal/issues/87).
+
+## Pull request text can pick up log lines
+- The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
