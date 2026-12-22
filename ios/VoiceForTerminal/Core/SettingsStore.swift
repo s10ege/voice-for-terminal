@@ -1,6 +1,6 @@
 import Foundation
 
-enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
+enum DictationLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
     case auto
     case turkish = "tr"
     case english = "en"
@@ -31,8 +31,24 @@ enum DictationLanguage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// A recording kept because it was not sent yet: its file name, the language chosen when it was
+/// recorded, and when it was saved (an Unsent Clip is deleted one hour after that).
+struct UnsentClip: Codable, Equatable, Identifiable, Sendable {
+    static let lifetime: TimeInterval = 60 * 60
+
+    let fileName: String
+    let language: DictationLanguage
+    let savedAt: Date
+
+    var id: String { fileName }
+
+    func isExpired(at now: Date) -> Bool {
+        now.timeIntervalSince(savedAt) >= Self.lifetime
+    }
+}
+
 /// Persists the Tailscale base URL, the paired same-Wi-Fi receiver, language choice, and
-/// pending-recording file name and language in UserDefaults and the bearer token in Keychain
+/// the Unsent Clips (file name, language, save time) in UserDefaults and the bearer token in Keychain
 /// (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
@@ -40,6 +56,7 @@ final class SettingsStore: @unchecked Sendable {
         static let localHost = "voice-for-terminal.localHost"
         static let localPort = "voice-for-terminal.localPort"
         static let localFingerprint = "voice-for-terminal.localFingerprint"
+        static let unsentClips = "voice-for-terminal.unsentClips"
         static let pendingRecordingFileName = "voice-for-terminal.pendingRecordingFileName"
         static let language = "voice-for-terminal.language"
         static let pendingRecordingLanguage = "voice-for-terminal.pendingRecordingLanguage"
@@ -113,26 +130,57 @@ final class SettingsStore: @unchecked Sendable {
         set { storeLanguage(newValue, forKey: Keys.language) }
     }
 
-    var pendingRecordingLanguage: DictationLanguage {
-        get { storedLanguage(forKey: Keys.pendingRecordingLanguage) }
-        set { storeLanguage(newValue, forKey: Keys.pendingRecordingLanguage) }
-    }
-
-    var pendingRecordingURL: URL? {
+    /// Every Unsent Clip, oldest first. A clip saved by a version that kept only one is migrated on first read.
+    var unsentClips: [UnsentClip] {
         get {
-            guard let fileName = userDefaults.string(forKey: Keys.pendingRecordingFileName), !fileName.isEmpty else {
-                return nil
+            if let data = userDefaults.data(forKey: Keys.unsentClips),
+               let clips = Self.decodeUnsentClips(data) {
+                return clips
             }
-            return recordingsDirectory.appendingPathComponent(fileName)
+            guard let fileName = userDefaults.string(forKey: Keys.pendingRecordingFileName), !fileName.isEmpty else {
+                return []
+            }
+            let migrated = [UnsentClip(
+                fileName: fileName,
+                language: storedLanguage(forKey: Keys.pendingRecordingLanguage),
+                savedAt: Date()
+            )]
+            unsentClips = migrated
+            return migrated
         }
         set {
-            if let url = newValue {
-                userDefaults.set(url.lastPathComponent, forKey: Keys.pendingRecordingFileName)
-            } else {
-                userDefaults.removeObject(forKey: Keys.pendingRecordingFileName)
-                userDefaults.removeObject(forKey: Keys.pendingRecordingLanguage)
+            userDefaults.removeObject(forKey: Keys.pendingRecordingFileName)
+            userDefaults.removeObject(forKey: Keys.pendingRecordingLanguage)
+            if let data = try? JSONEncoder().encode(newValue) {
+                userDefaults.set(data, forKey: Keys.unsentClips)
             }
         }
+    }
+
+    func fileURL(for clip: UnsentClip) -> URL {
+        recordingsDirectory.appendingPathComponent(clip.fileName)
+    }
+
+    /// Deletes dictation recordings left by an earlier launch that are not on the Unsent Clip list.
+    /// Call only at launch, before a recording can start: a recording in progress is not listed yet.
+    func removeUnlistedRecordings() {
+        if let data = userDefaults.data(forKey: Keys.unsentClips), Self.decodeUnsentClips(data) == nil {
+            return
+        }
+        let listed = Set(unsentClips.map(\.fileName))
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: recordingsDirectory,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        for file in files where file.pathExtension == "m4a"
+            && file.lastPathComponent.hasPrefix("dictation-")
+            && !listed.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private static func decodeUnsentClips(_ data: Data) -> [UnsentClip]? {
+        try? JSONDecoder().decode([UnsentClip].self, from: data)
     }
 
     private func storedLanguage(forKey key: String) -> DictationLanguage {

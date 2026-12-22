@@ -217,33 +217,34 @@ struct SettingsView: View {
                     }
                 }
 
-                if coordinator.pendingRecordingURL != nil {
-                    Section("Unsent Clip") {
-                        Text(
-                            coordinator.isUploading
-                                ? "Sending the saved clip to your Receiver..."
-                                : "The last clip was saved because sending it failed."
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                if !coordinator.unsentClips.isEmpty {
+                    Section("Unsent Clips") {
+                        Text("Clips that could not be sent are kept for up to 1 hour, even if you close the app, then deleted the next time the app runs.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
 
-                        Button {
-                            Task { await coordinator.retryPendingRecording() }
-                        } label: {
-                            HStack {
-                                Text("Send Again")
-                                Spacer()
-                                if coordinator.isUploading {
-                                    ProgressView()
+                        ForEach(coordinator.unsentClips) { clip in
+                            Text("Recorded \(clip.savedAt.formatted(date: .omitted, time: .shortened)), \(clip.language.displayName)")
+                                .font(.footnote)
+
+                            Button {
+                                Task { await coordinator.retryUnsentClip(clip) }
+                            } label: {
+                                HStack {
+                                    Text("Send Again")
+                                    Spacer()
+                                    if coordinator.uploadingClipID == clip.id {
+                                        ProgressView()
+                                    }
                                 }
                             }
-                        }
-                        .disabled(coordinator.isUploading || !settingsStore.isConfigured)
+                            .disabled(coordinator.isUploading || !settingsStore.isConfigured)
 
-                        Button("Discard Clip", role: .destructive) {
-                            coordinator.discardPendingRecording()
+                            Button("Discard Clip", role: .destructive) {
+                                coordinator.discardUnsentClip(clip)
+                            }
+                            .disabled(coordinator.uploadingClipID == clip.id)
                         }
-                        .disabled(coordinator.isUploading)
                     }
                 }
 
@@ -374,6 +375,7 @@ struct SettingsView: View {
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
                 tokenText = settingsStore.loadToken()
                 selectedLanguage = settingsStore.language
+                coordinator.pruneUnsentClips()
                 refreshPermissionState()
             }
             .onChange(of: scenePhase) { _, newPhase in
@@ -383,6 +385,7 @@ struct SettingsView: View {
                     micTest: micTest,
                     refreshPermissions: {
                         selectedLanguage = settingsStore.language
+                        coordinator.pruneUnsentClips()
                         refreshPermissionState()
                     }
                 )

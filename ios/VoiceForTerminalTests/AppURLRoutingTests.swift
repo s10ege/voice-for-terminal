@@ -429,7 +429,7 @@ final class AppURLRoutingTests: XCTestCase {
 
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertFalse(coordinator.isUploading)
-        XCTAssertNil(coordinator.pendingRecordingURL)
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
         XCTAssertEqual(coordinator.lastStatusMessage, "Sent: hello laptop")
         XCTAssertEqual(liveActivity.uploadingCount, 1)
         XCTAssertEqual(liveActivity.sentPreviews, ["hello laptop"])
@@ -475,7 +475,7 @@ final class AppURLRoutingTests: XCTestCase {
 
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertFalse(coordinator.isUploading)
-        XCTAssertEqual(coordinator.pendingRecordingURL, clipURL)
+        XCTAssertEqual(coordinator.unsentClips.map(\.fileName), [clipURL.lastPathComponent])
         XCTAssertTrue(FileManager.default.fileExists(atPath: clipURL.path))
         XCTAssertEqual(liveActivity.uploadingCount, 1)
         XCTAssertEqual(

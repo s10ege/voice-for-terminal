@@ -38,7 +38,7 @@ struct DebugLaunchConfiguration: Equatable {
     }
 
     func applySettings(to store: SettingsStore) {
-        store.pendingRecordingURL = nil
+        store.unsentClips = []
         if let baseURL {
             store.baseURLString = baseURL
         }
