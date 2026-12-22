@@ -11,6 +11,7 @@ import signal
 import socket
 import ssl
 import threading
+import time
 
 import pytest
 
@@ -136,6 +137,90 @@ def test_a_stalled_client_does_not_block_other_clients(identity: tls.TlsIdentity
             stalled.close()
 
     assert (status, payload) == (200, {"ok": True})
+
+
+@contextmanager
+def capped_lan_server(
+    identity: tls.TlsIdentity, max_connections: int
+) -> Iterator[VoiceForTerminalServer]:
+    server = VoiceForTerminalServer(
+        ("127.0.0.1", 0),
+        token="lan-secret",
+        transcriber=StubTranscriber(),
+        paste_enabled=False,
+        ssl_context=tls.server_ssl_context(identity),
+        max_connections=max_connections,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_connections_past_the_cap_are_closed_without_starting_more_threads(
+    identity: tls.TlsIdentity,
+) -> None:
+    with capped_lan_server(identity, max_connections=2) as server:
+        port = server.server_address[1]
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
+        excess: list[socket.socket] = []
+        try:
+            time.sleep(0.3)
+            threads_at_cap = threading.active_count()
+            for _ in range(5):
+                extra = socket.create_connection(("127.0.0.1", port), timeout=5)
+                excess.append(extra)
+                try:
+                    assert extra.recv(1) == b""
+                except ConnectionError:
+                    pass
+            assert threading.active_count() == threads_at_cap
+        finally:
+            for sock in held + excess:
+                sock.close()
+
+
+def test_health_and_dictate_succeed_while_other_connections_are_open_up_to_the_cap(
+    identity: tls.TlsIdentity,
+) -> None:
+    with capped_lan_server(identity, max_connections=3) as server:
+        port = server.server_address[1]
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
+        try:
+            trust = trusting(identity)
+            status, payload = https_request(server, trust, identity.hostname, "GET", "/health")
+            assert (status, payload) == (200, {"ok": True})
+
+            status, payload = https_request(
+                server, trust, identity.hostname, "POST", "/dictate", body=b"audio",
+                headers={"Content-Type": "audio/mp4", "Authorization": "Bearer lan-secret"},
+            )
+            assert (status, payload) == (200, {"text": "merhaba Claude Code"})
+        finally:
+            for sock in held:
+                sock.close()
+
+
+def test_slots_are_released_when_connections_close(identity: tls.TlsIdentity) -> None:
+    with capped_lan_server(identity, max_connections=1) as server:
+        port = server.server_address[1]
+        trust = trusting(identity)
+        held = socket.create_connection(("127.0.0.1", port), timeout=5)
+        held.close()
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                status, payload = https_request(server, trust, identity.hostname, "GET", "/health")
+                break
+            except (OSError, http.client.HTTPException):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.1)
+        assert (status, payload) == (200, {"ok": True})
 
 
 def test_an_idle_connection_after_the_handshake_is_dropped(
