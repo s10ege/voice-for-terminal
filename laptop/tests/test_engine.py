@@ -9,10 +9,14 @@ import sys
 from types import SimpleNamespace
 import wave
 
+import ctranslate2
 import faster_whisper
+from faster_whisper.tokenizer import Tokenizer
+import huggingface_hub
 import numpy as np
 import pytest
 
+from voice_for_terminal import engine, speed
 from voice_for_terminal.config import Config, ConfigError
 from voice_for_terminal.engine import EngineChoice, Facts, choose_engine, load_transcriber
 from voice_for_terminal.speed import SAMPLE_CLIP
@@ -298,6 +302,13 @@ def test_auto_cuda_non_oom_error_does_not_fall_back(monkeypatch: pytest.MonkeyPa
 MISSING_CUBLAS = "Library cublas64_12.dll is not found or cannot be loaded"
 
 
+@pytest.fixture
+def downloaded_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every model is already on disk, under its own name."""
+    monkeypatch.setattr(faster_whisper, "download_model", lambda model: model)
+
+
+@pytest.mark.usefixtures("downloaded_models")
 @pytest.mark.parametrize("fails_at", ["load", "inference"])
 def test_windows_auto_cuda_falls_back_to_cpu_int8_on_any_cuda_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, clip: bytes, fails_at: str
@@ -313,6 +324,109 @@ def test_windows_auto_cuda_falls_back_to_cpu_int8_on_any_cuda_failure(
     assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
     assert f"CUDA failed ({MISSING_CUBLAS}): falling back to CPU" in caplog.text
     assert "compute_type=int8" in caplog.text
+
+
+@pytest.mark.usefixtures("downloaded_models")
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Requested float16 compute type, but the target device or backend do not support efficient float16 computation.",
+        "This CTranslate2 package was not compiled with CUDA support",
+    ],
+)
+def test_windows_auto_cuda_falls_back_when_the_gpu_lacks_support(
+    monkeypatch: pytest.MonkeyPatch, clip: bytes, message: str
+) -> None:
+    """CTranslate2 reports these as ValueError, like a bad setting."""
+    fake = _OomModels(load_oom=True)
+    monkeypatch.setattr(sys.modules[__name__], "cuda_oom", lambda: ValueError(message))
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+
+    transcriber, _choice = load_transcriber(Config(compute_type="float16"), facts=WINDOWS_NVIDIA)
+
+    assert transcriber.transcribe(clip) == "hello"
+    assert fake.loads == [("large-v3-turbo", "cuda"), ("small", "cpu")]
+
+
+def test_windows_failed_model_download_is_reported_and_keeps_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    requested: list[str] = []
+
+    def unreachable(repo_id: str, **kwargs: object) -> str:
+        requested.append(repo_id)
+        raise ConnectionError("cannot reach huggingface.co")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", unreachable)
+    with pytest.raises(TranscriptionError, match="cannot reach huggingface.co"):
+        load_transcriber(Config(), facts=WINDOWS_NVIDIA)
+    assert requested == ["mobiuslabsgmbh/faster-whisper-large-v3-turbo"]
+
+    fake = _OomModels()
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda repo_id, **kwargs: "turbo-folder")
+    monkeypatch.setattr(faster_whisper, "WhisperModel", fake.model_class)
+    load_transcriber(Config(), facts=WINDOWS_NVIDIA)
+    assert fake.loads == [("turbo-folder", "cuda")]
+
+
+@pytest.mark.usefixtures("downloaded_models")
+def test_windows_invalid_language_keeps_the_gpu(monkeypatch: pytest.MonkeyPatch, clip: bytes) -> None:
+    fake = _OomModels()
+
+    class CheckingModel(fake.model_class):
+        def transcribe(self, audio: object, *, language: str | None, **kwargs: object):
+            vocabulary = SimpleNamespace(token_to_id=lambda token: 1)
+            Tokenizer(vocabulary, True, task="transcribe", language=language)  # faster-whisper's own check
+            return super().transcribe(audio, **kwargs)
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", CheckingModel)
+    transcriber, _choice = load_transcriber(Config(language="turkish"), facts=WINDOWS_NVIDIA)
+
+    with pytest.raises(TranscriptionError, match="not a valid language code"):
+        transcriber.transcribe(clip)
+    assert transcriber.transcribe(clip, language="tr") == "hello"
+
+    assert fake.loads == [("large-v3-turbo", "cuda")]
+    assert fake.runs == ["cuda"]
+
+
+@pytest.mark.usefixtures("downloaded_models")
+def test_windows_invalid_compute_type_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    loads: list[str] = []
+
+    def load(model: str, *, device: str, compute_type: str) -> None:
+        loads.append(device)
+        ctranslate2.models.Whisper(model, device="cpu", compute_type=compute_type)  # CTranslate2's own check
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", load)
+
+    with pytest.raises(TranscriptionError, match="Invalid compute type: int9"):
+        load_transcriber(Config(compute_type="int9"), facts=WINDOWS_NVIDIA)
+
+    assert loads == ["cuda"]
+
+
+@pytest.mark.usefixtures("downloaded_models")
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ({}, "model=large-v3-turbo device=cuda compute_type=float16"),
+        ({"load_oom": True}, "model=small device=cpu compute_type=int8"),
+        ({"infer_oom": True}, "model=small device=cpu compute_type=int8"),
+    ],
+    ids=["gpu-works", "fails-on-load", "fails-on-inference"],
+)
+def test_speed_command_names_the_engine_it_timed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str], failure: dict, expected: str
+) -> None:
+    monkeypatch.setattr(faster_whisper, "WhisperModel", _OomModels(**failure).model_class)
+    monkeypatch.setattr(engine, "detect_facts", lambda: WINDOWS_NVIDIA)
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('compute_type = "float16"\n', encoding="utf-8")
+
+    assert speed.main(["--config", str(config_path)]) == 0
+
+    output = capsys.readouterr().out
+    assert f"Speech engine: engine=faster-whisper {expected} (" in output
+    assert ("NVIDIA GPU found" in output) == (not failure)
 
 
 def test_windows_explicit_cuda_never_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:

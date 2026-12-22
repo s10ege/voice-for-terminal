@@ -94,6 +94,15 @@ def is_cuda_out_of_memory(exc: BaseException) -> bool:
     return ("cuda" in message and "out of memory" in message) or "cublas_status_alloc_failed" in message
 
 
+def is_invalid_setting(exc: BaseException) -> bool:
+    """True when `exc` is about a bad setting, such as an unknown language or compute type.
+
+    faster-whisper and CTranslate2 raise ValueError for those, but also for a device or
+    compute type this computer does not support, which is a CUDA failure.
+    """
+    return isinstance(exc, ValueError) and "support" not in str(exc).lower()
+
+
 def cuda_device_count() -> int:
     """Count the NVIDIA GPUs faster-whisper can use; 0 when CUDA is unavailable."""
     try:
@@ -162,7 +171,8 @@ class WhisperTranscriber:
 
         `cpu_fallback_on_any_error` extends that fallback to every CUDA failure.
         """
-        self._model_path = model_path
+        self.model_path = model_path
+        self.fell_back_to_cpu = False
         self._requested_device = device
         self._compute_type = compute_type
         self._language = language.strip() or None
@@ -179,7 +189,7 @@ class WhisperTranscriber:
 
     def _cpu_fallback_allowed(self, exc: Exception) -> bool:
         return self._cpu_fallback_model is not None and (
-            self._cpu_fallback_on_any_error or is_cuda_out_of_memory(exc)
+            is_cuda_out_of_memory(exc) or (self._cpu_fallback_on_any_error and not is_invalid_setting(exc))
         )
 
     def _fall_back_to_cpu_unlocked(self, reason: str) -> None:
@@ -194,24 +204,42 @@ class WhisperTranscriber:
         self._model = None
         # huggingface_hub can leave the model in a reference cycle when the Hub is unreachable.
         gc.collect()
-        self._model_path = self._cpu_fallback_model
+        self.model_path = self._cpu_fallback_model
         self._requested_device = "cpu"
         self._compute_type = CPU_COMPUTE_TYPE
         self._cpu_fallback_model = None
+        self.fell_back_to_cpu = True
 
     def _ensure_loaded_unlocked(self) -> Any:
         if self._model is not None:
             return self._model
 
+        model_path = self.model_path
+        if self._cpu_fallback_on_any_error and self._cpu_fallback_model is not None:
+            # Downloaded separately, so a network error never counts as a CUDA failure.
+            model_path = self._download_model(model_path)
+
         try:
-            return self._load_model_unlocked()
+            return self._load_model_unlocked(model_path)
         except Exception as exc:
             if not self._cpu_fallback_allowed(exc):
                 raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
             self._fall_back_to_cpu_unlocked(str(exc))
         return self._ensure_loaded_unlocked()
 
-    def _load_model_unlocked(self) -> Any:
+    @staticmethod
+    def _download_model(model_path: str) -> str:
+        """The local folder of the model, downloaded first when needed."""
+        if os.path.isdir(model_path):
+            return model_path
+        try:
+            from faster_whisper import download_model
+
+            return download_model(model_path)
+        except Exception as exc:
+            raise TranscriptionError(f"Failed to download Whisper model {model_path}: {exc}") from exc
+
+    def _load_model_unlocked(self, model_path: str) -> Any:
         if self._requested_device in {"auto", "cuda"}:
             _preload_nvidia_libs()
 
@@ -224,12 +252,12 @@ class WhisperTranscriber:
 
         logger.info(
             "Loading Whisper model=%s device=%s compute_type=%s",
-            self._model_path,
+            self.model_path,
             device,
             self._compute_type,
         )
         self._model = WhisperModel(
-            self._model_path,
+            model_path,
             device=device,
             compute_type=self._compute_type,
         )

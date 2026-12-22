@@ -120,6 +120,19 @@ def _faster_whisper_model(model: str) -> str:
     return CPU_MODEL
 
 
+def choice_in_use(transcriber: WhisperTranscriber | MLXTranscriber, choice: EngineChoice) -> EngineChoice:
+    """`choice`, corrected if the transcriber fell back to CPU while loading or on a Clip."""
+    if isinstance(transcriber, WhisperTranscriber) and transcriber.fell_back_to_cpu:
+        return replace(
+            choice,
+            model=transcriber.model_path,
+            device="cpu",
+            compute_type=CPU_COMPUTE_TYPE,
+            reason="the NVIDIA GPU could not be used",
+        )
+    return choice
+
+
 def load_transcriber(
     config: Config, facts: Facts | None = None
 ) -> tuple[WhisperTranscriber | MLXTranscriber, EngineChoice]:

@@ -158,7 +158,20 @@ Environment overrides:
         Remove-Item -LiteralPath $zip
     }
 
-    function Install-ReceiverPackage([bool]$UseCuda) {
+    # Downloads the Receiver's source and returns the folder of its package.
+    function Get-ReceiverSource {
+        $sourceDir = Join-Path $AppDir 'source'
+        Remove-Tree $sourceDir
+        $null = New-Item -ItemType Directory -Path $sourceDir
+        $zip = Join-Path $sourceDir 'source.zip'
+        $archiveUrl = if ($env:VOICE_FOR_TERMINAL_ARCHIVE_URL) { $env:VOICE_FOR_TERMINAL_ARCHIVE_URL } else { $DefaultArchiveUrl }
+        Write-Info 'Downloading the Receiver...'
+        Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri $archiveUrl
+        Expand-Archive -LiteralPath $zip -DestinationPath $sourceDir
+        return Join-Path (Get-ChildItem -LiteralPath $sourceDir -Directory | Select-Object -First 1).FullName 'laptop'
+    }
+
+    function Install-ReceiverPackage([string]$LaptopDir, [bool]$UseCuda) {
         $found = if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' }
         if ($found -ne $PythonVersion) {
             Write-Info "Creating a private Python $PythonVersion environment in $VenvDir..."
@@ -166,22 +179,13 @@ Environment overrides:
                 $Uv @('venv', '--clear', '--managed-python', '--python', $PythonVersion, $VenvDir)
         }
 
-        $sourceDir = Join-Path $AppDir 'source'
-        Remove-Tree $sourceDir
-        $null = New-Item -ItemType Directory -Path $sourceDir
-        $zip = Join-Path $sourceDir 'source.zip'
-        $archiveUrl = if ($env:VOICE_FOR_TERMINAL_ARCHIVE_URL) { $env:VOICE_FOR_TERMINAL_ARCHIVE_URL } else { $DefaultArchiveUrl }
-        Write-Info 'Downloading and installing the Receiver...'
-        Invoke-WebRequest -UseBasicParsing -OutFile $zip -Uri $archiveUrl
-        Expand-Archive -LiteralPath $zip -DestinationPath $sourceDir
-        $laptopDir = Join-Path (Get-ChildItem -LiteralPath $sourceDir -Directory | Select-Object -First 1).FullName 'laptop'
-
-        $package = if ($UseCuda) { "$laptopDir[cuda]" } else { $laptopDir }
+        Write-Info 'Installing the Receiver...'
+        $package = if ($UseCuda) { "$LaptopDir[cuda]" } else { $LaptopDir }
         Invoke-Program 'Could not install the Receiver. Check the output above and try again.' `
             $Uv @('pip', 'install', '--python', $VenvPython, '--reinstall-package', 'voice-for-terminal-laptop', $package)
 
-        Initialize-Config (Join-Path $laptopDir 'config.example.toml')
-        Remove-Tree $sourceDir
+        Initialize-Config (Join-Path $LaptopDir 'config.example.toml')
+        Remove-Tree (Join-Path $AppDir 'source')
     }
 
     function Initialize-Config([string]$ExampleFile) {
@@ -331,6 +335,11 @@ print(json.dumps({
         return $false
     }
 
+    function Show-FirewallPromptWarning {
+        Write-Host 'If Windows shows its own firewall prompt, do not click Allow without an administrator account:'
+        Write-Host 'Windows then creates a rule that blocks the Receiver.'
+    }
+
     function Register-ReceiverTask {
         $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $action = New-ScheduledTaskAction -Execute (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $AppDir `
@@ -396,6 +405,23 @@ print(json.dumps({
         }
     }
 
+    # After a failed upgrade: brings the installed Receiver back if it still works. Never fatal.
+    function Restore-Receiver {
+        Write-Warn 'The upgrade failed. Trying to start the installed Receiver again...'
+        try {
+            $facts = Get-ReceiverFacts
+            Assert-PortsFree @($facts.port, $facts.lan_port)
+            Start-Receiver $facts.url $facts.port
+            Write-Warn 'The upgrade failed, but the installed Receiver is running again.'
+        }
+        catch {
+            Write-Warn "The installed Receiver did not become ready: $($_.Exception.Message)"
+            if ((Get-ReceiverTask).State -ne 'Running') {
+                Write-Warn 'The Receiver is stopped. Running this installer again fixes it, once the error below is solved.'
+            }
+        }
+    }
+
     function Test-TailscaleRoute {
         $code = @'
 import sys
@@ -423,8 +449,7 @@ except PairError:
         if (-not $SameWifi) {
             Write-Host ''
             Write-Warn 'Same Wi-Fi does not work yet: Windows Defender Firewall blocks it until an administrator approves two rules once.'
-            Write-Host 'If Windows shows its own firewall prompt, do not click Allow without an administrator account:'
-            Write-Host 'Windows then creates a rule that blocks the Receiver.'
+            Show-FirewallPromptWarning
             Write-Host "To allow the same Wi-Fi (TCP port $($Facts.lan_port) and UDP port 5353), run this line in PowerShell as administrator:"
             Write-Host ''
             Write-Host "  $(Get-FirewallAllowCommand $Facts.program $Facts.lan_port)"
@@ -454,19 +479,35 @@ except PairError:
             Write-Info 'No NVIDIA GPU found, so the Receiver runs on the processor. The first install downloads about 0.7 GB, most of it the speech model.'
         }
 
-        Stop-Receiver
+        # Before the running Receiver stops, so a failed download leaves it alone.
         Install-Uv
-        Install-ReceiverPackage $useCuda
-        # Before the Receiver starts, so the installer and the Receiver never both create it.
-        Invoke-Program 'Could not create the Receiver certificate. Check the output above and try again.' `
-            $VenvPython @('-m', 'voice_for_terminal.tls', '--config', $ConfigFile)
-        $facts = Get-ReceiverFacts
+        $laptopDir = Get-ReceiverSource
 
-        # Before the Receiver opens the port, so Windows has no reason to show its own firewall prompt.
-        $sameWifi = Enable-SameWifi $facts.program $facts.lan_port
+        $isUpgrade = [bool](Get-ReceiverTask)
+        try {
+            Stop-Receiver
+            Install-ReceiverPackage $laptopDir $useCuda
+            # Before the Receiver starts, so the installer and the Receiver never both create it.
+            Invoke-Program 'Could not create the Receiver certificate. Check the output above and try again.' `
+                $VenvPython @('-m', 'voice_for_terminal.tls', '--config', $ConfigFile)
+            $facts = Get-ReceiverFacts
 
-        Register-ReceiverTask
-        Assert-PortsFree @($facts.port, $facts.lan_port)
+            # Before the Receiver opens the port, so Windows has no reason to show its own firewall prompt.
+            $sameWifi = Enable-SameWifi $facts.program $facts.lan_port
+            if (-not $sameWifi) {
+                Show-FirewallPromptWarning
+            }
+
+            Register-ReceiverTask
+            Assert-PortsFree @($facts.port, $facts.lan_port)
+        }
+        catch {
+            $failure = $_
+            if ($isUpgrade) {
+                Restore-Receiver
+            }
+            throw $failure
+        }
         Start-Receiver $facts.url $facts.port
 
         Write-Info 'Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here...'

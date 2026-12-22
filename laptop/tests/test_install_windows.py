@@ -231,7 +231,10 @@ class StaleReceiver(BaseHTTPRequestHandler):
 
 
 def build_archive(folder: Path) -> None:
-    """The archive GitHub serves for the repository, with a tiny default model to keep CI quick."""
+    """The archive GitHub serves for the repository, with a tiny default model to keep CI quick.
+
+    Next to it, broken.zip downloads fine but cannot be installed.
+    """
     tracked = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "ls-files", "laptop"], capture_output=True, text=True, check=True
     ).stdout.splitlines()
@@ -242,6 +245,8 @@ def build_archive(folder: Path) -> None:
                 assert data.count(b'\nmodel = ""') == 1
                 data = data.replace(b'\nmodel = ""', b'\nmodel = "tiny.en"')
             archive.writestr(f"voice-for-terminal-main/{name}", data)
+    with zipfile.ZipFile(folder / "broken.zip", "w") as archive:
+        archive.writestr("voice-for-terminal-main/laptop/pyproject.toml", "not a package")
 
 
 @pytest.fixture
@@ -260,6 +265,13 @@ def machine(tmp_path: Path) -> Iterator[Machine]:
         machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge")
 
 
+def assert_warned_before_start(output: str) -> None:
+    """The warning about Windows' own prompt comes before the port opens, and again in the summary."""
+    warning = "do not click Allow"
+    assert output.count(warning) == 2
+    assert output.index(warning) < output.index("Starting the Receiver") < output.rindex(warning)
+
+
 @windows_only
 @pytest.mark.skipif("VFT_WINDOWS_INSTALL_E2E" not in os.environ, reason="changes the real user profile")
 def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
@@ -276,6 +288,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     for opening in ("-Protocol TCP -LocalPort 8766", "-Protocol UDP -LocalPort 5353"):
         assert f"{opening} -Profile Private -RemoteAddress LocalSubnet" in command
     assert "tailscale serve --bg http://127.0.0.1:8765" in output
+    assert_warned_before_start(output)
 
     config = tomllib.loads((machine.config_dir / "config.toml").read_text(encoding="utf-8"))
     assert re.fullmatch(r"[0-9a-f]{64}", config["token"])
@@ -306,6 +319,34 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     powershell("Start-ScheduledTask voice-for-terminal")
     assert wait_until(healthy)
 
+    # A re-run where the user says no.
+    output = machine.install(answer="n")
+    assert machine.returncode == 0
+    assert "The firewall was not changed" in output
+    assert machine.elevation_count() == 0
+    assert_warned_before_start(output)
+
+    # An upgrade that cannot download leaves the running Receiver alone.
+    receiver = machine.listener(8765)
+    archive_url = machine.env["VOICE_FOR_TERMINAL_ARCHIVE_URL"]
+    machine.env["VOICE_FOR_TERMINAL_ARCHIVE_URL"] = archive_url.replace("main.zip", "missing.zip")
+    output = machine.install()
+    assert machine.returncode != 0
+    assert "404" in output
+    assert machine.listener(8765)["Id"] == receiver["Id"]
+
+    # One that fails after the Receiver stopped starts it again, and still fails.
+    machine.env["VOICE_FOR_TERMINAL_ARCHIVE_URL"] = archive_url.replace("main.zip", "broken.zip")
+    output = machine.install()
+    machine.env["VOICE_FOR_TERMINAL_ARCHIVE_URL"] = archive_url
+    assert machine.returncode != 0
+    assert "Could not install the Receiver" in output
+    assert "the installed Receiver is running again" in output
+    assert "is ready" not in output and "\u2588" not in output
+    assert healthy()
+    assert machine.identity() == paired
+    receiver = machine.listener(8765)
+
     # A re-run where the user says yes but Windows approval is refused still succeeds. The TCP rule
     # alone is not enough: without the mDNS one the iPhone cannot find the Receiver.
     machine.query(
@@ -318,6 +359,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "Keeping existing config" in output
     assert machine.elevation_count() == 1
     assert "The firewall rules were not added" in output and "New-NetFirewallRule" in output
+    assert_warned_before_start(output)
     assert machine.identity() == paired
     assert machine.listener(8765)["Id"] != receiver["Id"]
     assert [rule["Protocol"] for rule in machine.firewall_rules() if rule["Action"] == "Allow"] == ["TCP"]
@@ -346,6 +388,8 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         output = machine.install()
         assert machine.returncode != 0
         assert "Port 8765 is already used by another program" in output
+        assert "The Receiver is stopped. Running this installer again fixes it" in output
+        assert "is running again" not in output
         # The same process, taking the port just after the installer found it free.
         hide_once = (
             "function Get-NetTCPConnection { if ($global:asked) { NetTCPIP\\Get-NetTCPConnection @args } "
