@@ -196,10 +196,10 @@ class VoiceForTerminalHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def do_POST(self) -> None:
-        self._request_body_unread = self.headers.get("Content-Length", "0").strip() not in ("", "0")
+        self._request_body_unread = self.headers.get("Content-Length", "").strip() != "0"
         path = urlsplit(self.path).path
         if path != "/dictate":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"}, close=True)
             return
 
         if not self._is_authorized():
