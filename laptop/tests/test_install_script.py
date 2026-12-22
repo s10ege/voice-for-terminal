@@ -7,10 +7,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import termios
 import threading
 import tomllib
 
@@ -645,6 +648,35 @@ exit 7
             timeout=30,
         )
 
+    def run_with_terminal(self, typed: str, *, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+        """Run install.sh with a terminal on stdin; `typed` is what the person types."""
+        command = [str(self.bin_dir / "bash"), str(INSTALL_SCRIPT)]
+        master, slave = pty.openpty()
+        with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb", buffering=0) as stdin:
+            # Only stdin uses the PTY here; prevent input echo from queuing unread output.
+            attrs = termios.tcgetattr(stdin)
+            attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+            termios.tcsetattr(stdin, termios.TCSANOW, attrs)
+            terminal.write(typed.encode())
+            with subprocess.Popen(
+                command,
+                stdin=stdin,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=self.env(),
+                start_new_session=True,
+            ) as proc:
+                try:
+                    stdout, stderr = proc.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    raise
+                finally:
+                    # Close before Popen waits so an exit drain cannot block on an open master.
+                    terminal.close()
+        return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
     def calls(self) -> list[str]:
         if not self.log_file.exists():
             return []
@@ -799,7 +831,7 @@ def test_upgrade_in_place_keeps_existing_config_and_custom_port(tmp_path: Path) 
 
     install_dir = h.home / ".local" / "share" / "voice-for-terminal"
     assert (install_dir / "VERSION").read_text(encoding="utf-8").strip() == "2"
-    assert config_file.read_text(encoding="utf-8") == custom_content
+    assert config_file.read_text(encoding="utf-8") == custom_content + '\nstart_dictation_shortcut = "super+shift+v"\n'
 
     calls = h.calls()
     assert not any(c.startswith("tailscale serve --bg") for c in calls)
@@ -1393,3 +1425,216 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+# --- Start-Dictation shortcut -------------------------------------------------------------
+
+NOTIFY = "~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify"
+MANUAL_HINT = "in your compositor config to this command:"
+BEGIN = ">>> voice-for-terminal Start-Dictation shortcut (managed by install.sh) >>>"
+
+
+def _config_file(h: InstallerHarness) -> Path:
+    return h.home / ".config" / "voice-for-terminal" / "config.toml"
+
+
+def _shortcut(h: InstallerHarness) -> str:
+    return load_config(_config_file(h)).start_dictation_shortcut
+
+
+def _hypr_file(h: InstallerHarness, name: str, content: str) -> Path:
+    path = h.home / ".config" / "hypr" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _set_hyprctl(h: InstallerHarness, layout: str, variant: str = "") -> None:
+    devices = {
+        "keyboards": [
+            {"name": "power-button", "layout": "de", "variant": "", "main": False},
+            {"name": "keyboard", "layout": layout, "variant": variant, "main": True},
+        ]
+    }
+    _write_exec(h.bin_dir / "hyprctl", f"#!/usr/bin/env bash\nprintf '%s' '{json.dumps(devices)}'\n")
+
+
+def _set_localectl(h: InstallerHarness, layout: str) -> None:
+    _write_exec(
+        h.bin_dir / "localectl",
+        f"#!/usr/bin/env bash\nprintf '   System Locale: LANG=C\\n       X11 Layout: {layout}\\n'\n",
+    )
+
+
+def test_noninteractive_install_saves_the_default_shortcut_and_edits_no_compositor_config(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    original = "monitor = , preferred, auto, 1\n"
+    conf = _hypr_file(h, "hyprland.conf", original)
+
+    res = h.run(piped=True)
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == "super+shift+v"
+    assert conf.read_text(encoding="utf-8") == original
+    assert MANUAL_HINT in res.stdout
+    assert "bind SUPER + SHIFT + V" in res.stdout
+    assert NOTIFY in res.stdout
+    assert "ntfy_topic_url" in res.stderr
+
+
+def test_interactive_install_shows_the_layout_and_adds_the_chosen_keybind(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    _set_hyprctl(h, "tr,us", "f,")
+    original = "bind = SUPER, Q, killactive\n"
+    conf = _hypr_file(h, "hyprland.conf", original)
+
+    res = h.run_with_terminal("3\ny\n")
+
+    assert res.returncode == 0, res.stderr
+    assert "Keyboard layout: tr f." in res.stdout
+    menu = [line for line in res.stdout.splitlines() if line.lstrip()[:2] in {f"{n})" for n in range(1, 7)}]
+    assert len(menu) == 5
+    assert "Super+Shift+V" in menu[0] and "(default)" in menu[0]
+    assert "s) Skip" in res.stdout
+    assert _shortcut(h) == "super+shift+j"
+    assert conf.read_text(encoding="utf-8") == (
+        f"{original}# {BEGIN}\nbind = SUPER SHIFT, J, exec, {NOTIFY}\n"
+        "# <<< voice-for-terminal Start-Dictation shortcut <<<\n"
+    )
+
+
+def test_omarchy_gets_a_lua_keybind_with_the_default(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    original = 'o.bind("SUPER + SHIFT + R", "SSH", "ssh")'  # no trailing newline
+    lua = _hypr_file(h, "bindings.lua", original)
+    conf = _hypr_file(h, "hyprland.conf", "source = x\n")
+
+    res = h.run_with_terminal("\n\n")
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == "super+shift+v"
+    assert lua.read_text(encoding="utf-8") == (
+        f'{original}\n-- {BEGIN}\no.bind("SUPER + SHIFT + V", "/voice for terminal nudge", "{NOTIFY}")\n'
+        "-- <<< voice-for-terminal Start-Dictation shortcut <<<\n"
+    )
+    assert conf.read_text(encoding="utf-8") == "source = x\n"
+
+
+@pytest.mark.parametrize(("typed", "saved"), [("s\n", ""), ("2\nn\n", "super+alt+v")])
+def test_skip_or_declining_leaves_the_compositor_config_alone(tmp_path: Path, typed: str, saved: str) -> None:
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "source = x\n")
+
+    res = h.run_with_terminal(typed)
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == saved
+    assert conf.read_text(encoding="utf-8") == "source = x\n"
+    assert (MANUAL_HINT in res.stdout) == bool(saved)
+
+
+def test_upgrade_keeps_the_saved_choice_and_replaces_the_managed_keybind_in_place(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "before = 1\n")
+    assert h.run_with_terminal("\ny\n").returncode == 0
+    conf.write_text(conf.read_text(encoding="utf-8") + "after = 2\n", encoding="utf-8")
+    installed = conf.read_text(encoding="utf-8")
+    config = _config_file(h)
+    config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", "super+ctrl+alt+m"), encoding="utf-8")
+    edited = config.read_text(encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "keeping the choice saved" in res.stdout
+    assert config.read_text(encoding="utf-8") == edited
+    assert conf.read_text(encoding="utf-8") == installed.replace(
+        "bind = SUPER SHIFT, V,", "bind = SUPER CTRL ALT, M,"
+    )
+
+
+@pytest.mark.parametrize("existing", ["", "super+alt+v"])
+def test_upgrade_never_asks_again_for_a_saved_choice(tmp_path: Path, existing: str) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    config = _config_file(h)
+    config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", existing), encoding="utf-8")
+
+    res = h.run_with_terminal("")
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == existing
+    assert "Skip - no shortcut" not in res.stdout
+
+
+def test_a_keybind_the_user_wrote_is_not_duplicated(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    original = f"bind = SUPER SHIFT, V, exec, {NOTIFY}\n"
+    conf = _hypr_file(h, "hyprland.conf", original)
+
+    res = h.run_with_terminal("\n")
+
+    assert res.returncode == 0, res.stderr
+    assert conf.read_text(encoding="utf-8") == original
+    assert "from a binding of your own" in res.stdout
+
+
+@pytest.mark.parametrize(
+    ("hyprland", "localectl", "xkb", "key"),
+    [
+        ("us", "ru", "ru", "V"),
+        ("ru,us", None, None, "code:55"),
+        (None, "gr", "us", "code:55"),
+        (None, "(unset)", "il", "code:55"),
+        (None, None, "de", "V"),
+        (None, None, None, "V"),
+    ],
+)
+def test_keybind_follows_the_detected_layout(
+    tmp_path: Path, hyprland: str | None, localectl: str | None, xkb: str | None, key: str
+) -> None:
+    h = InstallerHarness(tmp_path)
+    if hyprland:
+        _set_hyprctl(h, hyprland)
+    if localectl:
+        _set_localectl(h, localectl)
+    conf = _hypr_file(h, "hyprland.conf", "")
+    env = {"XKB_DEFAULT_LAYOUT": xkb} if xkb else {}
+    assert h.run(extra_env=env).returncode == 0
+    conf.write_text(f"# {BEGIN}\nold\n# <<< voice-for-terminal Start-Dictation shortcut <<<\n", encoding="utf-8")
+
+    res = h.run(extra_env=env)
+
+    assert res.returncode == 0, res.stderr
+    assert f"bind = SUPER SHIFT, {key}, exec, {NOTIFY}\n" in conf.read_text(encoding="utf-8")
+
+
+def test_only_purge_removes_the_managed_keybind(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    original = 'o.bind("SUPER + SHIFT + R", "SSH", "ssh")\n'
+    lua = _hypr_file(h, "bindings.lua", original)
+    assert h.run_with_terminal("\ny\n").returncode == 0
+    installed = lua.read_text(encoding="utf-8")
+    link_target = tmp_path / "dotfiles-bindings.lua"
+    lua.rename(link_target)
+    lua.symlink_to(link_target)
+
+    def uninstall(*flags: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(INSTALL_SCRIPT), "--uninstall", *flags],
+            text=True,
+            capture_output=True,
+            env=h.env(),
+            start_new_session=True,
+            timeout=30,
+        )
+
+    kept = uninstall()
+    assert kept.returncode == 0, kept.stderr
+    assert lua.read_text(encoding="utf-8") == installed
+    assert "Kept the Start-Dictation keybind" in kept.stdout
+
+    purged = uninstall("--purge")
+    assert purged.returncode == 0, purged.stderr
+    assert lua.is_symlink()
+    assert lua.read_text(encoding="utf-8") == original

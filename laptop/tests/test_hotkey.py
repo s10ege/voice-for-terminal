@@ -43,6 +43,13 @@ def test_config_reads_the_shortcut_and_defaults_to_none(tmp_path: Path) -> None:
     assert load_config(path).start_dictation_shortcut == ""
 
 
+def test_super_is_a_linux_modifier_rejected_elsewhere() -> None:
+    assert parse_shortcut("super+shift+v", platform="linux").key == "v"
+    for platform in ("darwin", "win32"):
+        with pytest.raises(ConfigError, match="super is for Linux only"):
+            parse_shortcut("super+shift+v", platform=platform)
+
+
 @pytest.mark.parametrize(
     ("text", "modifiers", "key"),
     [("ctrl+alt+v", CTRL | ALT, "v"), ("Cmd+Shift+Alt+B", CMD | SHIFT | ALT, "b"), ("ctrl+d", CTRL, "d")],
