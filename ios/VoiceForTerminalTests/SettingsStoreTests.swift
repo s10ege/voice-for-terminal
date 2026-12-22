@@ -107,22 +107,24 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.isConfigured)
     }
 
-    func testPendingRecordingSurvivesDataContainerMove() {
+    func testUnsentClipsSurviveDataContainerMove() {
         let oldRecordings = URL(fileURLWithPath: "/containers/OLD-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)
         let newRecordings = URL(fileURLWithPath: "/containers/NEW-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)
 
         let beforeUpdate = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: oldRecordings)
-        XCTAssertNil(beforeUpdate.pendingRecordingURL)
-        beforeUpdate.pendingRecordingURL = oldRecordings.appendingPathComponent("dictation-1.m4a")
+        XCTAssertTrue(beforeUpdate.unsentClips.isEmpty)
+        let clip = UnsentClip(fileName: "dictation-1.m4a", language: .turkish, savedAt: Date(timeIntervalSince1970: 1_000))
+        beforeUpdate.unsentClips = [clip]
 
         let afterUpdate = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: newRecordings)
+        XCTAssertEqual(afterUpdate.unsentClips, [clip])
         XCTAssertEqual(
-            afterUpdate.pendingRecordingURL?.path,
+            afterUpdate.fileURL(for: clip).path,
             newRecordings.appendingPathComponent("dictation-1.m4a").path
         )
 
-        afterUpdate.pendingRecordingURL = nil
-        XCTAssertNil(afterUpdate.pendingRecordingURL)
+        afterUpdate.unsentClips = []
+        XCTAssertTrue(afterUpdate.unsentClips.isEmpty)
     }
 
     func testLanguageDefaultsToAutoAndPersistsAcrossReloads() {
@@ -150,22 +152,36 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).language, .auto)
     }
 
-    func testPendingRecordingLanguagePersistsAndClearsWithPendingRecording() {
+    func testEveryUnsentClipKeepsItsOwnLanguageAndSaveTimeAcrossReloads() {
         let recordings = URL(fileURLWithPath: "/containers/APP/Recordings", isDirectory: true)
         let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
-        XCTAssertEqual(store.pendingRecordingLanguage, .auto)
-
-        store.pendingRecordingURL = recordings.appendingPathComponent("dictation-1.m4a")
-        store.pendingRecordingLanguage = .turkish
+        let first = UnsentClip(fileName: "dictation-1.m4a", language: .turkish, savedAt: Date(timeIntervalSince1970: 1_000))
+        let second = UnsentClip(fileName: "dictation-2.m4a", language: .auto, savedAt: Date(timeIntervalSince1970: 2_000))
+        store.unsentClips = [first, second]
 
         let reloaded = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
-        XCTAssertEqual(reloaded.pendingRecordingLanguage, .turkish)
+        XCTAssertEqual(reloaded.unsentClips, [first, second])
         XCTAssertEqual(reloaded.language, .auto)
+    }
 
-        reloaded.pendingRecordingURL = nil
-        let afterClear = SettingsStore(userDefaults: defaults, tokenStore: tokenStore, recordingsDirectory: recordings)
-        XCTAssertNil(afterClear.pendingRecordingURL)
-        XCTAssertEqual(afterClear.pendingRecordingLanguage, .auto)
+    func testUnsentClipExpiresAfterOneHour() {
+        let clip = UnsentClip(fileName: "dictation-1.m4a", language: .auto, savedAt: Date(timeIntervalSince1970: 1_000))
+        XCTAssertFalse(clip.isExpired(at: Date(timeIntervalSince1970: 1_000 + 3_599)))
+        XCTAssertTrue(clip.isExpired(at: Date(timeIntervalSince1970: 1_000 + 3_600)))
+    }
+
+    func testSingleClipFromEarlierVersionMovesToTheList() {
+        defaults.set("dictation-1.m4a", forKey: "voice-for-terminal.pendingRecordingFileName")
+        defaults.set("tr", forKey: "voice-for-terminal.pendingRecordingLanguage")
+
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        XCTAssertEqual(store.unsentClips.map(\.fileName), ["dictation-1.m4a"])
+        XCTAssertEqual(store.unsentClips.map(\.language), [.turkish])
+        XCTAssertNil(defaults.string(forKey: "voice-for-terminal.pendingRecordingFileName"))
+        XCTAssertNil(defaults.string(forKey: "voice-for-terminal.pendingRecordingLanguage"))
+
+        let savedAt = store.unsentClips[0].savedAt
+        XCTAssertEqual(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).unsentClips[0].savedAt, savedAt)
     }
 
     func testKeychainTokenStoreRoundTripsWithAfterFirstUnlockAccessibility() throws {

@@ -20,7 +20,7 @@ enum VoiceForTerminalError: Error, LocalizedError {
 }
 
 /// Coordinates lock-screen recording, silence auto-stop, Live Activity updates,
-/// and upload (same Wi-Fi first, then Tailscale) with failed-recording retention.
+/// and upload (same Wi-Fi first, then Tailscale) with Unsent Clip retention.
 @MainActor
 final class DictationCoordinator: ObservableObject {
     static let shared: DictationCoordinator = makeShared()
@@ -46,7 +46,8 @@ final class DictationCoordinator: ObservableObject {
 
     @Published private(set) var isRecording: Bool = false
     @Published private(set) var isUploading: Bool = false
-    @Published private(set) var pendingRecordingURL: URL?
+    @Published private(set) var unsentClips: [UnsentClip] = []
+    @Published private(set) var uploadingClipID: String?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
     @Published private(set) var pendingPairingRequest: PairingRequest?
@@ -59,7 +60,7 @@ final class DictationCoordinator: ObservableObject {
     private let requestMicrophonePermission: @MainActor () async -> Bool
     private let idleTimerController: IdleTimerControlling
     nonisolated(unsafe) private let notificationCenter: NotificationCenter
-    private var pendingRecordingLanguage: DictationLanguage = .auto
+    private let now: () -> Date
     private var currentStartedAt: Date?
     private var isStarting = false
     private var savedIdleTimerDisabled: Bool?
@@ -76,7 +77,8 @@ final class DictationCoordinator: ObservableObject {
         requestMicrophonePermission: (@MainActor () async -> Bool)? = nil,
         observeAudioInterruptions: Bool = true,
         idleTimerController: IdleTimerControlling? = nil,
-        notificationCenter: NotificationCenter = .default
+        notificationCenter: NotificationCenter = .default,
+        now: @escaping () -> Date = Date.init
     ) {
         self.settingsStore = settingsStore
         self.client = client
@@ -88,15 +90,8 @@ final class DictationCoordinator: ObservableObject {
         self.requestMicrophonePermission = requestMicrophonePermission ?? Self.defaultRequestMicrophonePermission
         self.idleTimerController = idleTimerController ?? ApplicationIdleTimerController()
         self.notificationCenter = notificationCenter
-
-        if let stored = settingsStore.pendingRecordingURL,
-           FileManager.default.fileExists(atPath: stored.path) {
-            self.pendingRecordingURL = stored
-            self.pendingRecordingLanguage = settingsStore.pendingRecordingLanguage
-        } else {
-            settingsStore.pendingRecordingURL = nil
-            self.pendingRecordingURL = nil
-        }
+        self.now = now
+        pruneUnsentClips()
 
         if observeAudioInterruptions {
             interruptionObserver = notificationCenter.addObserver(
@@ -268,30 +263,47 @@ final class DictationCoordinator: ObservableObject {
         )
     }
 
-    func retryPendingRecording() async {
-        guard !isStarting, !isRecording, !isUploading, let fileURL = pendingRecordingURL else { return }
+    func retryUnsentClip(_ clip: UnsentClip) async {
+        guard !isStarting, !isRecording, !isUploading,
+              settingsStore.unsentClips.contains(where: { $0.id == clip.id })
+        else { return }
+        let fileURL = settingsStore.fileURL(for: clip)
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            clearPendingRecordingReference()
+            removeUnsentClip(clip)
             return
         }
         beginUploadBackgroundTask()
         defer { endUploadBackgroundTask() }
         await uploadFile(
             fileURL,
-            language: pendingRecordingLanguage,
+            language: clip.language,
             startedAt: Date(),
             audioDuration: nil,
             updateLiveActivity: false
         )
     }
 
-    func discardPendingRecording() {
-        guard !isUploading else { return }
-        if let fileURL = pendingRecordingURL {
-            try? FileManager.default.removeItem(at: fileURL)
-        }
-        clearPendingRecordingReference()
+    func discardUnsentClip(_ clip: UnsentClip) {
+        guard uploadingClipID != clip.id else { return }
+        try? FileManager.default.removeItem(at: settingsStore.fileURL(for: clip))
+        removeUnsentClip(clip)
         lastStatusMessage = nil
+    }
+
+    /// Deletes every Unsent Clip that is an hour old (file and list entry) and drops entries whose file is gone.
+    /// A clip being sent right now is left alone.
+    func pruneUnsentClips() {
+        let current = now()
+        for clip in settingsStore.unsentClips where clip.id != uploadingClipID {
+            let fileURL = settingsStore.fileURL(for: clip)
+            if clip.isExpired(at: current) {
+                try? FileManager.default.removeItem(at: fileURL)
+                removeUnsentClip(clip)
+            } else if !FileManager.default.fileExists(atPath: fileURL.path) {
+                removeUnsentClip(clip)
+            }
+        }
+        unsentClips = settingsStore.unsentClips
     }
 
     private func handleAutoStop(reason: SilenceDetector.StopReason) async {
@@ -321,12 +333,14 @@ final class DictationCoordinator: ObservableObject {
         audioDuration: TimeInterval?,
         updateLiveActivity: Bool
     ) async {
-        settingsStore.pendingRecordingURL = fileURL
-        settingsStore.pendingRecordingLanguage = language
+        // The clip is on the Unsent Clip list before the request starts, so a relaunch mid-upload
+        // still finds it, and nothing a later upload does can replace it.
+        saveUnsentClip(fileURL, language: language)
+        uploadingClipID = fileURL.lastPathComponent
+        defer { uploadingClipID = nil }
 
         let endpoints = settingsStore.receiverEndpoints
         guard !endpoints.isEmpty else {
-            keepFailedRecording(fileURL, language: language)
             let message = DictationClientError.invalidBaseURL.localizedDescription
             lastStatusMessage = message
             if updateLiveActivity {
@@ -356,12 +370,7 @@ final class DictationCoordinator: ObservableObject {
 
         do {
             let transcript = try await request.value
-            if pendingRecordingURL == fileURL {
-                pendingRecordingURL = nil
-                pendingRecordingLanguage = .auto
-            }
-            settingsStore.pendingRecordingURL = pendingRecordingURL
-            settingsStore.pendingRecordingLanguage = pendingRecordingLanguage
+            removeUnsentClip(fileName: fileURL.lastPathComponent)
             lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
             // Clear before ending the Live Activity so the UI never shows "Sending" next to the result.
             isUploading = false
@@ -369,7 +378,6 @@ final class DictationCoordinator: ObservableObject {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
         } catch {
-            keepFailedRecording(fileURL, language: language)
             let message = error.localizedDescription
             lastStatusMessage = message
             isUploading = false
@@ -379,20 +387,23 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    private func keepFailedRecording(_ fileURL: URL, language: DictationLanguage) {
-        if let previous = pendingRecordingURL, previous != fileURL {
-            try? FileManager.default.removeItem(at: previous)
+    private func saveUnsentClip(_ fileURL: URL, language: DictationLanguage) {
+        var clips = settingsStore.unsentClips
+        // A retry keeps the original save time, so a clip never outlives its hour.
+        if !clips.contains(where: { $0.fileName == fileURL.lastPathComponent }) {
+            clips.append(UnsentClip(fileName: fileURL.lastPathComponent, language: language, savedAt: now()))
+            settingsStore.unsentClips = clips
         }
-        settingsStore.pendingRecordingURL = fileURL
-        settingsStore.pendingRecordingLanguage = language
-        pendingRecordingURL = fileURL
-        pendingRecordingLanguage = language
+        unsentClips = settingsStore.unsentClips
     }
 
-    private func clearPendingRecordingReference() {
-        settingsStore.pendingRecordingURL = nil
-        pendingRecordingURL = nil
-        pendingRecordingLanguage = .auto
+    private func removeUnsentClip(_ clip: UnsentClip) {
+        removeUnsentClip(fileName: clip.fileName)
+    }
+
+    private func removeUnsentClip(fileName: String) {
+        settingsStore.unsentClips.removeAll { $0.fileName == fileName }
+        unsentClips = settingsStore.unsentClips
     }
 
     private func setRecordingActive(_ active: Bool) {
