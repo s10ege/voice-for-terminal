@@ -264,7 +264,7 @@ rm -rf ~/.local/share/voice-for-terminal
 
 If the installer opened a `ufw` rule for the Wi-Fi port, list it with `sudo ufw status numbered` and remove the rule commented `voice-for-terminal` (`sudo ufw delete <number>`).
 
-Optionally, also remove your config, certificate, and bearer token:
+Optionally, also remove your config, certificate, bearer token, and global word list (`dictionary.txt`; copy it elsewhere first if you want to keep it):
 
 ```bash
 rm -rf ~/.config/voice-for-terminal
@@ -320,9 +320,44 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
 - `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
-- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
+- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
 - `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
+
+#### Word lists for names and technical words
+
+Whisper spells your project names and commands better when it is given them as a hint. Write them in plain text files on this computer; the Receiver adds them to `initial_prompt` for every Dictation and never sends them anywhere.
+
+- **Global list**, used everywhere: `~/.config/voice-for-terminal/dictionary.txt`, next to `config.toml`. Start from `laptop/examples/dictionary.txt`.
+- **Project list**, optional and small: a file named `.voice-for-terminal.txt` in the project root. Start from `laptop/examples/project.voice-for-terminal.txt`.
+
+Write one word or short term per line, up to 64 characters; longer lines are skipped. Blank lines and lines starting with `#` are ignored. A `[words]` header is optional; other `[sections]` are skipped, so the same files can hold more later.
+
+```text
+# ~/.config/voice-for-terminal/dictionary.txt
+Claude Code
+kubectl
+çalıştır
+```
+
+When a Dictation arrives, the Receiver looks at the window that has the focus, finds the nearest `.voice-for-terminal.txt` at or above the directory open there, and merges its words with the global list: project words first, duplicates removed, about 400 characters in all because Whisper reads only a short hint. A long `initial_prompt` uses up that space; the log says how many words did not fit.
+
+How the directory is found:
+
+- **Hyprland**: a path in the window title that matches the working directory of a shell or program running in the window. Without a path in the title, those working directories alone.
+- **Windows**: a full path to a folder or file in the window title, such as `C:\code\app`.
+- **macOS**: a path to a folder or file in the window title, such as `~/code/app`. This uses the same Accessibility access as pasting.
+- **Other Linux desktops**: not detected, so only the global list is used.
+
+On Windows and macOS, set your terminal or shell to show the full path in the window title if it does not already. When the Receiver is unsure, it uses the global list only and never picks another project's list. It is unsure when:
+
+- there is no focused window, or its title or processes cannot be read (on macOS, also when Accessibility access is missing);
+- no directory is found, or it has no project file;
+- the window title names more than one project, or on Hyprland a project that no shell or program in the window is in;
+- the title has no path, and the shells and programs in the window are in different projects or one of them is outside the project (some terminals run all their windows as one program, so this can be another window);
+- the window runs a terminal multiplexer (tmux, screen, zellij, herdr and similar) or `ssh`, because the shell you see there runs somewhere else.
+
+The log says which project file was applied. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list.
 
 #### 3. Create the Certificate and Open the Wi-Fi Port
 

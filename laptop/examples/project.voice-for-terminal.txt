@@ -1,0 +1,12 @@
+# Project word list for /voice for terminal: words only this project uses.
+# Copy this file to the root of your project and name it .voice-for-terminal.txt
+# The Receiver uses it while a terminal or editor open in that project (or one of its
+# folders) has the focus. Project words come before the global ones.
+#
+# One word or short term per line. Keep it small: Whisper only reads a short hint.
+
+[words]
+OrderService
+checkout_flow
+pytest-xdist
+müşteri sepeti

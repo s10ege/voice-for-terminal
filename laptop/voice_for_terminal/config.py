@@ -8,6 +8,8 @@ from pathlib import Path
 import tomllib
 from typing import Mapping
 
+from voice_for_terminal.wordlist import GLOBAL_FILE_NAME
+
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "voice-for-terminal" / "config.toml"
 VALID_DEVICES = frozenset({"auto", "cuda", "cpu"})
@@ -44,6 +46,11 @@ class Config:
     def tls_dir(self) -> Path:
         """Directory holding the receiver's self-signed certificate and private key."""
         return self.config_path.parent / "tls"
+
+    @property
+    def dictionary_path(self) -> Path:
+        """The global word list, next to config.toml."""
+        return self.config_path.parent / GLOBAL_FILE_NAME
 
     def validate_for_server(self) -> None:
         if not self.token.strip():
