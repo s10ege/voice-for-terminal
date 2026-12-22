@@ -147,6 +147,7 @@ class Machine:
         self.model_cache = self.data_dir / "cache" / "huggingface"
         self.config_dir = Path.home() / ".config" / "voice-for-terminal"
         self.elevations = tmp_path / "elevations.log"
+        self.prompt_log = tmp_path / "prompts.log"
         self.stubs = tmp_path / "stubs"
         self.stubs.mkdir()
         system_root = os.environ["SystemRoot"]
@@ -164,12 +165,15 @@ class Machine:
 
     def install(self, command: str = f"& '{INSTALL_SCRIPT}'", *, answer: str = "", approve: bool = True) -> str:
         """Run the installer; `answer` replies to its question, `approve` to the Windows approval prompt."""
+        self.prompt_log.unlink(missing_ok=True)
         elevate = "Microsoft.PowerShell.Management\\Start-Process @args" if approve else (
             "throw 'The operation was canceled by the user.'"
         )
-        before = f"function Start-Process {{ Add-Content '{self.elevations}' ($args -join ' '); {elevate} }}; "
-        if answer:
-            before += f"function Read-Host {{ '{answer}' }}; "
+        reply = f"'{answer}'" if answer else "Microsoft.PowerShell.Utility\\Read-Host @args"
+        before = (
+            f"function Start-Process {{ Add-Content '{self.elevations}' ($args -join ' '); {elevate} }}; "
+            f"function Read-Host {{ Add-Content '{self.prompt_log}' ($args -join ' '); {reply} }}; "
+        )
         result = powershell(before + command, env=self.env)
         print(result.stdout)
         self.returncode = result.returncode
@@ -177,6 +181,9 @@ class Machine:
 
     def elevation_count(self) -> int:
         return len(self.elevations.read_text().splitlines()) if self.elevations.exists() else 0
+
+    def prompts(self) -> list[str]:
+        return self.prompt_log.read_text(encoding="utf-8").splitlines() if self.prompt_log.exists() else []
 
     def stub(self, name: str, content: str) -> None:
         (self.stubs / f"{name}.cmd").write_text(f"@echo off\r\n{content}\r\n", encoding="ascii")
@@ -326,11 +333,16 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "tailscale serve --bg http://127.0.0.1:8765" in output
     assert "Ctrl+Alt+V  (default)" in output
     assert "ntfy_topic_url" in output
+    assert machine.prompts() == [
+        "Choose [Enter = default]",
+        "Ask Windows for approval and add both rules now? [y/N]",
+    ]
     assert_warned_before_start(output)
 
     config = tomllib.loads((machine.config_dir / "config.toml").read_text(encoding="utf-8"))
     assert re.fullmatch(r"[0-9a-f]{64}", config["token"])
     assert config["start_dictation_shortcut"] == "ctrl+alt+v"
+    assert [key for key in config if "shortcut" in key] == ["start_dictation_shortcut"]
     assert config["token"] not in output
     paired = machine.identity()
     assert set(paired) == {"config.toml", "receiver-cert.pem", "receiver-key.pem"}
@@ -364,6 +376,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     output = machine.install(answer="n")
     assert machine.returncode == 0
     assert "keeping the choice saved" in output
+    assert machine.prompts() == ["Ask Windows for approval and add both rules now? [y/N]"]
     assert machine.identity() == paired
     assert "The firewall was not changed" in output
     assert machine.elevation_count() == 0

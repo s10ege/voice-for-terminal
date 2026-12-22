@@ -21,7 +21,7 @@ from voice_for_terminal.win32 import Foreground, WinHotkeys
 # Published Win32 values, kept independent of the code under test.
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x1, 0x2, 0x4, 0x8, 0x4000
 WM_HOTKEY = 0x0312
-VK_INSERT, VK_V, VK_OEM_7 = 0x2D, 0x56, 0xDE
+VK_RETURN, VK_SHIFT, VK_CONTROL, VK_INSERT, VK_V, VK_OEM_7 = 0x0D, 0x10, 0x11, 0x2D, 0x56, 0xDE
 
 
 @dataclass(frozen=True)
@@ -115,11 +115,17 @@ def _register(config: Config, keyboard: WinHotkeys, send: Mock):
     return hotkey.register_start_dictation(config, backend=keyboard, send=send, spawn=lambda task: task())
 
 
-@pytest.mark.parametrize("layout", LAYOUTS, ids=lambda layout: layout.name)
-def test_registers_the_key_that_types_the_letter_without_repeat(tmp_path: Path, layout: Layout) -> None:
+@pytest.mark.parametrize(
+    ("layout", "shortcut", "expected_vk"),
+    [(US, "ctrl+alt+v", VK_V), (TURKISH_Q, "ctrl+alt+i", VK_OEM_7)],
+    ids=["US QWERTY v", "Turkish Q i"],
+)
+def test_registers_the_key_that_types_the_letter_without_repeat(
+    tmp_path: Path, layout: Layout, shortcut: str, expected_vk: int
+) -> None:
     user32 = FakeUser32(layout)
-    _register(_config(tmp_path), _keyboard(user32), Mock())
-    assert list(user32.registered.values()) == [(MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_V)]
+    _register(_config(tmp_path, shortcut), _keyboard(user32), Mock())
+    assert list(user32.registered.values()) == [(MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, expected_vk)]
 
 
 def test_every_modifier_of_the_shared_format_maps_to_windows(tmp_path: Path) -> None:
@@ -248,12 +254,12 @@ def test_windows_receiver_registers_serves_and_releases(tmp_path: Path) -> None:
     served.shutdown.assert_called_once_with()
 
 
-@pytest.mark.parametrize("layout", LAYOUTS, ids=lambda layout: layout.name)
 @pytest.mark.parametrize(
-    ("program", "chord"), [("WindowsTerminal.exe", (0x11, VK_V)), ("mintty.exe", (0x10, VK_INSERT))]
+    ("program", "chord"),
+    [("WindowsTerminal.exe", (VK_CONTROL, VK_V)), ("mintty.exe", (VK_SHIFT, VK_INSERT))],
 )
-def test_paste_sends_the_same_logical_keys_on_every_layout(
-    layout: Layout, program: str, chord: tuple[int, int]
+def test_paste_sends_logical_virtual_keys_without_enter(
+    program: str, chord: tuple[int, int]
 ) -> None:
     desktop = Mock()
     desktop.foreground.return_value = Foreground(rf"C:\Tools\{program}")
@@ -262,8 +268,7 @@ def test_paste_sends_the_same_logical_keys_on_every_layout(
 
     desktop.set_clipboard_text.assert_called_once_with("merhaba dünya")
     desktop.send_chord.assert_called_once_with(chord)
-    # An app reads Ctrl+V by its virtual key, and that is the key this layout types "v" with.
-    assert _keyboard(FakeUser32(layout)).keycode_for("v") == VK_V
+    assert VK_RETURN not in desktop.send_chord.call_args.args[0]
 
 
 needs_windows = pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows keyboard APIs")

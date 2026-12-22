@@ -74,13 +74,6 @@ def config(tmp_path: Path) -> Path:
     return path
 
 
-def test_install_ps1_has_no_paste_shortcut_prompt() -> None:
-    text = INSTALL_SCRIPT.read_text(encoding="utf-8")
-    assert "Select-StartDictationShortcut" in text
-    assert "paste shortcut" not in text.lower()
-    assert "paste_shortcut" not in text.lower()
-
-
 @windows_only
 def test_no_one_to_ask_takes_the_default_and_an_upgrade_keeps_it(config: Path) -> None:
     output = pick(config, answers=None)
