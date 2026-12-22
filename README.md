@@ -28,7 +28,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the macOS Receiver's global shortcut can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
+3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the Receiver's global shortcut on macOS and Windows can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The Receiver makes the Transcript locally with Whisper `large-v3-turbo` (mixed Turkish + English) and pastes it as UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -38,7 +38,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 ```mermaid
 flowchart LR
     subgraph LaptopShortcut["Optional Laptop Trigger"]
-        HK["Hyprland Keybind / macOS Shortcut"] --> NTFY["voice-for-terminal-notify (ntfy)"]
+        HK["Hyprland Keybind / macOS & Windows Shortcut"] --> NTFY["voice-for-terminal-notify (ntfy)"]
     end
 
     subgraph iPhone["iPhone (/voice for terminal App)"]

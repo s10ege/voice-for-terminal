@@ -47,7 +47,7 @@ _CLIPBOARD_RETRY_SECONDS = 0.02
 
 
 class Win32Error(OSError):
-    """Raised when a Win32 call needed for pasting fails."""
+    """Raised when a Win32 call fails."""
 
 
 class _KEYBDINPUT(ctypes.Structure):
