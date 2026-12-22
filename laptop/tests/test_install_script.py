@@ -325,6 +325,14 @@ for arg in "$@"; do
       printf '%s\\n' "{n_restarts}"
       exit 0
       ;;
+    ActiveState)
+      printf '%s\\n' "{"activating" if crash_looping else "active"}"
+      exit 0
+      ;;
+    SubState)
+      printf '%s\\n' "{"auto-restart" if crash_looping else "running"}"
+      exit 0
+      ;;
   esac
 done
 exit 0
@@ -1083,6 +1091,19 @@ def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> Non
     assert "crashed before becoming healthy" in res.stderr
     assert "journalctl --user -u voice-for-terminal.service -n 50" in res.stderr
     assert "Timed out" not in res.stderr
+
+
+def test_health_check_rejects_stale_receiver_answering_while_service_crash_loops(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(ok_after=1)
+    h.set_systemctl(crash_looping=True)
+
+    res = h.run(extra_env={"VOICE_FOR_TERMINAL_HEALTH_TIMEOUT": "20"})
+    assert res.returncode != 0
+    assert "laptop receiver is ready" not in res.stdout
+    assert "crashed before becoming healthy" in res.stderr
+    assert "stale Receiver" in res.stderr
+    assert "journalctl --user -u voice-for-terminal.service -n 50" in res.stderr
 
 
 @pytest.mark.parametrize(

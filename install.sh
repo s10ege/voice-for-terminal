@@ -517,6 +517,8 @@ wait_for_health() {
   local deadline
   local health_body=""
   local n_restarts=""
+  local active_state=""
+  local sub_state=""
 
   if ! [[ "$timeout_sec" =~ ^[0-9]+$ ]]; then
     die "VOICE_FOR_TERMINAL_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
@@ -526,15 +528,19 @@ wait_for_health() {
   deadline=$(( $(date +%s) + timeout_sec ))
 
   while true; do
-    health_body="$(curl -fsS --max-time 2 "$health_url" </dev/null 2>/dev/null || true)"
-    if grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"; then
-      info "Receiver is healthy ($health_url)."
-      return 0
-    fi
-
     n_restarts="$(systemctl --user show -p NRestarts --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
     if [[ "$n_restarts" =~ ^[1-9][0-9]*$ ]] || systemctl --user is-failed --quiet "$SERVICE_NAME" </dev/null 2>/dev/null; then
-      die "$SERVICE_NAME crashed before becoming healthy. Inspect logs with: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
+      die "$SERVICE_NAME crashed before becoming healthy. A stale Receiver may still be holding the port (a health response from it does not mean this install worked); look for it with: ss -ltnp. Inspect logs with: journalctl --user -u $SERVICE_NAME -n 50 --no-pager"
+    fi
+
+    active_state="$(systemctl --user show -p ActiveState --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    sub_state="$(systemctl --user show -p SubState --value "$SERVICE_NAME" </dev/null 2>/dev/null || true)"
+    if [[ "$active_state" == "active" && "$sub_state" == "running" && "$n_restarts" == "0" ]]; then
+      health_body="$(curl -fsS --max-time 2 "$health_url" </dev/null 2>/dev/null || true)"
+      if grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"; then
+        info "Receiver is healthy ($health_url)."
+        return 0
+      fi
     fi
 
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
