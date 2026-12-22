@@ -8,11 +8,14 @@ from pathlib import Path
 import tomllib
 from typing import Mapping
 
+from voice_for_terminal.wordlist import GLOBAL_FILE_NAME
+
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "voice-for-terminal" / "config.toml"
 VALID_DEVICES = frozenset({"auto", "cuda", "cpu"})
-VALID_ENGINES = frozenset({"auto", "faster-whisper"})
+VALID_ENGINES = frozenset({"auto", "faster-whisper", "mlx"})
 DEFAULT_LAN_PORT = 8766
+DEFAULT_NTFY_CLICK_URL = "voice-for-terminal://dictate"
 
 
 class ConfigError(ValueError):
@@ -36,13 +39,18 @@ class Config:
     paste_enabled: bool = True
     ntfy_topic_url: str = ""
     ntfy_token: str = ""
-    ntfy_click_url: str = ""
+    ntfy_click_url: str = DEFAULT_NTFY_CLICK_URL
     config_path: Path = DEFAULT_CONFIG_PATH
 
     @property
     def tls_dir(self) -> Path:
         """Directory holding the receiver's self-signed certificate and private key."""
         return self.config_path.parent / "tls"
+
+    @property
+    def dictionary_path(self) -> Path:
+        """The global word list, next to config.toml."""
+        return self.config_path.parent / GLOBAL_FILE_NAME
 
     def validate_for_server(self) -> None:
         if not self.token.strip():
@@ -147,7 +155,7 @@ def load_config(config_path: str | Path | None = None) -> Config:
         paste_enabled=bool(_require_type(raw, "paste_enabled", bool, True)),
         ntfy_topic_url=str(_require_type(raw, "ntfy_topic_url", str, "")),
         ntfy_token=str(_require_type(raw, "ntfy_token", str, "")),
-        ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, "")),
+        ntfy_click_url=str(_require_type(raw, "ntfy_click_url", str, DEFAULT_NTFY_CLICK_URL)),
         config_path=path,
     )
 

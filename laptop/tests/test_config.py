@@ -21,7 +21,7 @@ def test_defaults_when_no_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert cfg.paste_enabled is True
     assert cfg.token == ""
     assert cfg.ntfy_topic_url == ""
-    assert cfg.ntfy_click_url == ""
+    assert cfg.ntfy_click_url == "voice-for-terminal://dictate"
 
 
 def test_loads_toml(tmp_path: Path) -> None:
@@ -41,7 +41,7 @@ def test_loads_toml(tmp_path: Path) -> None:
                 'paste_enabled = false',
                 'ntfy_topic_url = "https://ntfy.sh/example-topic"',
                 'ntfy_token = "file-ntfy-token"',
-                'ntfy_click_url = "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"',
+                'ntfy_click_url = "voice-for-terminal://dictate?source=ntfy"',
             ]
         ),
         encoding="utf-8",
@@ -58,7 +58,16 @@ def test_loads_toml(tmp_path: Path) -> None:
     assert cfg.paste_enabled is False
     assert cfg.ntfy_topic_url == "https://ntfy.sh/example-topic"
     assert cfg.ntfy_token == "file-ntfy-token"
-    assert cfg.ntfy_click_url == "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"
+    assert cfg.ntfy_click_url == "voice-for-terminal://dictate?source=ntfy"
+
+
+def test_ntfy_click_url_defaults_to_the_app_link_and_empty_opts_out(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('token = "t"\n', encoding="utf-8")
+    assert load_config(config_path=cfg_file).ntfy_click_url == "voice-for-terminal://dictate"
+
+    cfg_file.write_text('token = "t"\nntfy_click_url = ""\n', encoding="utf-8")
+    assert load_config(config_path=cfg_file).ntfy_click_url == ""
 
 
 def test_model_path_is_read_as_the_older_name_of_model(tmp_path: Path) -> None:
@@ -96,8 +105,7 @@ def test_validate_for_server_requires_token_and_valid_port() -> None:
     with pytest.raises(ConfigError, match="engine"):
         Config(token="secret", engine="whisper.cpp").validate_for_server()
 
-    with pytest.raises(ConfigError, match="engine"):
-        Config(token="secret", engine="mlx").validate_for_server()
+    Config(token="secret", engine="mlx").validate_for_server()
 
     Config(token="secret").validate_for_server()
 
@@ -119,7 +127,7 @@ def test_validate_for_notify_requires_http_url() -> None:
     Config(ntfy_topic_url="https://ntfy.sh/test-topic").validate_for_notify()
     Config(
         ntfy_topic_url="https://ntfy.sh/test-topic",
-        ntfy_click_url="shortcuts://run-shortcut?name=Yaz%C4%B1",
+        ntfy_click_url="voice-for-terminal://dictate?name=Yaz%C4%B1",
     ).validate_for_notify()
 
 

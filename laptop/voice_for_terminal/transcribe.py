@@ -1,8 +1,11 @@
-"""Local Whisper transcription backed by faster-whisper (CTranslate2)."""
+"""Local Whisper transcription with faster-whisper or MLX Whisper."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
+import gc
 import glob
 import io
 import logging
@@ -21,6 +24,7 @@ _CUDA_LIBS_LOCK = threading.Lock()
 VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
+CPU_COMPUTE_TYPE = "int8"
 
 
 class AudioDecodeError(ValueError):
@@ -58,6 +62,12 @@ def _preload_nvidia_libs() -> None:
                     except OSError:
                         continue
         _CUDA_LIBS_LOADED = True
+
+
+def is_cuda_out_of_memory(exc: BaseException) -> bool:
+    """True when `exc` is a CUDA/cuBLAS GPU out-of-memory failure."""
+    message = str(exc).lower()
+    return ("cuda" in message and "out of memory" in message) or "cublas_status_alloc_failed" in message
 
 
 def cuda_device_count() -> int:
@@ -121,12 +131,15 @@ class WhisperTranscriber:
         compute_type: str = "int8",
         language: str = "",
         initial_prompt: str = "",
+        cpu_fallback_model: str | None = None,
     ) -> None:
+        """`cpu_fallback_model` enables one CPU fallback, with that model, on CUDA out-of-memory."""
         self._model_path = model_path
         self._requested_device = device
         self._compute_type = compute_type
         self._language = language.strip() or None
         self._initial_prompt = initial_prompt.strip() or None
+        self._cpu_fallback_model = cpu_fallback_model
         self._model: Any = None
         self._lock = threading.Lock()
 
@@ -135,55 +148,105 @@ class WhisperTranscriber:
         with self._lock:
             self._ensure_loaded_unlocked()
 
+    def _cpu_fallback_allowed(self, exc: Exception) -> bool:
+        return self._cpu_fallback_model is not None and is_cuda_out_of_memory(exc)
+
+    def _fall_back_to_cpu_unlocked(self, reason: str) -> None:
+        """Release the GPU model and switch to the CPU model, once."""
+        logger.warning(
+            "CUDA out of memory (%s): falling back to CPU with model=%s compute_type=%s",
+            reason,
+            self._cpu_fallback_model,
+            CPU_COMPUTE_TYPE,
+        )
+        # Free the GPU model before the CPU one loads, and never fall back twice.
+        self._model = None
+        # huggingface_hub can leave the model in a reference cycle when the Hub is unreachable.
+        gc.collect()
+        self._model_path = self._cpu_fallback_model
+        self._requested_device = "cpu"
+        self._compute_type = CPU_COMPUTE_TYPE
+        self._cpu_fallback_model = None
+
     def _ensure_loaded_unlocked(self) -> Any:
         if self._model is not None:
             return self._model
 
         try:
-            if self._requested_device in {"auto", "cuda"}:
-                _preload_nvidia_libs()
-
-            import ctranslate2
-            from faster_whisper import WhisperModel
-
-            device = self._requested_device
-            if device == "auto":
-                device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
-
-            logger.info(
-                "Loading Whisper model=%s device=%s compute_type=%s",
-                self._model_path,
-                device,
-                self._compute_type,
-            )
-            self._model = WhisperModel(
-                self._model_path,
-                device=device,
-                compute_type=self._compute_type,
-            )
-            return self._model
+            return self._load_model_unlocked()
         except Exception as exc:
-            raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
+            if not self._cpu_fallback_allowed(exc):
+                raise TranscriptionError(f"Failed to initialize Whisper model: {exc}") from exc
+            self._fall_back_to_cpu_unlocked(str(exc))
+        return self._ensure_loaded_unlocked()
 
-    def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
-        """Decode audio bytes and return the transcribed text."""
+    def _load_model_unlocked(self) -> Any:
+        if self._requested_device in {"auto", "cuda"}:
+            _preload_nvidia_libs()
+
+        import ctranslate2
+        from faster_whisper import WhisperModel
+
+        device = self._requested_device
+        if device == "auto":
+            device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+
+        logger.info(
+            "Loading Whisper model=%s device=%s compute_type=%s",
+            self._model_path,
+            device,
+            self._compute_type,
+        )
+        self._model = WhisperModel(
+            self._model_path,
+            device=device,
+            compute_type=self._compute_type,
+        )
+        return self._model
+
+    def _run_unlocked(
+        self, model: Any, audio: np.ndarray, language: str | None, initial_prompt: str | None
+    ) -> tuple[list[str], Any]:
+        segments, info = model.transcribe(
+            audio,
+            language=language,
+            initial_prompt=initial_prompt,
+            vad_filter=VAD_FILTER,
+            beam_size=BEAM_SIZE,
+            condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
+        )
+        return [seg.text.strip() for seg in segments if seg.text and seg.text.strip()], info
+
+    def transcribe(
+        self, audio_bytes: bytes, *, language: str | None = None, initial_prompt: str | None = None
+    ) -> str:
+        """Decode audio bytes and return the transcribed text.
+
+        `initial_prompt` replaces the configured one for this Clip only.
+        """
         effective_language = self._language if language is None else language
+        prompt = self._initial_prompt if initial_prompt is None else initial_prompt.strip() or None
         audio = decode_audio_bytes(audio_bytes)
 
         with self._lock:
             model = self._ensure_loaded_unlocked()
             try:
-                segments, info = model.transcribe(
-                    audio,
-                    language=effective_language,
-                    initial_prompt=self._initial_prompt,
-                    vad_filter=VAD_FILTER,
-                    beam_size=BEAM_SIZE,
-                    condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
-                )
-                parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
+                parts, info = self._run_unlocked(model, audio, effective_language, prompt)
             except Exception as exc:
-                raise TranscriptionError(f"Whisper inference failed: {exc}") from exc
+                if not self._cpu_fallback_allowed(exc):
+                    raise TranscriptionError(f"Whisper inference failed: {exc}") from exc
+                oom_error = str(exc)
+            else:
+                oom_error = None
+            if oom_error is not None:
+                # Outside the except block, so the failed traceback no longer holds the GPU model.
+                model = None
+                self._fall_back_to_cpu_unlocked(oom_error)
+                model = self._ensure_loaded_unlocked()
+                try:
+                    parts, info = self._run_unlocked(model, audio, effective_language, prompt)
+                except Exception as retry_exc:
+                    raise TranscriptionError(f"Whisper inference failed: {retry_exc}") from retry_exc
 
         logger.info(
             "Transcribed %.2fs audio (detected_lang=%s prob=%.2f)",
@@ -192,3 +255,57 @@ class WhisperTranscriber:
             getattr(info, "language_probability", 0.0),
         )
         return " ".join(parts).strip()
+
+
+def _keep_speech(audio: np.ndarray) -> np.ndarray:
+    """Keep only the speech found by faster-whisper's default voice activity detection."""
+    from faster_whisper.vad import get_speech_timestamps
+
+    return np.concatenate([audio[:0], *(audio[c["start"] : c["end"]] for c in get_speech_timestamps(audio))])
+
+
+class MLXTranscriber:
+    """Transcribe Clips with MLX Whisper's process-wide model cache."""
+
+    # MLX streams belong to their thread. Keep loading and inference on the
+    # same thread even though the Receiver handles each Dictation on a new one.
+    _worker = ThreadPoolExecutor(max_workers=1)
+
+    def __init__(self, model_path: str, *, language: str = "", initial_prompt: str = "") -> None:
+        self._model_path = model_path
+        self._language = language.strip() or None
+        self._initial_prompt = initial_prompt.strip() or None
+        try:
+            self._transcribe, self.device = self._worker.submit(self._load).result()
+        except Exception as exc:
+            raise TranscriptionError(f"Failed to load MLX Whisper model {model_path}: {exc}") from exc
+
+    def _load(self) -> tuple[Callable[..., dict[str, Any]], str]:
+        from mlx.core import cpu, default_device, float16
+        from mlx_whisper.transcribe import ModelHolder, transcribe
+
+        # Populate the same cache transcribe() uses before /health becomes ready.
+        ModelHolder.get_model(self._model_path, float16)
+        return transcribe, "cpu" if default_device() == cpu else "gpu"
+
+    def transcribe(
+        self, audio_bytes: bytes, *, language: str | None = None, initial_prompt: str | None = None
+    ) -> str:
+        # MLX Whisper has no vad_filter and invents text from silence. Apply the
+        # same voice activity detection faster-whisper uses and skip silent Clips.
+        audio = _keep_speech(decode_audio_bytes(audio_bytes))
+        if not audio.size:
+            logger.info("No speech detected in Clip; skipping MLX transcription")
+            return ""
+        try:
+            result = self._worker.submit(
+                self._transcribe,
+                audio,
+                path_or_hf_repo=self._model_path,
+                language=self._language if language is None else language,
+                initial_prompt=self._initial_prompt if initial_prompt is None else initial_prompt.strip() or None,
+                condition_on_previous_text=CONDITION_ON_PREVIOUS_TEXT,
+            ).result()
+            return result["text"].strip()
+        except Exception as exc:
+            raise TranscriptionError(f"MLX Whisper inference failed: {exc}") from exc

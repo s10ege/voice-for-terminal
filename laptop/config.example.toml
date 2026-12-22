@@ -17,16 +17,19 @@ port = 8765
 # ~/.config/voice-for-terminal/tls and announces itself on the local network (mDNS).
 lan_port = 8766
 
-# Speech engine: "auto" picks one for this computer, or set "faster-whisper".
+# "auto" uses MLX Whisper on Apple Silicon with macOS 14+ when it loads.
+# Intel Macs and macOS 13 use faster-whisper on the CPU.
+# Set "mlx" to require MLX (leave device on "auto"), or "faster-whisper" to require that engine.
 # The Receiver logs its engine, model and device choice at startup.
 engine = "auto"
 
-# Whisper model, downloaded on first run. Empty picks one for this computer: large-v3-turbo on an
-# NVIDIA GPU, the smaller "small" on the processor. Or set a faster-whisper model name such as
-# "large-v3-turbo", or the path to a local CTranslate2 model directory.
+# Empty downloads large-v3-turbo for MLX or NVIDIA, or "small" for the CPU.
+# MLX takes a Hugging Face ID (default "mlx-community/whisper-large-v3-turbo")
+# or local MLX model directory. faster-whisper takes a model name or CTranslate2 directory.
 model = ""
 
 # faster-whisper compute device: "auto" (CUDA if an NVIDIA GPU is found, else CPU), "cuda", or "cpu".
+# Only "auto" switches to the CPU when the GPU runs out of memory; see README.md.
 # Setting "cuda" or "cpu" also keeps the automatic engine choice on faster-whisper.
 device = "auto"
 
@@ -39,6 +42,8 @@ compute_type = "int8"
 language = ""
 
 # Optional vocabulary hint for Whisper (helps mixed Turkish/English technical terms).
+# Words from dictionary.txt (next to this file) and the active project's .voice-for-terminal.txt
+# are added after it; see the README.
 initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, lock screen"
 
 # Set to false to return transcripts over HTTP without pasting into the focused window.
@@ -51,6 +56,6 @@ ntfy_topic_url = ""
 # Optional bearer token if your ntfy topic requires authentication.
 ntfy_token = ""
 
-# Optional notification tap link and Record action button; empty keeps a cue only.
-# iOS app example: "voice-for-terminal://dictate"
-ntfy_click_url = ""
+# Notification tap link and Record action button. The default opens the /voice for terminal
+# iOS app and starts a Dictation; set it to "" to keep the notification a cue only.
+ntfy_click_url = "voice-for-terminal://dictate"

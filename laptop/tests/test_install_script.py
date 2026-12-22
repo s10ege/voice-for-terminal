@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import threading
+import tomllib
 
 import pytest
 
@@ -111,6 +112,7 @@ class InstallerHarness:
         self.state_dir = tmp_path / "stub-state"
         self.state_dir.mkdir()
         self.log_file = self.state_dir / "calls.log"
+        self.service_started_flag = self.state_dir / "service-started"
         self.origin = _create_local_origin_repo(tmp_path)
 
         for name in CORE_BINARIES:
@@ -280,6 +282,7 @@ exec "{sys.executable}" "$@"
         user_bus_ok: bool = True,
         wayland_in_env: bool = True,
         crash_looping: bool = False,
+        stopped: bool = False,
         active_services: tuple[str, ...] = (),
     ) -> None:
         """Configure stubbed systemctl behavior.
@@ -287,6 +290,9 @@ exec "{sys.executable}" "$@"
         crash_looping models voice-for-terminal.service with Restart=on-failure and
         RestartSec=3 crashing on start: systemd keeps restarting it (NRestarts
         grows) and it never reaches the failed state.
+
+        stopped models the service exiting cleanly after it was started, which
+        Restart=on-failure does not restart.
 
         active_services names units that `systemctl is-active` reports as active
         (for example "ufw").
@@ -297,10 +303,19 @@ exec "{sys.executable}" "$@"
         show_env_rc = 0 if user_bus_ok else 1
         show_env_out = "WAYLAND_DISPLAY=wayland-1" if wayland_in_env else "PATH=/usr/bin"
         n_restarts = 2 if crash_looping else 0
+        active_state, sub_state = "active", "running"
+        if crash_looping:
+            active_state, sub_state = "activating", "auto-restart"
+        elif stopped:
+            active_state, sub_state = "inactive", "dead"
         _write_exec(
             self.bin_dir / "systemctl",
             f"""#!/usr/bin/env bash
 echo "systemctl $*" >> "{self.log_file}"
+if [[ "${{1:-}}" == "--user" && {show_env_rc} -ne 0 ]]; then
+  echo "Failed to connect to user scope bus" >&2
+  exit 1
+fi
 for arg in "$@"; do
   case "$arg" in
     show-environment)
@@ -320,8 +335,28 @@ for arg in "$@"; do
     is-failed)
       exit 1
       ;;
+    disable|stop)
+      rm -f "{self.service_started_flag}"
+      exit 0
+      ;;
+    restart)
+      touch "{self.service_started_flag}"
+      exit 0
+      ;;
     NRestarts)
       printf '%s\\n' "{n_restarts}"
+      exit 0
+      ;;
+    ActiveState)
+      if [[ ! -f "{self.service_started_flag}" ]]; then
+        echo inactive
+        exit 0
+      fi
+      printf '%s\\n' "{active_state}"
+      exit 0
+      ;;
+    SubState)
+      printf '%s\\n' "{sub_state}"
       exit 0
       ;;
   esac
@@ -487,6 +522,22 @@ ERR
       [[ -f "{self.serve_enabled_flag}" ]] || exit 1
     fi
 
+    if [[ "${{@: -1}}" == "off" ]]; then
+      "{sys.executable}" - "{self.serve_config_file}" <<'OFF'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+for host_port, web in config.get("Web", {{}}).items():
+    if host_port.endswith(":443"):
+        web["Handlers"].pop("/", None)
+with open(sys.argv[1], "w") as f:
+    json.dump(config, f)
+OFF
+      exit 0
+    fi
+
     target="${{@: -1}}"
     "{sys.executable}" - "{self.serve_config_file}" "$target" <<'SAVE'
 import json
@@ -510,7 +561,12 @@ esac
 """,
         )
 
-    def set_curl(self, *, ok_after: int = 1, use_real: bool = False) -> None:
+    def set_curl(self, *, ok_after: int = 1, use_real: bool = False, stale_receiver: bool = False) -> None:
+        """Configure stubbed curl; /health answers only once the service was started.
+
+        stale_receiver models another Receiver that owns the port and answers
+        whether or not the service is started.
+        """
         self.remove_bin("curl")
         if use_real:
             real_curl = shutil.which("curl")
@@ -526,6 +582,9 @@ esac
             self.bin_dir / "curl",
             f"""#!/usr/bin/env bash
 echo "curl $*" >> "{self.log_file}"
+if [[ "{stale_receiver}" != True && ! -f "{self.service_started_flag}" ]]; then
+  exit 7
+fi
 count=0
 if [[ -f "{counter_file}" ]]; then
   count="$(cat "{counter_file}")"
@@ -612,6 +671,11 @@ def test_fresh_install_cpu_piped_stdin(tmp_path: Path) -> None:
     assert len(cfg.token) == 64
     assert cfg.host == "127.0.0.1"
     assert cfg.port == 8765
+    written = tomllib.loads(config_file.read_text(encoding="utf-8"))
+    assert written["ntfy_click_url"] == "voice-for-terminal://dictate"
+    output = res.stdout + res.stderr
+    assert "shortcuts://" not in output
+    assert "Shortcut" not in output
 
     assert unit_file.read_text(encoding="utf-8") == (
         REPO_ROOT / "laptop" / "systemd" / "voice-for-terminal.service"
@@ -1079,6 +1143,42 @@ def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> Non
     assert "Timed out" not in res.stderr
 
 
+def test_health_check_rejects_stale_receiver_answering_while_service_crash_loops(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(ok_after=1)
+    h.set_systemctl(crash_looping=True)
+
+    res = h.run(extra_env={"VOICE_FOR_TERMINAL_HEALTH_TIMEOUT": "20"})
+    assert res.returncode != 0
+    assert "laptop receiver is ready" not in res.stdout
+    assert "crashed before becoming healthy" in res.stderr
+    assert "stale Receiver" in res.stderr
+    assert "journalctl --user -u voice-for-terminal.service -n 50" in res.stderr
+
+
+def test_install_rejects_stale_receiver_while_restarted_service_is_still_loading(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_curl(stale_receiver=True)
+
+    res = h.run()
+    assert res.returncode != 0
+    assert "laptop receiver is ready" not in res.stdout
+    assert "stale Receiver" in res.stderr
+    assert "journalctl --user -u voice-for-terminal.service -n 50" in res.stderr
+
+
+def test_health_check_fails_fast_when_service_stops_while_health_answers(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(stopped=True)
+
+    res = h.run(extra_env={"VOICE_FOR_TERMINAL_HEALTH_TIMEOUT": "20"})
+    assert res.returncode != 0
+    assert "laptop receiver is ready" not in res.stdout
+    assert "stopped or crashed before becoming healthy" in res.stderr
+    assert "stale Receiver" in res.stderr
+    assert "Timed out" not in res.stderr
+
+
 @pytest.mark.parametrize(
     ("setup_case", "expected_snippet"),
     [
@@ -1087,7 +1187,7 @@ def test_health_check_fails_fast_when_service_crash_loops(tmp_path: Path) -> Non
         ("wl-copy-only", "wtype"),
         ("wtype-only", "wl-copy"),
         ("no-python-or-uv", "Python 3.11+ or uv"),
-        ("non-linux", "requires Linux"),
+        ("unsupported-os", "requires Linux or macOS"),
     ],
 )
 def test_prerequisite_failures_print_clear_fix_and_do_not_install(
@@ -1109,9 +1209,9 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     elif setup_case == "no-python-or-uv":
         h.set_uv(enabled=False)
         h.set_python3(enabled=True, fake_old_version=True)
-    elif setup_case == "non-linux":
+    elif setup_case == "unsupported-os":
         h.remove_bin("uname")
-        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho Darwin\n")
+        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho FreeBSD\n")
 
     res = h.run(extra_env=extra_env)
     assert res.returncode != 0
@@ -1253,9 +1353,11 @@ def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> N
 
 
 def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+
     class _HealthHandler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            if self.path == "/health":
+            if self.path == "/health" and h.service_started_flag.exists():
                 body = b'{"ok": true}'
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json")
@@ -1275,7 +1377,6 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
     thread.start()
 
     try:
-        h = InstallerHarness(tmp_path)
         h.set_curl(use_real=True)
         config_dir = h.home / ".config" / "voice-for-terminal"
         config_dir.mkdir(parents=True)

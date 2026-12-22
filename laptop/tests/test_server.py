@@ -7,13 +7,14 @@ from contextlib import contextmanager
 import http.client
 import json
 import threading
+import time
 from types import SimpleNamespace
 from typing import Callable
 
 import faster_whisper
 import pytest
 
-from voice_for_terminal.paste import PasteError
+from voice_for_terminal.paste import PasteError, paste_text
 from voice_for_terminal.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
 
@@ -174,6 +175,36 @@ def test_dictate_rejects_body_over_limit() -> None:
             headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
         )
         assert status == 413
+        assert "error" in payload
+        assert stub.received == []
+        assert pasted == []
+
+
+@pytest.mark.parametrize(
+    ("path", "extra_headers", "expected_status"),
+    [
+        ("/dictate", {"Authorization": "Bearer wrong-token"}, 401),
+        ("/dictate", {LANGUAGE_HEADER: "yue"}, 400),
+        ("/dictate", {"Content-Length": "invalid"}, 400),
+        ("/dictate", {"Transfer-Encoding": "chunked"}, 400),
+        ("/dictate", {}, 413),
+        ("/missing", {}, 404),
+    ],
+)
+def test_rejection_reaches_a_client_that_is_still_uploading(
+    path: str, extra_headers: dict[str, str | bytes], expected_status: int
+) -> None:
+    # Larger than the socket buffers, so the upload only completes if the server keeps reading.
+    body = b"\n" * (16 * 1024 * 1024)
+    with running_server(max_body_bytes=1024) as (addr, stub, pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            path,
+            body=body,
+            headers={"Authorization": "Bearer test-secret", **extra_headers},
+        )
+        assert status == expected_status
         assert "error" in payload
         assert stub.received == []
         assert pasted == []
@@ -484,3 +515,46 @@ def test_dictate_language_header_overrides_transcriber_config_language(
 
     assert seen_languages == ["en", "tr"]
     assert pasted == ["ok-en", "ok-tr"]
+
+
+def test_overlapping_dictations_each_reach_the_wayland_paste_once() -> None:
+    clipboard: list[str] = []
+    pasted: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> None:
+        tool = cmd[0].rsplit("/", 1)[-1]
+        if tool == "wl-copy" and "--primary" not in cmd:
+            clipboard[:] = [kwargs["input"].decode("utf-8")]  # type: ignore[union-attr]
+        elif tool == "wtype":
+            pasted.append(clipboard[0])
+
+    def wayland_paster(text: str) -> str:
+        return paste_text(
+            text,
+            which=lambda name: None if name == "omarchy-clipboard-paste-text" else f"/fake/{name}",
+            run=fake_run,
+            sleep=lambda _s: time.sleep(0.1),
+            platform="linux",
+        )
+
+    with running_server(transcribe_fn=lambda audio: audio.decode(), paster=wayland_paster) as (addr, _stub, _p):
+        results: list[int] = []
+
+        def dictate(audio: bytes) -> None:
+            status, _ = _request(
+                addr,
+                "POST",
+                "/dictate",
+                body=audio,
+                headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
+            )
+            results.append(status)
+
+        threads = [threading.Thread(target=dictate, args=(word,)) for word in (b"alpha", b"bravo")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+
+    assert results == [200, 200]
+    assert sorted(pasted) == ["alpha", "bravo"]

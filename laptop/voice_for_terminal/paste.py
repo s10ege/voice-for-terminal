@@ -1,8 +1,9 @@
-"""Text paste helpers for Wayland and Windows that never press Enter."""
+"""Text paste helpers for Wayland, macOS and Windows that never press Enter."""
 
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import threading
 import time
 from typing import Callable, Protocol, Sequence
 
+from voice_for_terminal.macos import MacKeyboard
 from voice_for_terminal.win32 import VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V, Foreground, Win32Desktop
 
 
@@ -30,7 +32,7 @@ _SHIFT_INSERT_PROGRAMS = {
     "wezterm-gui.exe",
 }
 # Requests run on separate threads, and two pastes must not interleave clipboard and keys.
-_windows_paste_lock = threading.Lock()
+_paste_lock = threading.Lock()
 
 
 class WindowsDesktop(Protocol):
@@ -65,9 +67,11 @@ def paste_text(
     sleep: Callable[[float], None] = time.sleep,
     platform: str = sys.platform,
     desktop: WindowsDesktop | None = None,
+    keyboard: MacKeyboard | None = None,
 ) -> str:
     """Paste text into the currently focused window without pressing Enter.
 
+    On macOS, copies the text to the clipboard and sends Cmd+V via Quartz.
     On Windows, copies the text to the clipboard and sends Ctrl+V (Shift+Insert for
     mintty, PuTTY, KiTTY, Alacritty and WezTerm). Otherwise assumes Wayland: prefers
     `omarchy-clipboard-paste-text --universal` when available (which sends Ctrl+Shift+V
@@ -79,8 +83,37 @@ def paste_text(
     if not cleaned:
         return "noop"
 
+    with _paste_lock:
+        backend = _paste_cleaned(
+            cleaned,
+            which=which,
+            run=run,
+            sleep=sleep,
+            platform=platform,
+            desktop=desktop,
+            keyboard=keyboard,
+        )
+        # The focused app reads the clipboard only after it handles the keystroke, so keep
+        # the lock briefly or the next paste could replace this Transcript first.
+        sleep(_CLIPBOARD_SETTLE_SECONDS)
+        return backend
+
+
+def _paste_cleaned(
+    cleaned: str,
+    *,
+    which: Callable[[str], str | None],
+    run: Callable[..., object],
+    sleep: Callable[[float], None],
+    platform: str,
+    desktop: WindowsDesktop | None,
+    keyboard: MacKeyboard | None,
+) -> str:
+    """Copy the Transcript and send the paste keystroke; the caller holds `_paste_lock`."""
     if platform == "win32":
         return _paste_windows(cleaned, desktop or _real_desktop())
+    if platform == "darwin":
+        return _paste_macos(cleaned, run, keyboard)
 
     backend = select_paste_backend(which)
 
@@ -134,6 +167,43 @@ def paste_text(
 
 
 @functools.cache
+def _real_keyboard() -> MacKeyboard:
+    return MacKeyboard()
+
+
+def _accessibility_target() -> str:
+    """Name what macOS grants access to: framework builds of Python run as their Python.app."""
+    app = os.path.join(os.path.realpath(sys.base_prefix), "Resources", "Python.app")
+    return app if os.path.isdir(app) else os.path.realpath(sys.executable)
+
+
+def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard | None) -> str:
+    try:
+        # A LaunchAgent may have no locale. Make pbcopy interpret stdin as UTF-8.
+        run(
+            ["/usr/bin/pbcopy"],
+            input=cleaned.encode("utf-8"),
+            env={**os.environ, "LC_ALL": "en_US.UTF-8"},
+            check=True,
+            timeout=_PASTE_TIMEOUT_SECONDS,
+        )
+        keyboard = keyboard or _real_keyboard()
+        if not keyboard.can_post_events():
+            keyboard.request_access_once()
+            raise PasteError(
+                "macOS paste blocked. The Transcript is on the clipboard and can be pasted by hand. "
+                "In System Settings > Privacy & Security > Accessibility, "
+                f"switch on the Receiver's Python ({_accessibility_target()}), "
+                'or add it with "+" if it is not listed, then dictate again. '
+                "Restart the Receiver if pasting is still blocked."
+            )
+        keyboard.send_cmd_v()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PasteError(f"macOS paste failed: {exc}") from exc
+    return "macos"
+
+
+@functools.cache
 def _real_desktop() -> WindowsDesktop:
     return Win32Desktop()
 
@@ -144,11 +214,10 @@ def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
     The Transcript stays on the clipboard so it can be pasted again by hand.
     """
     try:
-        with _windows_paste_lock:
-            desktop.set_clipboard_text(cleaned)
-            focused = desktop.foreground()
-            chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
-            desktop.send_chord(chord)
+        desktop.set_clipboard_text(cleaned)
+        focused = desktop.foreground()
+        chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
+        desktop.send_chord(chord)
     except OSError as exc:
         raise PasteError(f"Windows paste failed: {exc}") from exc
     return "windows"

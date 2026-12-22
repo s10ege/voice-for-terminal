@@ -2,7 +2,7 @@
 
 Say and read in your terminal
 
-Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop using local GPU Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop or a Mac (macOS 13 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
@@ -28,7 +28,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voice-for-terminal://dictate"`, tapping it opens the /voice for terminal app and starts a Dictation immediately.
+3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The Receiver makes the Transcript locally with Whisper `large-v3-turbo` (mixed Turkish + English) and pastes it as UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -48,7 +48,7 @@ flowchart LR
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
-    NTFY -. "Optional tap link (ntfy_click_url)" .-> DL
+    NTFY -. "Default tap link (ntfy_click_url)" .-> DL
 
     subgraph Tailnet["Optional: Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -75,8 +75,8 @@ flowchart LR
 
 ### Repository Layout
 
-- [`install.sh`](install.sh) - One-line installer and upgrader for the Linux Receiver.
-- [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local `faster-whisper` engine, Wayland and Windows paste helper), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
+- [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
+- [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -186,6 +186,51 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) Clips (`edge-tts` `tr-TR-
 
 ---
 
+## Receiver speech engine on macOS
+
+On Apple Silicon with macOS 14 or newer, the Receiver automatically loads MLX Whisper with the multilingual [large-v3-turbo model](https://huggingface.co/mlx-community/whisper-large-v3-turbo) in FP16. The first run downloads about 1.6 GB. If MLX fails to load, the Receiver logs the error and tries `faster-whisper` on the CPU with `int8` (your `model` if `faster-whisper` can load it, else `small`). Set `engine = "mlx"` to require MLX and see any startup error directly.
+
+Intel Macs and Apple Silicon Macs running macOS 13 use `faster-whisper` on the CPU with the smaller multilingual `small` model. Mixed Turkish and English may be less accurate on the smaller model. Both engines accept `tr` and `en` for a single Dictation. For mixed speech, leave `language = ""` and omit the language header.
+
+This is a personal project. Testing on older and Intel Macs is limited to the maintainer's own hardware, and speed may vary. Python 3.12 wheels resolve for Intel macOS 13. A native Intel run is still pending. Run the check from the repository root with native Python 3.12.
+
+```bash
+python3.12 -m venv laptop/.venv
+laptop/.venv/bin/python -m pip install ./laptop
+laptop/.venv/bin/voice-for-terminal-speed --config /dev/null
+```
+
+The speed check uses the bundled sample Clip with default settings and never pastes. On Intel, look for `engine=faster-whisper model=small device=cpu` and a time in seconds per Dictation. To compare `base`, put `model = "base"` in a TOML file and pass its path to `--config`. The maintainer will keep `small` if it takes about five seconds or less on the Intel Mac running macOS 13 and switch to `base` if it takes longer.
+
+### Install on macOS
+
+Needs macOS 13 Ventura or newer, in Terminal on the Mac itself (not over SSH), as your normal user (not root). Python, git and Xcode tools do not need to be installed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
+```
+
+The installer:
+
+- Refuses macOS older than 13 with a clear message, before changing anything.
+- Refuses to replace a git checkout or unrelated files in `~/.local/share/voice-for-terminal`.
+- Downloads the source and installs [`uv`](https://docs.astral.sh/uv/) if you have none (into `~/.local/share/voice-for-terminal/runtime/uv`, no change to your shell profile). `uv` then provides a private Python 3.12 (`~/.local/share/voice-for-terminal/runtime/python`) and the Receiver's virtualenv (`~/.local/share/voice-for-terminal/.venv`).
+- Creates `~/.config/voice-for-terminal/config.toml` with a generated bearer token and the Receiver's certificate once, as on Linux.
+- Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log`, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
+- Explains the incoming-connections prompt macOS shows the first time your iPhone connects: choose **Allow**.
+- Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python. If a future release has to change it, the installer tells you to switch the new entry on.
+- Runs the speed check to show the expected seconds per Dictation, sets up Tailscale Serve if Tailscale is installed and signed in, and shows the Pairing QR code.
+
+**Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python.
+
+**Uninstall:** `install.sh --uninstall` and `install.sh --uninstall --purge` work the same on macOS and Linux; see [Uninstall](#uninstall). On macOS they also remove the LaunchAgent. macOS keeps the Accessibility and Firewall entries; remove them in System Settings if you want them gone.
+
+### Pasting on macOS
+
+The Receiver copies each Transcript to the clipboard and sends `Cmd+V`. It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand.
+
+The keystroke uses the position of `V` on a US keyboard, so layouts that move that key, such as Turkish F and Dvorak, do not paste correctly yet ([#52](https://github.com/s10ege/voice-for-terminal/issues/52)).
+
 ## Receiver Setup (Linux / Wayland / Hyprland)
 
 ### Quick Install
@@ -202,7 +247,7 @@ The installer automates the manual steps below:
 - Installs or upgrades the Receiver into `~/.local/share/voice-for-terminal`, selecting the `cuda` extra only when an NVIDIA driver is present.
 - Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
 - Creates the laptop's own TLS certificate once (EC P-256, valid 10 years) in `~/.config/voice-for-terminal/tls/`. The key is `chmod 600` in a `chmod 700` directory. Re-running the installer reuses the certificate, so already paired phones keep working.
-- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits for `/health`.
+- Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits until that service itself is running and `/health` answers. If the service stops or crashes, or a stale Receiver still holds the port, the installer exits with an error instead of reporting ready.
 - If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never changes firewall rules without asking. When it cannot ask (no terminal) or the firewall is not `ufw`, it prints the exact commands instead.
 - Runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, then runs `voice-for-terminal-pair` to show the Pairing QR code in the terminal.
 - **Optional Tailscale:** only when Tailscale is installed and signed in, it also fronts the configured Receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission) and puts the resulting HTTPS URL in the Pairing QR code. If Tailscale is missing or the step fails, the installer says so and Pairing covers your Wi-Fi only.
@@ -228,7 +273,22 @@ If that config sets `host` to anything other than a loopback address (for exampl
 
 ### Uninstall
 
-If you set up the optional Tailscale route, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
+The installer removes the Receiver on Linux and macOS. Run it from the install directory, or pipe it:
+
+```bash
+bash ~/.local/share/voice-for-terminal/install.sh --uninstall           # keeps your config, certificate and token
+bash ~/.local/share/voice-for-terminal/install.sh --uninstall --purge   # removes those too
+# or, without the local copy (for example to purge after a plain uninstall):
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall --purge
+```
+
+- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
+- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and reminds you of the `ufw` rule to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
+
+The installer removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
+
+To do the same by hand on Linux, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
 Stop and remove the systemd user service, remove the verified Receiver route, and remove the install directory:
 
@@ -242,7 +302,7 @@ rm -rf ~/.local/share/voice-for-terminal
 
 If the installer opened a `ufw` rule for the Wi-Fi port, list it with `sudo ufw status numbered` and remove the rule commented `voice-for-terminal` (`sudo ufw delete <number>`).
 
-Optionally, also remove your config, certificate, and bearer token:
+Optionally, also remove your config, certificate, bearer token, and global word list (`dictionary.txt`; copy it elsewhere first if you want to keep it):
 
 ```bash
 rm -rf ~/.config/voice-for-terminal
@@ -294,13 +354,48 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `token` - Shared bearer token matching the iPhone app settings.
 - `host` / `port` - Plain HTTP listener. Defaults to `127.0.0.1:8765`; `host` must stay a loopback address, so only this laptop (and `tailscale serve`) reaches it.
 - `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
-- `engine` - `"auto"` picks the speech engine for this computer, or set `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
-- `model` - Leave `""` to pick for this computer (`large-v3-turbo` on an NVIDIA GPU, the smaller `small` on the processor), or set a `faster-whisper` model name (auto-downloaded on first run) or a local CTranslate2 model directory path. Older configs may call this `model_path`.
-- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`).
+- `engine` - `"auto"` picks the speech engine for this computer, or set `"mlx"` (Apple Silicon on macOS 14+) or `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
+- `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
-- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
+- `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
-- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voice-for-terminal://dictate"` to open the /voice for terminal iOS app and start a Dictation. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
+- `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
+
+#### Word lists for names and technical words
+
+Whisper spells your project names and commands better when it is given them as a hint. Write them in plain text files on this computer; the Receiver adds them to `initial_prompt` for every Dictation and never sends them anywhere.
+
+- **Global list**, used everywhere: `~/.config/voice-for-terminal/dictionary.txt`, next to `config.toml`. Start from `laptop/examples/dictionary.txt`.
+- **Project list**, optional and small: a file named `.voice-for-terminal.txt` in the project root. Start from `laptop/examples/project.voice-for-terminal.txt`.
+
+Write one word or short term per line, up to 64 characters; longer lines are skipped. Blank lines and lines starting with `#` are ignored. A `[words]` header is optional; other `[sections]` are skipped, so the same files can hold more later.
+
+```text
+# ~/.config/voice-for-terminal/dictionary.txt
+Claude Code
+kubectl
+çalıştır
+```
+
+When a Dictation arrives, the Receiver looks at the window that has the focus, finds the nearest `.voice-for-terminal.txt` at or above the directory open there, and merges its words with the global list: project words first, duplicates removed, about 400 characters in all because Whisper reads only a short hint. A long `initial_prompt` uses up that space; the log says how many words did not fit.
+
+How the directory is found:
+
+- **Hyprland**: a path in the window title that matches the working directory of a shell or program running in the window. Without a path in the title, those working directories alone.
+- **Windows**: a full path to a folder or file in the window title, such as `C:\code\app`.
+- **macOS**: a path to a folder or file in the window title, such as `~/code/app`. This uses the same Accessibility access as pasting.
+- **Other Linux desktops**: not detected, so only the global list is used.
+
+On Windows and macOS, set your terminal or shell to show the full path in the window title if it does not already. When the Receiver is unsure, it uses the global list only and never picks another project's list. It is unsure when:
+
+- there is no focused window, or its title or processes cannot be read (on macOS, also when Accessibility access is missing);
+- no directory is found, or it has no project file;
+- the window title names more than one project, or on Hyprland a project that no shell or program in the window is in;
+- the title has no path, and the shells and programs in the window are in different projects or one of them is outside the project (some terminals run all their windows as one program, so this can be another window);
+- the window runs a terminal multiplexer (tmux, screen, zellij, herdr and similar) or `ssh`, because the shell you see there runs somewhere else.
+
+The log says which project file was applied. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list.
 
 #### 3. Create the Certificate and Open the Wi-Fi Port
 
@@ -349,10 +444,10 @@ Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE
 
 ### 5. Optional Laptop Nudge Trigger (`ntfy` Chime)
 
-A laptop keybind can chime your iPhone when you are ready to talk. Configure `ntfy_click_url = "voice-for-terminal://dictate"` so tapping the notification or its **Record** button opens the /voice for terminal iOS app and starts a Dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
+A laptop keybind can chime your iPhone when you are ready to talk. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"`, so tapping the notification or its **Record** button opens the /voice for terminal iOS app and starts a Dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voice-for-terminal/config.toml`.
-2. Set `ntfy_click_url = "voice-for-terminal://dictate"` in `~/.config/voice-for-terminal/config.toml` so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. If unset, the notification remains a cue to start a Dictation yourself. (If you do not install the app and use the iOS Shortcut fallback instead, see [`docs/ios-shortcut.md`](docs/ios-shortcut.md).)
+2. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"` (already set in the config the installer writes), so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. Set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` if you want the notification to stay a cue to start a Dictation yourself.
 3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
@@ -371,7 +466,7 @@ bind = SUPER SHIFT, V, exec, ~/.local/share/voice-for-terminal/.venv/bin/voice-f
 
 ## Run the demo on the laptop
 
-Try a full Dictation directly on the laptop without an iPhone app installed yet. `voice-for-terminal-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s the 16 kHz mono AAC (`.m4a`) Clip to the local Receiver's `/dictate` endpoint with your bearer token.
+Try a full Dictation directly on a Linux laptop without an iPhone app installed yet. `voice-for-terminal-demo` records from your default laptop microphone using the same silence rules as the iPhone app (~10 s trailing silence auto-stop, 8 s no-speech cancel, 5-minute cap) and `POST`s the 16 kHz mono AAC (`.m4a`) Clip to the local Receiver's `/dictate` endpoint with your bearer token.
 
 1. **Install or update:**
    - **Already installed** (`~/.local/share/voice-for-terminal` exists): pull the latest code and reinstall so the `voice-for-terminal-demo` command is created:
@@ -427,7 +522,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
-- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).
 - **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 

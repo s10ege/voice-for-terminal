@@ -16,8 +16,7 @@ from voice_for_terminal.notify import NotifyError, main, send_speak_now
     [
         "",
         "voice-for-terminal://dictate",
-        "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal",
-        "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal&input=text&text=tr,en;x",
+        "voice-for-terminal://dictate?source=ntfy&lang=tr,en;x",
     ],
 )
 def test_send_speak_now_posts_headers_and_optional_token(click_url: str) -> None:
@@ -75,9 +74,76 @@ def test_main_rejects_non_ascii_click_url_before_sending(
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
         'ntfy_topic_url = "http://127.0.0.1:9/test-topic"\n'
-        f'ntfy_click_url = "shortcuts://run-shortcut?name={name}"\n',
+        f'ntfy_click_url = "voice-for-terminal://dictate?name={name}"\n',
         encoding="utf-8",
     )
 
     assert main(["--config", str(cfg_file)]) == 1
     assert capsys.readouterr().err.startswith("voice-for-terminal-notify: ntfy_click_url must contain only ASCII")
+
+
+def _run_main(monkeypatch: pytest.MonkeyPatch, cfg_file: Path) -> tuple[int, list[str]]:
+    sent: list[str] = []
+
+    def fake_send(_topic_url: str, *, click_url: str = "", **_kwargs: object) -> None:
+        sent.append(click_url)
+
+    monkeypatch.setattr("voice_for_terminal.notify.send_speak_now", fake_send)
+    return main(["--config", str(cfg_file)]), sent
+
+
+def test_main_defaults_click_url_to_the_app_link(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('ntfy_topic_url = "https://ntfy.sh/test-topic"\n', encoding="utf-8")
+
+    code, sent = _run_main(monkeypatch, cfg_file)
+
+    assert code == 0
+    assert sent == ["voice-for-terminal://dictate"]
+    assert capsys.readouterr().err == ""
+
+
+def test_main_empty_click_url_sends_a_cue_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        'ntfy_topic_url = "https://ntfy.sh/test-topic"\nntfy_click_url = ""\n', encoding="utf-8"
+    )
+
+    code, sent = _run_main(monkeypatch, cfg_file)
+
+    assert code == 0
+    assert sent == [""]
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(
+    "legacy_url",
+    [
+        "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal",
+        "shortcuts://run-shortcut?name=Yazı",
+    ],
+)
+def test_main_replaces_a_legacy_shortcuts_link_and_warns(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    legacy_url: str,
+) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        'ntfy_topic_url = "https://ntfy.sh/test-topic"\n'
+        f'ntfy_click_url = "{legacy_url}"\n',
+        encoding="utf-8",
+    )
+
+    code, sent = _run_main(monkeypatch, cfg_file)
+
+    assert code == 0
+    assert sent == ["voice-for-terminal://dictate"]
+    err = capsys.readouterr().err
+    assert err.startswith("voice-for-terminal-notify: the iOS Shortcut is being retired")
+    assert "voice-for-terminal://dictate" in err

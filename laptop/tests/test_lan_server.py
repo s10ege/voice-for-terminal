@@ -105,6 +105,21 @@ def test_dictate_still_requires_the_bearer_token_over_https(identity: tls.TlsIde
         assert (status, payload) == (200, {"text": "merhaba Claude Code"})
 
 
+def test_rejection_reaches_a_client_that_is_still_uploading_over_https(
+    identity: tls.TlsIdentity,
+) -> None:
+    # Larger than the socket buffers, so the upload only completes if the server keeps reading.
+    body = b"x" * (16 * 1024 * 1024)
+    with running_lan_server(identity) as server:
+        status, payload = https_request(
+            server, trusting(identity), identity.hostname, "POST", "/dictate", body=body,
+            headers={"Content-Type": "audio/mp4", "Authorization": "Bearer wrong"},
+        )
+
+    assert status == 401
+    assert "error" in payload
+
+
 def test_a_client_pinned_to_a_different_certificate_is_rejected(
     identity: tls.TlsIdentity, tmp_path: Path
 ) -> None:
