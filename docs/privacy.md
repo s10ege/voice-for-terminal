@@ -10,7 +10,7 @@
 
 ## Local Data Stored on Your Device
 
-- **Receiver Address, Language Choice, and Unsent Recording Details:** Stored locally on your iPhone in `UserDefaults`. The receiver address is your laptop's local name and port, its certificate fingerprint, and the optional Tailscale URL. Unsent recording details are, for each recording kept after a failed upload, its file name, the language chosen when it was recorded, and when it was saved.
+- **Receiver Address, Language Choice, and Unsent Recording Details:** Stored locally on your iPhone in `UserDefaults`. The receiver address is your laptop's local name and port, its certificate fingerprint, and the optional Tailscale URL. Unsent recording details are, for each recording not sent yet, including one being uploaded, its file name, the language chosen when it was recorded, and when it was saved.
 - **Bearer Token:** Stored locally in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlock`) so Lock Screen dictation can authenticate while the device is locked.
 
 ## Permissions
