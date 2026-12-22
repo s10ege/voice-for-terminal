@@ -55,7 +55,7 @@ class FakeDesktop:
 
 
 def paste_on_windows(text: str, desktop: FakeDesktop) -> str:
-    return paste_text(text, platform="win32", desktop=desktop)
+    return paste_text(text, platform="win32", desktop=desktop, sleep=lambda _: None)
 
 
 def test_windows_paste_copies_then_sends_ctrl_v() -> None:

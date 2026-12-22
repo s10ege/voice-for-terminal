@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import threading
 import time
+from typing import Callable
 
 import pytest
 
@@ -15,6 +16,7 @@ from voice_for_terminal.paste import (
     sanitize_for_paste,
     select_paste_backend,
 )
+from voice_for_terminal.win32 import Foreground
 
 
 def test_sanitize_removes_newlines_and_preserves_turkish_utf8() -> None:
@@ -90,7 +92,7 @@ def test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert() ->
         assert kwargs["input"] == "Türkçe + English test".encode("utf-8")
         assert kwargs["stdout"] is subprocess.DEVNULL
         assert kwargs["stderr"] is subprocess.DEVNULL
-    assert sleeps == [0.15]
+    assert sleeps == [0.15, 0.15]
     assert calls[2][0] == ["/usr/bin/wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
 
 
@@ -170,3 +172,53 @@ def test_concurrent_wayland_pastes_are_serialized(omarchy: bool) -> None:
 
     assert sorted(fake.pasted) == ["alpha", "bravo"]
     assert fake.max_in_flight <= 1
+
+
+@pytest.mark.parametrize("backend", ["wayland", "omarchy", "windows"])
+def test_next_paste_waits_until_the_previous_keystroke_has_settled(backend: str) -> None:
+    clipboard: list[str] = []
+    keystrokes: list[str] = []
+
+    class FakeDesktop:
+        def set_clipboard_text(self, text: str) -> None:
+            clipboard.append(text)
+
+        def foreground(self) -> Foreground:
+            return Foreground("")
+
+        def send_chord(self, _keys: object) -> None:
+            keystrokes.append(clipboard[-1])
+
+    def fake_run(cmd: list[str], **kwargs: object) -> None:
+        if cmd == ["/fake/wl-copy"]:
+            clipboard.append(kwargs["input"].decode("utf-8"))  # type: ignore[union-attr]
+        elif cmd[0] == "/fake/wtype":
+            keystrokes.append(clipboard[-1])
+        elif cmd[0] == f"/fake/{OMARCHY_PASTE_CMD}":
+            clipboard.append(cmd[-1])
+            keystrokes.append(cmd[-1])
+
+    def paste(text: str, sleep: Callable[[float], None]) -> str:
+        return paste_text(
+            text,
+            which=lambda name: None if name == OMARCHY_PASTE_CMD and backend != "omarchy" else f"/fake/{name}",
+            run=fake_run,
+            sleep=sleep,
+            platform="win32" if backend == "windows" else "linux",
+            desktop=FakeDesktop(),
+        )
+
+    second = threading.Thread(target=paste, args=("bravo", lambda _: None), daemon=True)
+    clipboard_after_settle: list[str] = []
+
+    def first_sleep(_seconds: float) -> None:
+        if keystrokes:
+            second.start()
+            second.join(timeout=0.1)
+            clipboard_after_settle.extend(clipboard)
+
+    assert paste("alpha", first_sleep) == backend
+    assert clipboard_after_settle == ["alpha"]
+
+    second.join(timeout=5)
+    assert keystrokes == ["alpha", "bravo"]

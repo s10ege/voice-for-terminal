@@ -80,9 +80,11 @@ def paste_text(
         return "noop"
 
     with _paste_lock:
-        return _paste_cleaned(
+        backend = _paste_cleaned(
             cleaned, which=which, run=run, sleep=sleep, platform=platform, desktop=desktop
         )
+        sleep(_CLIPBOARD_SETTLE_SECONDS)
+        return backend
 
 
 def _paste_cleaned(
