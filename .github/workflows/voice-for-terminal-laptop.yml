@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fm/vft-83-server
   pull_request:
 
 permissions:
