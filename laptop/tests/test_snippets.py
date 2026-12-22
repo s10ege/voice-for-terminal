@@ -72,7 +72,7 @@ def test_unreadable_snippet_file_has_none(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("raw", "normalized"),
-    [("Code  Review.", "code review"), ("  COMMIT message!?  ", "commit message"), ("wait...", "wait"), ("İş", "i̇ş")],
+    [("Code  Review.", "code review"), ("  COMMIT message!?  ", "commit message"), ("wait...", "wait")],
 )
 def test_normalize_trigger(raw: str, normalized: str) -> None:
     assert normalize_trigger(raw) == normalized
@@ -85,6 +85,14 @@ def test_exact_and_normalized_trigger_expands(tmp_path: Path) -> None:
     lists = _lists(tmp_path, "[snippets]\ncode review => Review for bugs.\n", None)
     for spoken in ("code review", "Code Review.", "  CODE   review!  "):
         assert lists.expand(spoken) == "Review for bugs."
+
+
+@pytest.mark.parametrize(
+    ("trigger", "spoken"),
+    [("inceleme yap", "İnceleme yap."), ("ışık aç", "Işık aç."), ("IŞIK AÇ", "ışık aç"), ("is it done", "IS IT DONE?")],
+)
+def test_turkish_and_english_i_match_in_either_case(tmp_path: Path, trigger: str, spoken: str) -> None:
+    assert _lists(tmp_path, f"[snippets]\n{trigger} => text\n", None).expand(spoken) == "text"
 
 
 def test_project_snippet_overrides_global_and_global_still_applies(tmp_path: Path) -> None:
@@ -109,19 +117,18 @@ def test_unmatched_transcripts_pass_through_unchanged(tmp_path: Path) -> None:
         assert lists.expand(spoken) == spoken
 
 
-def test_expansion_is_a_single_line(tmp_path: Path) -> None:
-    lists = _lists(tmp_path, "[snippets]\nreview => first\\nsecond\n", None)
-    assert "\n" not in lists.expand("review")
-    (tmp_path / "dictionary.txt").write_text("[snippets]\nreview => a\r\n", encoding="utf-8")
-    assert lists.expand("review") == "a"
+def test_expansion_is_a_single_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lists = _lists(tmp_path, "", None)
+    monkeypatch.setattr("voice_for_terminal.wordlist.read_snippets", lambda _path: {"review": "first\r\nsecond\n"})
+    assert lists.expand("review") == "first second"
 
 
-def test_expansion_never_raises(tmp_path: Path) -> None:
+def test_failed_project_detection_uses_global_snippets(tmp_path: Path) -> None:
     def boom() -> FocusedWindow:
         raise RuntimeError("compositor gone")
 
     (tmp_path / "dictionary.txt").write_text("[snippets]\nreview => text\n", encoding="utf-8")
-    assert WordLists(tmp_path / "dictionary.txt", focused_window=boom).expand("review") == "review"
+    assert WordLists(tmp_path / "dictionary.txt", focused_window=boom).expand("review") == "text"
 
 
 def test_edits_apply_without_restart(tmp_path: Path) -> None:

@@ -7,7 +7,7 @@ project source files and nothing is written to disk.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 import json
 import logging
@@ -34,6 +34,7 @@ SNIPPET_SEPARATOR = "=>"
 PROMPT_BUDGET_CHARS = 400
 MAX_TERM_CHARS = 64
 _TRAILING_PUNCTUATION = ".,;:!?\u2026"
+_FOLD_TURKISH_I = str.maketrans("İIı", "iii")
 _SECTION_HEADER = re.compile(r"^\[([^\]]*)\]$")
 # A path written in a window title, only where a word starts: C:\code\app on Windows, else ~, ~/code/app
 # or /home/me/app. Group 1 is the rest of the title; the path in it ends at one of the _PATH_CUT matches.
@@ -67,14 +68,11 @@ class WindowProcesses:
     cwds: list[Path | None] = field(default_factory=list)
 
 
-def parse_word_list(text: str) -> list[str]:
-    """Read the `[words]` terms of a word list file.
+def _section_lines(text: str, wanted: str) -> Iterator[str]:
+    """The lines of one section, without blank lines and `#` comments.
 
-    One term per line. Blank lines and lines starting with `#` are ignored. Lines before
-    any `[section]` header belong to `[words]`; every other section (such as `[snippets]`)
-    is skipped up to the next header. Over-long lines are dropped.
+    Lines before any `[section]` header belong to `[words]`.
     """
-    terms: list[str] = []
     section = WORDS_SECTION
     for line in text.lstrip("\ufeff").splitlines():
         line = line.strip()
@@ -83,14 +81,24 @@ def parse_word_list(text: str) -> list[str]:
         header = _SECTION_HEADER.match(line)
         if header:
             section = header.group(1).strip().lower()
-        elif section == WORDS_SECTION and len(line) <= MAX_TERM_CHARS:
-            terms.append(line)
-    return terms
+        elif section == wanted:
+            yield line
+
+
+def parse_word_list(text: str) -> list[str]:
+    """Read the `[words]` terms of a word list file.
+
+    One term per line. Blank lines and lines starting with `#` are ignored. Lines before
+    any `[section]` header belong to `[words]`; every other section (such as `[snippets]`)
+    is skipped up to the next header. Over-long lines are dropped.
+    """
+    return [line for line in _section_lines(text, WORDS_SECTION) if len(line) <= MAX_TERM_CHARS]
 
 
 def normalize_trigger(text: str) -> str:
     """A trigger phrase or Transcript compared ignoring case, extra spaces and trailing punctuation."""
-    return " ".join(text.split()).rstrip(_TRAILING_PUNCTUATION + " ").casefold()
+    phrase = " ".join(text.split()).rstrip(_TRAILING_PUNCTUATION + " ")
+    return phrase.translate(_FOLD_TURKISH_I).casefold()
 
 
 def parse_snippets(text: str) -> dict[str, str]:
@@ -101,17 +109,7 @@ def parse_snippets(text: str) -> dict[str, str]:
     text. A trigger written twice keeps its last text.
     """
     snippets: dict[str, str] = {}
-    section = WORDS_SECTION
-    for line in text.lstrip("\ufeff").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        header = _SECTION_HEADER.match(line)
-        if header:
-            section = header.group(1).strip().lower()
-            continue
-        if section != SNIPPETS_SECTION:
-            continue
+    for line in _section_lines(text, SNIPPETS_SECTION):
         trigger, separator, expansion = line.partition(SNIPPET_SEPARATOR)
         trigger = normalize_trigger(trigger)
         expansion = expansion.strip()
@@ -120,26 +118,25 @@ def parse_snippets(text: str) -> dict[str, str]:
     return snippets
 
 
+def _read_file(path: Path) -> str:
+    """The text of a word list file; a missing, unreadable or undecodable file is empty."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as exc:
+        logger.warning("Ignoring word list %s: %s", path, exc)
+        return ""
+
+
 def read_snippets(path: Path) -> dict[str, str]:
     """The snippets in `path`; a missing, unreadable or undecodable file has none."""
-    try:
-        return parse_snippets(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("Ignoring snippets in %s: %s", path, exc)
-        return {}
+    return parse_snippets(_read_file(path))
 
 
 def read_word_list(path: Path) -> list[str]:
     """The terms in `path`; a missing, unreadable or undecodable file has none."""
-    try:
-        return parse_word_list(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return []
-    except (OSError, UnicodeDecodeError) as exc:
-        logger.warning("Ignoring word list %s: %s", path, exc)
-        return []
+    return parse_word_list(_read_file(path))
 
 
 def build_prompt(
@@ -396,18 +393,17 @@ class WordLists:
         Project snippets win over global ones. The result still goes through `sanitize_for_paste`.
         Never raises.
         """
+        trigger = normalize_trigger(transcript)
+        if not trigger:
+            return transcript
+        snippets = read_snippets(self._global_path)
         try:
-            trigger = normalize_trigger(transcript)
-            if not trigger:
-                return transcript
-            snippets = read_snippets(self._global_path)
             project_file = detect_project_file(self._focused_window(), window_processes=self._window_processes)
             if project_file is not None:
                 snippets.update(read_snippets(project_file))
-            expansion = snippets.get(trigger)
         except Exception:
-            logger.exception("Snippet lookup failed; pasting the Transcript unchanged")
-            return transcript
+            logger.exception("Project detection failed; using the global snippets only")
+        expansion = snippets.get(trigger)
         if expansion is None:
             return transcript
         logger.info("Expanded snippet %r", trigger)
