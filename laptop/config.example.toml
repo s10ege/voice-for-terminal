@@ -27,6 +27,7 @@ engine = "auto"
 model = ""
 
 # faster-whisper compute device: "auto" (CUDA if an NVIDIA GPU is found, else CPU), "cuda", or "cpu".
+# Only "auto" switches to the CPU when the GPU runs out of memory; see README.md.
 # Setting "cuda" or "cpu" also keeps the automatic engine choice on faster-whisper.
 device = "auto"
 

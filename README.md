@@ -296,7 +296,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
 - `engine` - `"auto"` picks the speech engine for this computer, or set `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on an NVIDIA GPU, the smaller `small` on the processor), or set a `faster-whisper` model name (auto-downloaded on first run) or a local CTranslate2 model directory path. Older configs may call this `model_path`.
-- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`).
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
