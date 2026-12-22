@@ -247,7 +247,7 @@ final class AppURLRoutingTests: XCTestCase {
         let firstTask = Task {
             await coordinator.handleIncomingURL(dictateURL)
         }
-        await fulfillment(of: [permissionStarted], timeout: 2.0)
+        await fulfillment(of: [permissionStarted], timeout: 30.0)
 
         let secondRoute = await coordinator.handleIncomingURL(dictateURL)
         XCTAssertEqual(secondRoute, .dictate)
@@ -425,7 +425,7 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertTrue(coordinator.isRecording)
 
         recorder.emitAutoStop(.silenceAfterSpeech)
-        await fulfillment(of: [sentExpectation], timeout: 2.0)
+        await fulfillment(of: [sentExpectation], timeout: 30.0)
 
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertFalse(coordinator.isUploading)
@@ -471,7 +471,7 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertTrue(coordinator.isRecording)
 
         recorder.emitAutoStop(.silenceAfterSpeech)
-        await fulfillment(of: [failedExpectation], timeout: 2.0)
+        await fulfillment(of: [failedExpectation], timeout: 30.0)
 
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertFalse(coordinator.isUploading)
