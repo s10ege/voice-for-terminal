@@ -12,7 +12,6 @@ from contextlib import ExitStack
 from typing import Any, TypeVar
 
 
-_ANSI_V = 9
 _COMMAND = 1 << 20
 _HID_EVENT_TAP = 0
 _UTF8 = 0x08000100
@@ -309,7 +308,7 @@ class MacKeyboard:
         # Quartz takes a physical key, so press the one that types "v" in the current layout.
         keycode = self._layout.keycode_for("v", command=True)
         if keycode is None:
-            keycode = _ANSI_V
+            raise OSError("no key types 'v' on this keyboard layout; the Transcript is on the clipboard")
         # Prepare both events before posting either so a failed allocation cannot leave V down.
         with ExitStack() as releases:
             events = []

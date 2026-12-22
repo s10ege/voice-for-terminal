@@ -102,14 +102,16 @@ def test_macos_presses_the_key_that_types_v_on_every_layout(
     assert actions.CGEventPost.call_count == 2
 
 
-def test_macos_falls_back_to_the_fixed_v_key_when_no_layout_types_v(
+def test_macos_presses_nothing_and_keeps_the_clipboard_when_no_layout_types_v(
     mac: tuple[Mock, MacKeyboard],
 ) -> None:
     actions, keyboard = mac
     keyboard._layout.keycode_for.return_value = None
-    actions.CGEventCreateKeyboardEvent.side_effect = ["down", "up"]
-    paste_text("hello", platform="darwin", run=actions.run, keyboard=keyboard)
-    assert actions.CGEventCreateKeyboardEvent.call_args_list[0] == call(None, 9, True)
+    with pytest.raises(PasteError, match="no key types 'v'.*on the clipboard"):
+        paste_text("hello", platform="darwin", run=actions.run, keyboard=keyboard)
+    actions.run.assert_called_once()
+    assert actions.run.call_args.kwargs["input"] == b"hello"
+    actions.CGEventPost.assert_not_called()
 
 
 def _layout_with(

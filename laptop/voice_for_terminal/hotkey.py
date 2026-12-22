@@ -1,6 +1,6 @@
 """Start-Dictation shortcut: its choices, its config format and the macOS global hot key.
 
-`start_dictation_shortcut` in config.toml is modifiers and one letter or digit joined by "+",
+`start_dictation_shortcut` in config.toml is modifiers and one letter (a-z) joined by "+",
 for example "cmd+ctrl+v". Modifiers are cmd, ctrl, alt (option) and shift; the key is named by
 the character it types, so it follows the keyboard layout. An empty value means no shortcut.
 """
@@ -48,8 +48,8 @@ def parse_shortcut(text: str) -> Shortcut:
         if name not in _MODIFIERS:
             raise ConfigError(f"start_dictation_shortcut {text!r}: unknown modifier {name!r}")
         modifiers |= _MODIFIERS[name]
-    if len(key) != 1 or not (key.isascii() and key.isalnum()):
-        raise ConfigError(f"start_dictation_shortcut {text!r}: the key must be one letter or digit")
+    if len(key) != 1 or not (key.isascii() and key.isalpha()):
+        raise ConfigError(f"start_dictation_shortcut {text!r}: the key must be one letter (a-z)")
     if not modifiers & (_MODIFIERS["cmd"] | _MODIFIERS["ctrl"] | _MODIFIERS["alt"]):
         raise ConfigError(f"start_dictation_shortcut {text!r}: use at least one of cmd, ctrl or alt")
     return Shortcut(modifiers, key)

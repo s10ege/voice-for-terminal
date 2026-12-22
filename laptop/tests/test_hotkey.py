@@ -45,13 +45,13 @@ def test_config_reads_the_shortcut_and_defaults_to_none(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("text", "modifiers", "key"),
-    [("ctrl+alt+v", CTRL | ALT, "v"), ("Cmd+Shift+Alt+7", CMD | SHIFT | ALT, "7"), ("ctrl+d", CTRL, "d")],
+    [("ctrl+alt+v", CTRL | ALT, "v"), ("Cmd+Shift+Alt+B", CMD | SHIFT | ALT, "b"), ("ctrl+d", CTRL, "d")],
 )
 def test_parse_shortcut(text: str, modifiers: int, key: str) -> None:
     assert parse_shortcut(text) == hotkey.Shortcut(modifiers, key)
 
 
-@pytest.mark.parametrize("text", ["v", "shift+v", "ctrl+alt", "ctrl+space", "hyper+v", "option+v", "control+v", "ctrl+ü", ""])
+@pytest.mark.parametrize("text", ["v", "shift+v", "ctrl+alt", "ctrl+space", "hyper+v", "option+v", "control+v", "ctrl+ü", "ctrl+7", ""])
 def test_parse_shortcut_rejects_unsafe_or_unknown(text: str) -> None:
     with pytest.raises(ConfigError):
         parse_shortcut(text)
