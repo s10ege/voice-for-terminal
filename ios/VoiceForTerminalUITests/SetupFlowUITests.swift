@@ -12,6 +12,16 @@ final class SetupFlowUITests: XCTestCase {
         add(attachment)
     }
 
+    private func checkTailscaleShare(in app: XCUIApplication) {
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Tailscale Share did not open")
+        XCTAssertEqual(
+            sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"].label,
+            "tailscale serve --bg http://127.0.0.1:8765"
+        )
+        sheet.cells["Copy"].tap()
+    }
+
     private func scrollUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
         for _ in 0..<maxSwipes where !element.isHittable {
             app.swipeUp()
@@ -103,9 +113,7 @@ final class SetupFlowUITests: XCTestCase {
         )
         attachScreenshot("5-setup-step2-anywhere-windows-copy-share")
         shareTailscaleCommand.tap()
-        let closeShare = app.buttons["Close"]
-        XCTAssertTrue(closeShare.waitForExistence(timeout: 5), "Tailscale Share did not open")
-        closeShare.tap()
+        checkTailscaleShare(in: app)
 
         app.buttons["setupFlowSkipButton"].tap()
         XCTAssertTrue(
@@ -161,9 +169,7 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(shareTailscaleCommand.isHittable, "Setup Guide Tailscale Share button is missing")
         attachScreenshot("8-setup-guide-anywhere-windows-copy-share")
         shareTailscaleCommand.tap()
-        let closeShare = app.buttons["Close"]
-        XCTAssertTrue(closeShare.waitForExistence(timeout: 5), "Setup Guide Tailscale Share did not open")
-        closeShare.tap()
+        checkTailscaleShare(in: app)
 
         scrollUpUntilVisible(systems, in: app)
         systems.buttons["macOS"].tap()
