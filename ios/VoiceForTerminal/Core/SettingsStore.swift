@@ -161,6 +161,21 @@ final class SettingsStore: @unchecked Sendable {
         recordingsDirectory.appendingPathComponent(clip.fileName)
     }
 
+    /// Deletes dictation recordings left by an earlier launch that are not on the Unsent Clip list.
+    /// Call only at launch, before a recording can start: a recording in progress is not listed yet.
+    func removeUnlistedRecordings() {
+        let listed = Set(unsentClips.map(\.fileName))
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: recordingsDirectory,
+            includingPropertiesForKeys: nil
+        )) ?? []
+        for file in files where file.pathExtension == "m4a"
+            && file.lastPathComponent.hasPrefix("dictation-")
+            && !listed.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     private func storedLanguage(forKey key: String) -> DictationLanguage {
         guard let raw = userDefaults.string(forKey: key),
               let parsed = DictationLanguage(rawValue: raw)

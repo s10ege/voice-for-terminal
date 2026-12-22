@@ -19,6 +19,27 @@ enum VoiceForTerminalError: Error, LocalizedError {
     }
 }
 
+/// Background execution time owned by one upload, so ending it never ends a newer upload's time.
+@MainActor
+private final class UploadBackgroundTask {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(onExpiration: @escaping @MainActor @Sendable () -> Void) {
+        id = UIApplication.shared.beginBackgroundTask(withName: "VoiceForTerminalUpload") { [weak self] in
+            MainActor.assumeIsolated {
+                onExpiration()
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 /// Coordinates lock-screen recording, silence auto-stop, Live Activity updates,
 /// and upload (same Wi-Fi first, then Tailscale) with Unsent Clip retention.
 @MainActor
@@ -65,7 +86,6 @@ final class DictationCoordinator: ObservableObject {
     private var isStarting = false
     private var savedIdleTimerDisabled: Bool?
     private var uploadTask: Task<String, Error>?
-    private var uploadBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
 
     init(
@@ -92,6 +112,7 @@ final class DictationCoordinator: ObservableObject {
         self.notificationCenter = notificationCenter
         self.now = now
         pruneUnsentClips()
+        settingsStore.removeUnlistedRecordings()
 
         if observeAudioInterruptions {
             interruptionObserver = notificationCenter.addObserver(
@@ -246,8 +267,8 @@ final class DictationCoordinator: ObservableObject {
         currentStartedAt = nil
 
         // Keep the background process alive across audio session deactivation and HTTP upload.
-        beginUploadBackgroundTask()
-        defer { endUploadBackgroundTask() }
+        let backgroundTask = beginUploadBackgroundTask()
+        defer { backgroundTask.end() }
 
         guard let fileURL = recorder.stopRecording() else {
             await liveActivityManager.endImmediately()
@@ -269,8 +290,8 @@ final class DictationCoordinator: ObservableObject {
         guard !isStarting, !isRecording, !isUploading,
               settingsStore.unsentClips.contains(where: { $0.id == clip.id })
         else { return }
-        beginUploadBackgroundTask()
-        defer { endUploadBackgroundTask() }
+        let backgroundTask = beginUploadBackgroundTask()
+        defer { backgroundTask.end() }
         await uploadFile(
             settingsStore.fileURL(for: clip),
             language: clip.language,
@@ -310,8 +331,8 @@ final class DictationCoordinator: ObservableObject {
             setRecordingActive(false)
             let startedAt = currentStartedAt ?? Date()
             currentStartedAt = nil
-            beginUploadBackgroundTask()
-            defer { endUploadBackgroundTask() }
+            let backgroundTask = beginUploadBackgroundTask()
+            defer { backgroundTask.end() }
             recorder.cancelRecording()
             await liveActivityManager.finishFailed(
                 startedAt: startedAt,
@@ -438,20 +459,9 @@ final class DictationCoordinator: ObservableObject {
         idleTimerController.isIdleTimerDisabled = previous
     }
 
-    private func beginUploadBackgroundTask() {
-        endUploadBackgroundTask()
-        uploadBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "VoiceForTerminalUpload") { [weak self] in
-            MainActor.assumeIsolated {
-                self?.uploadTask?.cancel()
-                self?.endUploadBackgroundTask()
-            }
-        }
-    }
-
-    private func endUploadBackgroundTask() {
-        if uploadBackgroundTaskID != .invalid {
-            UIApplication.shared.endBackgroundTask(uploadBackgroundTaskID)
-            uploadBackgroundTaskID = .invalid
+    private func beginUploadBackgroundTask() -> UploadBackgroundTask {
+        UploadBackgroundTask { [weak self] in
+            self?.uploadTask?.cancel()
         }
     }
 

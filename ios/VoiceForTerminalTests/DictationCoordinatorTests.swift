@@ -989,6 +989,50 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.unsentClips.map(\.fileName), ["older.m4a", "newer.m4a"])
     }
 
+    @MainActor
+    func testLaunchDeletesOnlyDictationRecordingsThatAreNotListed() async throws {
+        let recordings = tempDir.appendingPathComponent("Recordings", isDirectory: true)
+        try FileManager.default.createDirectory(at: recordings, withIntermediateDirectories: true)
+        let listed = recordings.appendingPathComponent("dictation-listed.m4a")
+        let orphan = recordings.appendingPathComponent("dictation-orphan.m4a")
+        let otherFile = recordings.appendingPathComponent("notes.txt")
+        let outside = tempDir.appendingPathComponent("dictation-outside.m4a")
+        for file in [listed, orphan, otherFile, outside] {
+            try Data([0x00]).write(to: file)
+        }
+        let store = SettingsStore(
+            userDefaults: defaults,
+            tokenStore: CoordinatorInMemoryTokenStore(token: "test-token"),
+            recordingsDirectory: recordings
+        )
+        store.baseURLString = baseURL.absoluteString
+        store.unsentClips = [UnsentClip(fileName: "dictation-listed.m4a", language: .turkish, savedAt: Date())]
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        let transport = CoordinatorMockHTTPTransport(defaultHandler: { _ in
+            (Data(#"{"text":"hello"}"#.utf8), okResponse)
+        })
+        let recordingURL = recordings.appendingPathComponent("dictation-recording.m4a")
+
+        let coordinator = DictationCoordinator(
+            settingsStore: store,
+            client: DictationClient(transport: transport),
+            recorder: CoordinatorTestRecorder(fileURL: recordingURL),
+            liveActivityManager: CoordinatorTestLiveActivityManager()
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: listed.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: otherFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
+        XCTAssertEqual(coordinator.unsentClips.map(\.fileName), ["dictation-listed.m4a"])
+
+        try await coordinator.startRecording()
+        coordinator.pruneUnsentClips()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recordingURL.path))
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(transport.requestCount, 1)
+    }
+
     // MARK: - Idle timer & recording lifecycle
 
     @MainActor
