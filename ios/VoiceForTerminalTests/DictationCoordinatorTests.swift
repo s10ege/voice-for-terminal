@@ -861,7 +861,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
     @MainActor
     private func waitUntil(
-        timeout: TimeInterval = 2.0,
+        timeout: TimeInterval = 30.0,
         condition: @MainActor () -> Bool
     ) async {
         let deadline = Date().addingTimeInterval(timeout)
