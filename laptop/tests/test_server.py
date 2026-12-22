@@ -185,6 +185,8 @@ def test_dictate_rejects_body_over_limit() -> None:
     [
         ("/dictate", {"Authorization": "Bearer wrong-token"}, 401),
         ("/dictate", {LANGUAGE_HEADER: "yue"}, 400),
+        ("/dictate", {"Content-Length": "invalid"}, 400),
+        ("/dictate", {"Transfer-Encoding": "chunked"}, 400),
         ("/dictate", {}, 413),
         ("/missing", {}, 404),
     ],
