@@ -550,6 +550,7 @@ except PairError:
 
         Remove-Tree $DataDir
         Remove-Tree $ConfigDir
+        $exception = ''
         if (Get-ReceiverFirewallRule) {
             Write-Info "Removing the Receiver's Windows Firewall rules needs administrator approval once."
             Invoke-Elevated (Get-FirewallRemoveCommand)
@@ -558,9 +559,10 @@ except PairError:
                 Write-Host ''
                 Write-Host "  $(Get-FirewallRemoveCommand)"
                 Write-Host ''
+                $exception = ' except those firewall rules'
             }
         }
-        Write-Info 'Removed the Receiver and everything it owned. Your GPU driver, other Python installs, shared caches and Tailscale were not touched.'
+        Write-Info "Removed the Receiver and everything it owned$exception. Your GPU driver, other Python installs, shared caches and Tailscale were not touched."
     }
 
     if ($Help) {

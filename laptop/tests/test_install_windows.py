@@ -447,9 +447,19 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         "New-NetFirewallRule -DisplayName vft-owner-rule -Direction Inbound -Action Allow -Protocol TCP "
         "-LocalPort 18766 -Program 'C:\\owner\\app.exe' | ForEach-Object { @{ Name = $_.Name } }"
     )
-    machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge")
+    # Without administrator approval the firewall rules stay, and the last line says so.
+    output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge", approve=False)
     assert machine.returncode == 0
     assert machine.elevation_count() == 3
+    assert "The Receiver's firewall rules are still there" in output
+    assert "Remove-NetFirewallRule" in output
+    assert "everything it owned except those firewall rules." in output.splitlines()[-1]
+    assert sorted(rule["Protocol"] for rule in machine.firewall_rules()) == ["TCP", "UDP"]
+
+    output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall -Purge")
+    assert machine.returncode == 0
+    assert machine.elevation_count() == 4
+    assert "everything it owned." in output.splitlines()[-1]
     assert machine.task() is None
     assert not machine.data_dir.exists()
     assert not machine.config_dir.exists()
