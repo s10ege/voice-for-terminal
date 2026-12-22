@@ -312,6 +312,10 @@ exec "{sys.executable}" "$@"
             self.bin_dir / "systemctl",
             f"""#!/usr/bin/env bash
 echo "systemctl $*" >> "{self.log_file}"
+if [[ "${{1:-}}" == "--user" && {show_env_rc} -ne 0 ]]; then
+  echo "Failed to connect to user scope bus" >&2
+  exit 1
+fi
 for arg in "$@"; do
   case "$arg" in
     show-environment)
@@ -331,7 +335,7 @@ for arg in "$@"; do
     is-failed)
       exit 1
       ;;
-    stop)
+    disable|stop)
       rm -f "{self.service_started_flag}"
       exit 0
       ;;
@@ -344,6 +348,10 @@ for arg in "$@"; do
       exit 0
       ;;
     ActiveState)
+      if [[ ! -f "{self.service_started_flag}" ]]; then
+        echo inactive
+        exit 0
+      fi
       printf '%s\\n' "{active_state}"
       exit 0
       ;;
@@ -512,6 +520,22 @@ ERR
         sleep 0.1
       done
       [[ -f "{self.serve_enabled_flag}" ]] || exit 1
+    fi
+
+    if [[ "${{@: -1}}" == "off" ]]; then
+      "{sys.executable}" - "{self.serve_config_file}" <<'OFF'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+for host_port, web in config.get("Web", {{}}).items():
+    if host_port.endswith(":443"):
+        web["Handlers"].pop("/", None)
+with open(sys.argv[1], "w") as f:
+    json.dump(config, f)
+OFF
+      exit 0
     fi
 
     target="${{@: -1}}"
@@ -1163,7 +1187,7 @@ def test_health_check_fails_fast_when_service_stops_while_health_answers(tmp_pat
         ("wl-copy-only", "wtype"),
         ("wtype-only", "wl-copy"),
         ("no-python-or-uv", "Python 3.11+ or uv"),
-        ("non-linux", "requires Linux"),
+        ("unsupported-os", "requires Linux or macOS"),
     ],
 )
 def test_prerequisite_failures_print_clear_fix_and_do_not_install(
@@ -1185,9 +1209,9 @@ def test_prerequisite_failures_print_clear_fix_and_do_not_install(
     elif setup_case == "no-python-or-uv":
         h.set_uv(enabled=False)
         h.set_python3(enabled=True, fake_old_version=True)
-    elif setup_case == "non-linux":
+    elif setup_case == "unsupported-os":
         h.remove_bin("uname")
-        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho Darwin\n")
+        _write_exec(h.bin_dir / "uname", "#!/usr/bin/env bash\necho FreeBSD\n")
 
     res = h.run(extra_env=extra_env)
     assert res.returncode != 0
