@@ -242,8 +242,10 @@ print(json.dumps({
     }
 
     # What the firewall must let in for the same Wi-Fi: the rules below are made and checked from this list.
+    # The iPhone first asks for the Receiver's name over mDNS. Windows' own mDNS rule covers only its own service.
     function Get-LanOpening([int]$Port) {
         @{ Protocol = 'TCP'; Port = $Port }
+        @{ Protocol = 'UDP'; Port = 5353 }
     }
 
     function Test-LanFirewallRule([string]$Program, [int]$Port) {
@@ -275,7 +277,7 @@ print(json.dumps({
         "Where-Object { `$_.Direction -eq 'Inbound' -and (`$_.Action -eq 'Block' -or `$_.Group -eq '$FirewallGroup') } | " +
         'Remove-NetFirewallRule'
         $allow = foreach ($opening in Get-LanOpening $Port) {
-            "New-NetFirewallRule -DisplayName 'voice-for-terminal Receiver (same Wi-Fi)' -Group '$FirewallGroup' " +
+            "New-NetFirewallRule -DisplayName 'voice-for-terminal Receiver (same Wi-Fi, $($opening.Protocol) $($opening.Port))' -Group '$FirewallGroup' " +
             "-Direction Inbound -Action Allow -Program '$path' -Protocol $($opening.Protocol) -LocalPort $($opening.Port) " +
             '-Profile Private -RemoteAddress LocalSubnet'
         }
@@ -306,10 +308,11 @@ print(json.dumps({
         }
         Write-Host ''
         Write-Info 'Windows Defender Firewall blocks your iPhone from reaching the Receiver on the same Wi-Fi.'
-        Write-Info "One inbound rule fixes that. It allows only the Receiver's own program ($Program), only TCP port $Port, only on Private networks and only from devices on your local network."
-        Write-Info 'Adding it needs administrator approval once. Nothing else in this installer does.'
+        Write-Info "Two inbound rules fix that: TCP port $Port for the connection, and UDP port 5353 for the name lookup (mDNS) your iPhone sends first."
+        Write-Info "They allow only the Receiver's own program ($Program), only on Private networks and only from devices on your local network."
+        Write-Info 'Adding both needs administrator approval once. Nothing else in this installer does.'
         try {
-            $answer = Read-Host 'Ask Windows for approval and add the rule now? [y/N]'
+            $answer = Read-Host 'Ask Windows for approval and add both rules now? [y/N]'
         }
         catch {
             Write-Info 'There is no one to ask in this window, so the firewall was not changed.'
@@ -321,10 +324,10 @@ print(json.dumps({
         }
         Invoke-Elevated (Get-FirewallAllowCommand $Program $Port)
         if (Test-LanFirewallRule $Program $Port) {
-            Write-Info 'Added the firewall rule for the same Wi-Fi.'
+            Write-Info 'Added the two firewall rules for the same Wi-Fi.'
             return $true
         }
-        Write-Warn 'The firewall rule was not added.'
+        Write-Warn 'The firewall rules were not added.'
         return $false
     }
 
@@ -419,10 +422,10 @@ except PairError:
         }
         if (-not $SameWifi) {
             Write-Host ''
-            Write-Warn 'Same Wi-Fi does not work yet: Windows Defender Firewall blocks it until an administrator approves the rule once.'
+            Write-Warn 'Same Wi-Fi does not work yet: Windows Defender Firewall blocks it until an administrator approves two rules once.'
             Write-Host 'If Windows shows its own firewall prompt, do not click Allow without an administrator account:'
             Write-Host 'Windows then creates a rule that blocks the Receiver.'
-            Write-Host 'To allow the same Wi-Fi, run this line in PowerShell as administrator:'
+            Write-Host "To allow the same Wi-Fi (TCP port $($Facts.lan_port) and UDP port 5353), run this line in PowerShell as administrator:"
             Write-Host ''
             Write-Host "  $(Get-FirewallAllowCommand $Facts.program $Facts.lan_port)"
             if (-not $Tailscale) {

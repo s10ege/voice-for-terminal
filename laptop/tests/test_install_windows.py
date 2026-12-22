@@ -271,7 +271,10 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "\u2588" in output, "the Pairing QR code is missing"
     assert "-Uninstall" in output and "-Uninstall -Purge" in output
     assert machine.elevation_count() == 0
-    assert "New-NetFirewallRule" in output and "-Profile Private -RemoteAddress LocalSubnet" in output
+    assert "TCP port 8766" in output and "UDP port 5353" in output
+    (command,) = (line for line in output.splitlines() if "New-NetFirewallRule" in line)
+    for opening in ("-Protocol TCP -LocalPort 8766", "-Protocol UDP -LocalPort 5353"):
+        assert f"{opening} -Profile Private -RemoteAddress LocalSubnet" in command
     assert "tailscale serve --bg http://127.0.0.1:8765" in output
 
     config = tomllib.loads((machine.config_dir / "config.toml").read_text(encoding="utf-8"))
@@ -303,35 +306,38 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     powershell("Start-ScheduledTask voice-for-terminal")
     assert wait_until(healthy)
 
-    # A re-run where the user says yes but Windows approval is refused still succeeds.
+    # A re-run where the user says yes but Windows approval is refused still succeeds. The TCP rule
+    # alone is not enough: without the mDNS one the iPhone cannot find the Receiver.
+    machine.query(
+        "New-NetFirewallRule -DisplayName vft-tcp-only -Group voice-for-terminal -Direction Inbound -Action Allow "
+        f"-Program '{program}' -Protocol TCP -LocalPort 8766 -Profile Private -RemoteAddress LocalSubnet | "
+        "ForEach-Object { @{ Name = $_.Name } }"
+    )
     output = machine.install(answer="y", approve=False)
     assert machine.returncode == 0
     assert "Keeping existing config" in output
     assert machine.elevation_count() == 1
-    assert "The firewall rule was not added" in output and "New-NetFirewallRule" in output
+    assert "The firewall rules were not added" in output and "New-NetFirewallRule" in output
     assert machine.identity() == paired
     assert machine.listener(8765)["Id"] != receiver["Id"]
-    assert not [rule for rule in machine.firewall_rules() if rule["Action"] == "Allow"]
+    assert [rule["Protocol"] for rule in machine.firewall_rules() if rule["Action"] == "Allow"] == ["TCP"]
 
-    # An approved re-run replaces the block rule Windows makes when a standard user clicks Allow.
+    # An approved re-run replaces the block rules Windows makes when a standard user clicks Allow.
     machine.query(
-        "New-NetFirewallRule -DisplayName pythonw.exe -Direction Inbound -Action Block "
-        f"-Program '{str(program).lower()}' -Protocol TCP | ForEach-Object {{ @{{ Name = $_.Name }} }}"
+        "'TCP', 'UDP' | ForEach-Object { New-NetFirewallRule -DisplayName pythonw.exe -Direction Inbound "
+        f"-Action Block -Program '{str(program).lower()}' -Protocol $_ }} | ForEach-Object {{ @{{ Name = $_.Name }} }}"
     )
     output = machine.install(answer="y")
     assert machine.returncode == 0
-    assert "Added the firewall rule" in output and "New-NetFirewallRule" not in output
-    assert machine.elevation_count() == 2
-    (rule,) = machine.firewall_rules()
-    assert Path(rule.pop("Program")) == program
-    assert rule == {
-        "Action": "Allow",
-        "Direction": "Inbound",
-        "Profile": "Private",
-        "Protocol": "TCP",
-        "LocalPort": "8766",
-        "RemoteAddress": "LocalSubnet",
-    }
+    assert "Added the two firewall rules" in output and "New-NetFirewallRule" not in output
+    assert machine.elevation_count() == 2, "both rules take one approval"
+    rules = sorted(machine.firewall_rules(), key=lambda rule: rule["Protocol"])
+    assert [Path(rule.pop("Program")) for rule in rules] == [program, program]
+    scope = {"Action": "Allow", "Direction": "Inbound", "Profile": "Private", "RemoteAddress": "LocalSubnet"}
+    assert rules == [
+        {**scope, "Protocol": "TCP", "LocalPort": "8766"},
+        {**scope, "Protocol": "UDP", "LocalPort": "5353"},
+    ]
 
     # Another process that answers /health never passes for the Receiver.
     powershell("Stop-ScheduledTask voice-for-terminal")
@@ -373,7 +379,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "NVIDIA GPU found. The first install downloads about 2.9 GB" in output
     assert output.index("2.9 GB") < output.index("Downloading")
     assert re.search(r"engine=faster-whisper model=tiny\.en device=cpu compute_type=int8", output)
-    assert machine.elevation_count() == 2, "the firewall rule is still there, so nothing to approve"
+    assert machine.elevation_count() == 2, "the firewall rules are still there, so nothing to approve"
     assert f"Receiver over Tailscale (for use away from this Wi-Fi): {TAILSCALE_URL}" in output
     assert "Tailscale already routes to the Receiver" in output
     assert machine.identity() == paired
