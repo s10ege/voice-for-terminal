@@ -138,6 +138,21 @@ def test_edits_apply_without_restart(tmp_path: Path) -> None:
     assert lists.expand("review") == "new"
 
 
+def test_whisper_hint_ends_with_the_triggers_as_written(tmp_path: Path) -> None:
+    # Without them, code words such as OrderService make Whisper join a spoken trigger ("commitMessage").
+    lists = _lists(
+        tmp_path,
+        "kubectl\n[snippets]\ncommit message => global\nIşık aç => light\nno separator\nempty =>\n",
+        "OrderService\n[snippets]\nrun the checks => tests\nCommit message => project\n",
+    )
+    assert lists.prompt() == "OrderService, kubectl, run the checks, Commit message, Işık aç"
+
+
+def test_whisper_hint_has_only_global_triggers_when_the_project_is_unsure(tmp_path: Path) -> None:
+    lists = _lists(tmp_path, "[snippets]\nreview => a\n", "[snippets]\nonly project => b\n", sure=False)
+    assert lists.prompt() == "review"
+
+
 def test_server_pastes_the_expanded_snippet(tmp_path: Path) -> None:
     import http.client
     import threading

@@ -391,6 +391,7 @@ commit message => Write a conventional commit message for the staged changes: a 
 - The whole Transcript must be the trigger. Case, extra spaces and trailing punctuation (`.` `,` `;` `:` `!` `?`) are ignored, so "Commit message." matches; "write a commit message please" does not and is pasted as spoken.
 - A project snippet replaces a global snippet with the same trigger. The project is found the way word lists find it (below); when the Receiver is unsure, only global snippets apply.
 - Write each snippet on a single line, however long; a snippet cannot continue on the next line, and continuation lines are ignored. Enter is never pressed, so a coding agent never submits it by surprise. There is no rewriting, no variables and no commands: it is plain text for plain text.
+- The trigger phrases are added to the end of the hint Whisper gets, which helps it write them the way you did. Triggers over 64 characters, or that do not fit after your words, still work but are left out of the hint.
 - Copyable examples are in `laptop/examples/dictionary.txt` and `laptop/examples/project.voice-for-terminal.txt`.
 
 #### Which project is open

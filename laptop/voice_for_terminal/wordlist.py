@@ -101,6 +101,15 @@ def normalize_trigger(text: str) -> str:
     return phrase.translate(_FOLD_TURKISH_I).casefold()
 
 
+def _snippet_pairs(text: str) -> Iterator[tuple[str, str]]:
+    """The `(trigger as written, expanded text)` of each valid `[snippets]` line."""
+    for line in _section_lines(text, SNIPPETS_SECTION):
+        trigger, separator, expansion = line.partition(SNIPPET_SEPARATOR)
+        trigger, expansion = trigger.strip(), expansion.strip()
+        if separator and normalize_trigger(trigger) and expansion:
+            yield trigger, expansion
+
+
 def parse_snippets(text: str) -> dict[str, str]:
     """Read the `[snippets]` lines of a word list file as `{normalized trigger: expanded text}`.
 
@@ -108,14 +117,12 @@ def parse_snippets(text: str) -> dict[str, str]:
     outside `[snippets]` are ignored, as are lines with no `=>` or an empty trigger or
     text. A trigger written twice keeps its last text.
     """
-    snippets: dict[str, str] = {}
-    for line in _section_lines(text, SNIPPETS_SECTION):
-        trigger, separator, expansion = line.partition(SNIPPET_SEPARATOR)
-        trigger = normalize_trigger(trigger)
-        expansion = expansion.strip()
-        if separator and trigger and expansion:
-            snippets[trigger] = expansion
-    return snippets
+    return {normalize_trigger(trigger): expansion for trigger, expansion in _snippet_pairs(text)}
+
+
+def parse_triggers(text: str) -> list[str]:
+    """The trigger phrases of the `[snippets]` lines as written. Over-long ones are dropped."""
+    return [trigger for trigger, _ in _snippet_pairs(text) if len(trigger) <= MAX_TERM_CHARS]
 
 
 def _read_file(path: Path) -> str:
@@ -132,6 +139,11 @@ def _read_file(path: Path) -> str:
 def read_snippets(path: Path) -> dict[str, str]:
     """The snippets in `path`; a missing, unreadable or undecodable file has none."""
     return parse_snippets(_read_file(path))
+
+
+def read_triggers(path: Path) -> list[str]:
+    """The trigger phrases in `path`; a missing, unreadable or undecodable file has none."""
+    return parse_triggers(_read_file(path))
 
 
 def read_word_list(path: Path) -> list[str]:
@@ -375,17 +387,27 @@ class WordLists:
         self._window_processes = window_processes
 
     def prompt(self) -> str:
-        """The prompt for a Dictation that starts now. Never raises."""
+        """The prompt for a Dictation that starts now. Never raises.
+
+        Snippet triggers come last, where Whisper weighs them most: after code words such as
+        `OrderService` alone it joins a spoken trigger ("commitMessage"), which then matches nothing.
+        """
         project_terms: list[str] = []
+        project_triggers: list[str] = []
         try:
             project_file = detect_project_file(self._focused_window(), window_processes=self._window_processes)
             if project_file is not None:
                 project_terms = read_word_list(project_file)
+                project_triggers = read_triggers(project_file)
                 if project_terms:
                     logger.info("Applied project word list %s", project_file)
         except Exception:
             logger.exception("Project detection failed; using the global word list only")
-        return build_prompt(self._base_prompt, project_terms, read_word_list(self._global_path))
+        return build_prompt(
+            self._base_prompt,
+            project_terms,
+            [*read_word_list(self._global_path), *project_triggers, *read_triggers(self._global_path)],
+        )
 
     def expand(self, transcript: str) -> str:
         """The snippet text when the Transcript is exactly a saved trigger phrase, else the Transcript.
