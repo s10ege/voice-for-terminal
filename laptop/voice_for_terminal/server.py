@@ -32,6 +32,7 @@ MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 TLS_HANDSHAKE_TIMEOUT = 10.0
 LAN_IDLE_TIMEOUT = 60.0
 CLOSE_DRAIN_TIMEOUT = 1.0
+MAX_CONNECTIONS = 32
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -67,7 +68,9 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         max_body_bytes: int = MAX_BODY_BYTES,
         ssl_context: ssl.SSLContext | None = None,
         word_lists: WordLists | None = None,
+        max_connections: int = MAX_CONNECTIONS,
     ) -> None:
+        self._connection_slots = threading.BoundedSemaphore(max_connections)
         self.token = token
         self.word_lists = word_lists
         self.transcriber = transcriber
@@ -91,6 +94,24 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
                 conn, server_side=True, do_handshake_on_connect=False
             )
         return conn, addr
+
+    def process_request(self, request: socket.socket, client_address: object) -> None:
+        # Connections past the cap are closed here, before a handler thread is started.
+        if not self._connection_slots.acquire(blocking=False):
+            logger.info("Connection from %s dropped: too many open connections", client_address)
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: object) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connection_slots.release()
 
     def handle_error(self, request: object, client_address: object) -> None:
         exc = sys.exc_info()[1]

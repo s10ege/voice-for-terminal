@@ -6,11 +6,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import http.client
 import json
+import logging
 from pathlib import Path
 import signal
 import socket
 import ssl
 import threading
+import time
 
 import pytest
 
@@ -151,6 +153,100 @@ def test_a_stalled_client_does_not_block_other_clients(identity: tls.TlsIdentity
             stalled.close()
 
     assert (status, payload) == (200, {"ok": True})
+
+
+@contextmanager
+def capped_lan_server(
+    identity: tls.TlsIdentity, max_connections: int
+) -> Iterator[VoiceForTerminalServer]:
+    server = VoiceForTerminalServer(
+        ("127.0.0.1", 0),
+        token="lan-secret",
+        transcriber=StubTranscriber(),
+        paste_enabled=False,
+        ssl_context=tls.server_ssl_context(identity),
+        max_connections=max_connections,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_connections_past_the_cap_are_closed_without_starting_more_threads(
+    identity: tls.TlsIdentity, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=server_module.__name__)
+    with capped_lan_server(identity, max_connections=2) as server:
+        port = server.server_address[1]
+        threads_before = set(threading.enumerate())
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
+        excess: list[socket.socket] = []
+        try:
+            for _ in range(5):
+                extra = socket.create_connection(("127.0.0.1", port), timeout=5)
+                excess.append(extra)
+                try:
+                    assert extra.recv(1) == b""
+                except ConnectionError:
+                    pass
+                assert f"Connection from {extra.getsockname()} dropped" in caplog.text
+            assert len(set(threading.enumerate()) - threads_before) == 2
+        finally:
+            for sock in held + excess:
+                sock.close()
+
+
+def test_health_and_dictate_succeed_while_other_connections_are_open_up_to_the_cap(
+    identity: tls.TlsIdentity,
+) -> None:
+    with capped_lan_server(identity, max_connections=3) as server:
+        port = server.server_address[1]
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
+        try:
+            raw = socket.create_connection(("127.0.0.1", port), timeout=5)
+            conn = http.client.HTTPConnection("127.0.0.1")
+            conn.sock = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
+            try:
+                conn.request("GET", "/health")
+                response = conn.getresponse()
+                assert (response.status, json.loads(response.read())) == (200, {"ok": True})
+
+                conn.request(
+                    "POST", "/dictate", body=b"audio",
+                    headers={"Content-Type": "audio/mp4", "Authorization": "Bearer lan-secret"},
+                )
+                response = conn.getresponse()
+                assert (response.status, json.loads(response.read())) == (
+                    200, {"text": "merhaba Claude Code"},
+                )
+            finally:
+                conn.close()
+        finally:
+            for sock in held:
+                sock.close()
+
+
+def test_slots_are_released_when_connections_close(identity: tls.TlsIdentity) -> None:
+    with capped_lan_server(identity, max_connections=1) as server:
+        port = server.server_address[1]
+        trust = trusting(identity)
+        held = socket.create_connection(("127.0.0.1", port), timeout=5)
+        held.close()
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                status, payload = https_request(server, trust, identity.hostname, "GET", "/health")
+                break
+            except (OSError, http.client.HTTPException):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.1)
+        assert (status, payload) == (200, {"ok": True})
 
 
 def test_an_idle_connection_after_the_handshake_is_dropped(
