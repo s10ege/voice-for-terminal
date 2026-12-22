@@ -2,7 +2,7 @@
 
 Say and read in your terminal
 
-Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop or a Mac (macOS 13 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop, a Mac (macOS 13 or newer) or a Windows PC (Windows 10 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
@@ -76,6 +76,7 @@ flowchart LR
 ### Repository Layout
 
 - [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
+- [`install.ps1`](install.ps1) - One-line installer, upgrader and uninstaller for the Windows Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
@@ -231,6 +232,40 @@ The Receiver copies each Transcript to the clipboard and sends `Cmd+V`. It strip
 
 The keystroke uses the position of `V` on a US keyboard, so layouts that move that key, such as Turkish F and Dvorak, do not paste correctly yet ([#52](https://github.com/s10ege/voice-for-terminal/issues/52)).
 
+## Receiver Setup (Windows)
+
+Needs 64-bit Windows 10 or newer with the [Microsoft Visual C++ Runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Python is not needed: the installer brings its own. Paste this into a normal PowerShell window, not one running as administrator:
+
+```powershell
+irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1 | iex
+```
+
+It installs the Receiver for your Windows account, starts it now and at every logon without a window, prints the expected seconds per typical Dictation and shows the Pairing QR code. With an NVIDIA GPU, the first install downloads about 2.9 GB (CUDA libraries and the speech model), otherwise about 0.7 GB. Run the same command again to upgrade; it keeps your config, bearer token and certificate.
+
+**Same Wi-Fi:** Windows Defender Firewall blocks your iPhone until an administrator allows the Receiver once. That takes two rules, both only for the Receiver's own program, on Private networks and from your local network: TCP port 8766 (`lan_port`) for the connection, and UDP port 5353 for the name lookup (mDNS) your iPhone sends first. The installer explains them, asks you, and then Windows asks for one approval for both. If you say no, the install still finishes and prints the exact command to run later. Do not click **Allow** in Windows' own firewall prompt without an administrator account, because Windows then creates a rule that blocks the Receiver. An existing `tailscale serve` route to the Receiver needs no firewall rule, and its address goes into the Pairing QR code.
+
+To show the Pairing QR code again later, for example for another iPhone:
+
+```powershell
+& "$env:LOCALAPPDATA\voice-for-terminal\app\venv\Scripts\voice-for-terminal-pair.exe"
+```
+
+**Uninstall**, keeping the config, certificate and bearer token (so a reinstall needs no new Pairing), the speech models and the logs:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1))) -Uninstall
+```
+
+Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs, shared caches or Tailscale.
+
+| What | Where |
+| --- | --- |
+| Config, bearer token and certificate | `%USERPROFILE%\.config\voice-for-terminal` |
+| Private Python and packages | `%LOCALAPPDATA%\voice-for-terminal\app` |
+| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` (or your own `HF_HOME`, which is never removed) |
+| Log | `%LOCALAPPDATA%\voice-for-terminal\logs\receiver.log` |
+| Logon task | `voice-for-terminal` in Task Scheduler |
+
 ## Receiver Setup (Linux / Wayland / Hyprland)
 
 ### Quick Install
@@ -356,7 +391,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
 - `engine` - `"auto"` picks the speech engine for this computer, or set `"mlx"` (Apple Silicon on macOS 14+) or `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
-- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. On Windows it does the same for any other CUDA failure. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
@@ -538,7 +573,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 
 - **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
-- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
+- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows).
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).

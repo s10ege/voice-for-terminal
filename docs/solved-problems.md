@@ -26,6 +26,18 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73). The installer now requires the service itself to be running without restarts, and otherwise fails with a hint and the log command.
 - Stops it: `test_health_check_rejects_stale_receiver_answering_while_service_crash_loops` and `test_install_rejects_stale_receiver_while_restarted_service_is_still_loading` in `laptop/tests/test_install_script.py`.
 
+## On Windows, two programs could share the Receiver's port
+- Went wrong: a new Receiver could start while a stale one held the port, and the stale one could keep answering.
+- Cause: Python's `allow_reuse_address` is harmless on Linux and macOS, but on Windows it lets a second program open a port already in use.
+- Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). The Receiver sets it only on Linux and macOS, and `install.ps1` accepts `/health` only when the Receiver's own program holds the port.
+- Stops it: `VoiceForTerminalServer` in `laptop/voice_for_terminal/server.py`; the taken-port steps of `test_install_upgrade_uninstall_and_purge` in `laptop/tests/test_install_windows.py`.
+
+## install.ps1 kept going after a Windows command failed
+- Went wrong: when Windows refused to remove the logon task, the uninstall would still delete the files and report success (found in review).
+- Cause: commands that are functions in a PowerShell module, such as `Unregister-ScheduledTask` and `Expand-Archive`, do not see the script's `$ErrorActionPreference = 'Stop'`.
+- Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Such calls pass `-ErrorAction Stop` themselves when a failure must stop the installer.
+- Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
+
 ## Limits for connections on the same-Wi-Fi Receiver
 - What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, and closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`; a slow upload that keeps sending is untouched.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80).

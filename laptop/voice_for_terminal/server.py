@@ -8,6 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import os
 import signal
 import socket
 import socketserver
@@ -56,7 +57,8 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
     """Threaded stdlib HTTP server holding receiver state."""
 
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows this option lets two programs share a port, so a stale Receiver could keep answering.
+    allow_reuse_address = os.name == "posix"
 
     def __init__(
         self,
