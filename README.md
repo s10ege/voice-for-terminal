@@ -340,7 +340,23 @@ kubectl
 çalıştır
 ```
 
-When a Dictation arrives, the Receiver looks at the window that has the focus (on Hyprland: its title and the working directories of its processes), finds the nearest `.voice-for-terminal.txt` at or above that directory, and merges its words with the global list: project words first, duplicates removed, about 400 characters in all because Whisper reads only a short hint. When it is unsure - no focused window, no project file, or two different projects open in the window - it uses the global list only, and it never picks another project's list. The log says which project file was applied. On macOS and Windows, and on Linux desktops other than Hyprland, the focused window is not detected yet, so only the global list is used there. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list.
+When a Dictation arrives, the Receiver looks at the window that has the focus, finds the nearest `.voice-for-terminal.txt` at or above the directory open there, and merges its words with the global list: project words first, duplicates removed, about 400 characters in all because Whisper reads only a short hint. A long `initial_prompt` uses up that space; the log says how many words did not fit.
+
+How the directory is found:
+
+- **Hyprland**: a path in the window title, or else the working directories of the shells and programs running in the window.
+- **Windows**: a full path in the window title, such as `C:\code\app`.
+- **macOS**: a path in the window title, such as `~/code/app`. This uses the same Accessibility access as pasting.
+- **Other Linux desktops**: not detected, so only the global list is used.
+
+On Windows and macOS, set your terminal or shell to show the full path in the window title if it does not already. When the Receiver is unsure, it uses the global list only and never picks another project's list. It is unsure when:
+
+- there is no focused window, or its title or processes cannot be read (on macOS, also when Accessibility access is missing);
+- no directory is found, or it has no project file;
+- the shells and programs in the window are in different projects, or one of them is outside the project (some terminals run all their windows as one program, so this can be another window);
+- the window runs a terminal multiplexer (tmux, screen, zellij, herdr and similar) or `ssh`, because the shell you see there runs somewhere else.
+
+The log says which project file was applied. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list.
 
 #### 3. Create the Certificate and Open the Wi-Fi Port
 

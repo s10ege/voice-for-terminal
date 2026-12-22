@@ -1,20 +1,24 @@
 """Global and per-project word lists that become Whisper's `initial_prompt`.
 
 Everything here is local: plain text files the user writes, the focused window as the
-desktop reports it, and the working directories of its processes. Nothing is scraped from
+desktop reports it, and the names and working directories of its processes. Nothing is scraped from
 project source files and nothing is written to disk.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+
+from voice_for_terminal.macos import MacAccessibility
+from voice_for_terminal.win32 import Win32Desktop
 
 
 logger = logging.getLogger(__name__)
@@ -27,17 +31,33 @@ WORDS_SECTION = "words"
 PROMPT_BUDGET_CHARS = 400
 MAX_TERM_CHARS = 64
 _SECTION_HEADER = re.compile(r"^\[([^\]]*)\]$")
-# A path written in a window title: ~/code/app, /home/me/app or C:\code\app.
-_TITLE_PATH = re.compile(r"(?:~|[A-Za-z]:)?[\\/][^\s:;\"'<>|]*|~")
-_HYPRCTL_TIMEOUT_SECONDS = 2.0
+# A path written in a window title, only where a word starts: C:\code\app on Windows, else ~, ~/code/app
+# or /home/me/app. Group 1 runs on to the next character that ends a path.
+_PATH_START = r"[A-Za-z]:[\\/](?=[^\s\\/])" if sys.platform == "win32" else r"~(?=[\s/:]|$)|/(?=[^\s/])"
+_TITLE_PATH = re.compile(rf"""(?<![^\s:;"'<>|])(?=((?:{_PATH_START})[^:;"'<>|]*))""")
+# Programs whose visible shell runs outside the window's process tree. tmux names its client "tmux: client".
+_DETACHED_SHELL_PROGRAM = re.compile(
+    r"(?:tmux|tmate|screen|zellij|herdr|byobu|abduco|dtach|ssh|autossh|plink|mosh|mosh-client|et)"
+    r"(?:\.exe|:.*|-\d.*)?",
+    re.IGNORECASE,
+)
+_COMMAND_TIMEOUT_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
 class FocusedWindow:
     """What the desktop says about the window that has the focus."""
 
-    title: str = ""
-    pid: int | None = None
+    title: str
+    pid: int
+
+
+@dataclass(frozen=True)
+class WindowProcesses:
+    """The programs running in a window; a working directory that cannot be read is None."""
+
+    names: list[str] = field(default_factory=list)
+    cwds: list[Path | None] = field(default_factory=list)
 
 
 def parse_word_list(text: str) -> list[str]:
@@ -88,6 +108,7 @@ def build_prompt(
     used = len(base_prompt)
     seen: set[str] = set()
     chosen: list[str] = []
+    skipped = 0
     for term in (*project_terms, *global_terms):
         key = term.casefold()
         if key in seen:
@@ -95,9 +116,12 @@ def build_prompt(
         seen.add(key)
         cost = len(term) + 2  # ", "
         if used + cost > budget:
+            skipped += 1
             continue
         chosen.append(term)
         used += cost
+    if skipped:
+        logger.info("%d of %d word list terms did not fit the %d-character prompt budget", skipped, len(seen), budget)
     return ", ".join(part for part in (base_prompt, ", ".join(chosen)) if part)
 
 
@@ -114,36 +138,46 @@ def find_project_file(directory: Path) -> Path | None:
 
 
 def _title_directories(title: str) -> list[Path]:
+    """The existing directories written in `title`; folder names may contain spaces."""
     found: list[Path] = []
-    for match in _TITLE_PATH.findall(title):
-        path = Path(match.rstrip("/\\") or match).expanduser()
-        try:
-            if path.is_dir() and path not in found:
+    for match in _TITLE_PATH.finditer(title):
+        words = re.split(r"(\s+)", match.group(1).rstrip())
+        for end in range(len(words), 0, -2):
+            path = Path(os.path.expanduser("".join(words[:end])))
+            try:
+                if not path.is_dir():
+                    continue
+            except OSError:
+                continue
+            if path not in found:
                 found.append(path)
-        except OSError:
-            continue
+            break
     return found
 
 
 def detect_project_file(
     window: FocusedWindow | None,
     *,
-    process_cwds: Callable[[int], list[Path]],
+    window_processes: Callable[[int], WindowProcesses],
 ) -> Path | None:
     """The word list of the project open in `window`, or None whenever that is not certain.
 
     A path in the window title (terminals show their working directory there) is the most
-    specific evidence; without one, the working directories of the window's process and its
-    children are used. Every directory must lead to the same project file: no window, no
-    project file, or two different project files all mean None, never a guess.
+    specific evidence; without one, the working directories of the programs in the window are
+    used. Every directory must lead to the same project file: no window, no project file, or
+    two different project files all mean None, never a guess. Neither source is trusted when
+    the window runs a terminal multiplexer or ssh, whose visible shell is not in the window's
+    process tree, or when the processes cannot be listed to rule that out.
     """
     if window is None:
         logger.info("No focused window; using the global word list only")
         return None
-    directories = _title_directories(window.title)
-    if not directories and window.pid is not None:
-        directories = process_cwds(window.pid)
-    files = {find_project_file(directory) for directory in directories}
+    processes = window_processes(window.pid)
+    if not processes.names or any(_DETACHED_SHELL_PROGRAM.fullmatch(name) for name in processes.names):
+        logger.info("Active project hidden by a multiplexer, ssh or unknown processes; using the global word list only")
+        return None
+    directories = _title_directories(window.title) or processes.cwds
+    files = {directory and find_project_file(directory) for directory in directories}
     if len(files) != 1 or None in files:
         logger.info(
             "Active project unclear (%d directories, %d project files); using the global word list only",
@@ -154,60 +188,114 @@ def detect_project_file(
     return files.pop()
 
 
-def hyprland_focused_window() -> FocusedWindow | None:
-    """The focused window under Hyprland, or None on any other desktop."""
-    if sys.platform != "linux":
-        return None
+def focused_window(
+    *,
+    platform: str = sys.platform,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    desktop: Win32Desktop | None = None,
+    accessibility: MacAccessibility | None = None,
+) -> FocusedWindow | None:
+    """The focused window on Windows, macOS and Hyprland, or None when it is unknown."""
+    if platform == "win32":
+        found = (desktop or Win32Desktop()).foreground_window()
+        return FocusedWindow(*found) if found else None
+    if platform == "darwin":
+        found = (accessibility or MacAccessibility()).focused_window()
+        return FocusedWindow(*found) if found else None
+    return _hyprland_focused_window(run)
+
+
+def _hyprland_focused_window(run: Callable[..., subprocess.CompletedProcess[str]]) -> FocusedWindow | None:
     try:
-        out = subprocess.run(
+        out = run(
             ["hyprctl", "-j", "activewindow"],
             check=True,
             capture_output=True,
             text=True,
-            timeout=_HYPRCTL_TIMEOUT_SECONDS,
+            timeout=_COMMAND_TIMEOUT_SECONDS,
         ).stdout
         data = json.loads(out)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
-    if not isinstance(data, dict) or not data:
+    if not isinstance(data, dict):
         return None
     pid = data.get("pid")
     title = data.get("title")
-    return FocusedWindow(
-        title=title if isinstance(title, str) else "",
-        pid=pid if isinstance(pid, int) and pid > 0 else None,
-    )
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    return FocusedWindow(title=title if isinstance(title, str) else "", pid=pid)
 
 
-def proc_cwds(pid: int, proc_root: Path = Path("/proc")) -> list[Path]:
-    """Working directories of `pid` and all its descendants (Linux `/proc`; empty elsewhere)."""
-    parent_of: dict[int, int] = {}
+def window_processes(
+    pid: int,
+    *,
+    platform: str = sys.platform,
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    desktop: Win32Desktop | None = None,
+    proc_root: Path = Path("/proc"),
+) -> WindowProcesses:
+    """The process `pid` and its descendants, with working directories on Linux only."""
+    if platform == "win32":
+        table = (desktop or Win32Desktop()).processes()
+    elif platform == "darwin":
+        table = _ps_table(run)
+    else:
+        table = _proc_table(proc_root)
+    if pid not in table:
+        return WindowProcesses()
+    family = [pid]
+    for member in family:
+        family += [child for child, (parent, _) in table.items() if parent == member and child not in family]
+    # A terminal keeps the directory it was started from; only the programs inside it say what is open.
+    cwds = _proc_cwds(family[1:] or family, proc_root) if platform == "linux" else []
+    return WindowProcesses(names=[table[member][1] for member in family], cwds=cwds)
+
+
+def _ps_table(run: Callable[..., subprocess.CompletedProcess[str]]) -> dict[int, tuple[int, str]]:
+    """Parent pid and program name of every process, from macOS `ps`."""
+    try:
+        out = run(
+            ["/bin/ps", "-axo", "pid=,ppid=,comm="],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_COMMAND_TIMEOUT_SECONDS,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    rows = (line.split(maxsplit=2) for line in out.splitlines())
+    return {int(row[0]): (int(row[1]), row[2].rsplit("/", 1)[-1]) for row in rows if len(row) == 3}
+
+
+def _proc_table(proc_root: Path) -> dict[int, tuple[int, str]]:
+    """Parent pid and program name of every process, from Linux `/proc`."""
+    table: dict[int, tuple[int, str]] = {}
     try:
         for entry in proc_root.iterdir():
             if not entry.name.isdecimal():
                 continue
             try:
                 stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-                # The command name (field 2) may contain spaces and parentheses.
-                parent_of[int(entry.name)] = int(stat.rsplit(")", 1)[1].split()[1])
+                # The program name (field 2) may contain spaces and parentheses.
+                head, tail = stat.rsplit(")", 1)
+                table[int(entry.name)] = (int(tail.split()[1]), head.split("(", 1)[1])
             except (OSError, ValueError, IndexError):
                 continue
     except OSError:
-        return []
-    family = {pid}
-    grew = True
-    while grew:
-        grew = False
-        for child, parent in parent_of.items():
-            if parent in family and child not in family:
-                family.add(child)
-                grew = True
-    cwds: list[Path] = []
-    for member in sorted(family):
+        return {}
+    return table
+
+
+def _proc_cwds(pids: Iterable[int], proc_root: Path) -> list[Path | None]:
+    cwds: list[Path | None] = []
+    for pid in pids:
         try:
-            cwd = (proc_root / str(member) / "cwd").resolve(strict=True)
+            cwd = Path(os.readlink(proc_root / str(pid) / "cwd"))
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # the process has exited
         except OSError:
-            continue
+            cwd = None
         if cwd not in cwds:
             cwds.append(cwd)
     return cwds
@@ -221,24 +309,25 @@ class WordLists:
         global_path: Path,
         base_prompt: str = "",
         *,
-        focused_window: Callable[[], FocusedWindow | None] = hyprland_focused_window,
-        process_cwds: Callable[[int], list[Path]] = proc_cwds,
+        focused_window: Callable[[], FocusedWindow | None] = focused_window,
+        window_processes: Callable[[int], WindowProcesses] = window_processes,
         budget: int = PROMPT_BUDGET_CHARS,
     ) -> None:
         self._global_path = global_path
         self._base_prompt = base_prompt
         self._focused_window = focused_window
-        self._process_cwds = process_cwds
+        self._window_processes = window_processes
         self._budget = budget
 
     def prompt(self) -> str:
         """The prompt for a Dictation that starts now. Never raises."""
         project_terms: list[str] = []
         try:
-            project_file = detect_project_file(self._focused_window(), process_cwds=self._process_cwds)
+            project_file = detect_project_file(self._focused_window(), window_processes=self._window_processes)
             if project_file is not None:
                 project_terms = read_word_list(project_file)
-                logger.info("Applied project word list %s", project_file)
+                if project_terms:
+                    logger.info("Applied project word list %s", project_file)
         except Exception:
             logger.exception("Project detection failed; using the global word list only")
         return build_prompt(

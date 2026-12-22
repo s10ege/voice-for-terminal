@@ -2,29 +2,37 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import http.client
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import Mock, patch
 
 import pytest
 
 from voice_for_terminal.config import Config
+from voice_for_terminal.macos import MacAccessibility
 from voice_for_terminal.server import VoiceForTerminalServer
 from voice_for_terminal.speed import SAMPLE_CLIP
 from voice_for_terminal.transcribe import WhisperTranscriber
+from voice_for_terminal.win32 import Win32Desktop
 from voice_for_terminal.wordlist import (
     PROJECT_FILE_NAME,
     FocusedWindow,
+    WindowProcesses,
     WordLists,
     build_prompt,
     detect_project_file,
     find_project_file,
+    focused_window,
     parse_word_list,
-    proc_cwds,
     read_word_list,
+    window_processes,
 )
 
 
@@ -120,8 +128,8 @@ def workspace(tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(root=tmp_path, app=app, other=other, bare=bare)
 
 
-def _no_cwds(_pid: int) -> list[Path]:
-    raise AssertionError("process working directories must not be read")
+def _in_window(*cwds: Path | None, names: tuple[str, ...] = ("terminal", "bash")) -> Callable[[int], WindowProcesses]:
+    return lambda _pid: WindowProcesses(names=list(names), cwds=list(cwds))
 
 
 def test_find_project_file_walks_up_to_the_nearest_file(workspace: SimpleNamespace) -> None:
@@ -140,50 +148,107 @@ def test_find_project_file_is_none_when_no_ancestor_has_one(tmp_path: Path) -> N
 
 
 def test_detects_the_project_from_a_path_in_the_window_title(workspace: SimpleNamespace) -> None:
-    window = FocusedWindow(title=f"me@host: {workspace.app}/src", pid=None)
-    assert detect_project_file(window, process_cwds=_no_cwds) == workspace.app / PROJECT_FILE_NAME
+    window = FocusedWindow(title=f"me@host: {workspace.app / 'src'}", pid=1)
+    assert detect_project_file(window, window_processes=_in_window()) == workspace.app / PROJECT_FILE_NAME
 
 
 def test_detects_the_project_from_the_process_working_directory(workspace: SimpleNamespace) -> None:
     window = FocusedWindow(title="Terminal", pid=42)
-    found = detect_project_file(window, process_cwds=lambda pid: [workspace.app / "src"] if pid == 42 else [])
+    found = detect_project_file(window, window_processes=_in_window(workspace.app / "src"))
     assert found == workspace.app / PROJECT_FILE_NAME
 
 
 def test_title_path_wins_over_process_working_directories(workspace: SimpleNamespace) -> None:
     window = FocusedWindow(title=str(workspace.other), pid=42)
-    assert detect_project_file(window, process_cwds=_no_cwds) == workspace.other / PROJECT_FILE_NAME
+    found = detect_project_file(window, window_processes=_in_window(workspace.app))
+    assert found == workspace.other / PROJECT_FILE_NAME
+
+
+def test_title_path_to_a_directory_without_a_project_file_is_not_overruled(workspace: SimpleNamespace) -> None:
+    window = FocusedWindow(title=str(workspace.bare), pid=42)
+    assert detect_project_file(window, window_processes=_in_window(workspace.app)) is None
+
+
+def test_title_path_with_spaces_is_not_cut_to_another_project(workspace: SimpleNamespace) -> None:
+    spaced = workspace.root / "app two"
+    spaced.mkdir()
+    window = FocusedWindow(title=f"{spaced} - Code", pid=1)
+    assert detect_project_file(window, window_processes=_in_window()) is None
+    (spaced / PROJECT_FILE_NAME).write_text("spaced\n", encoding="utf-8")
+    assert detect_project_file(window, window_processes=_in_window()) == spaced / PROJECT_FILE_NAME
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Claude Code / fix", "fix src/tmp handling", "app/home - Code", "~5 min left", "notes.txt~", "https://tmp"],
+)
+def test_slashes_and_tildes_that_are_not_paths_do_not_hide_the_project(workspace: SimpleNamespace, title: str) -> None:
+    found = detect_project_file(FocusedWindow(title, 1), window_processes=_in_window(workspace.app))
+    assert found == workspace.app / PROJECT_FILE_NAME
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="~ is not a Windows path")
+@pytest.mark.parametrize(("title", "project"), [("me@host:~/app", "app"), ("~/other - fish", "other"), ("~ - fish", None)])
+def test_home_paths_in_a_title(
+    workspace: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, title: str, project: str | None
+) -> None:
+    monkeypatch.setenv("HOME", str(workspace.root))
+    found = detect_project_file(FocusedWindow(title, 1), window_processes=_in_window(workspace.app))
+    assert found == (project and workspace.root / project / PROJECT_FILE_NAME)
 
 
 def test_same_project_from_several_processes_is_not_ambiguous(workspace: SimpleNamespace) -> None:
-    window = FocusedWindow(pid=1)
-    found = detect_project_file(window, process_cwds=lambda _pid: [workspace.app, workspace.app / "src"])
+    found = detect_project_file(
+        FocusedWindow("", 1), window_processes=_in_window(workspace.app, workspace.app / "src")
+    )
     assert found == workspace.app / PROJECT_FILE_NAME
 
 
 @pytest.mark.parametrize(
     "case",
-    ["no-window", "no-pid", "unknown-title", "no-file", "two-projects", "project-and-bare"],
+    ["no-window", "no-processes", "unknown-title", "no-file", "two-projects", "project-and-bare", "project-and-unreadable"],
 )
 def test_falls_back_to_global_only_whenever_unsure(workspace: SimpleNamespace, case: str) -> None:
     window: FocusedWindow | None = FocusedWindow(title="Untitled", pid=7)
-    cwds: list[Path] = []
+    processes = _in_window()
     if case == "no-window":
         window = None
-    elif case == "no-pid":
-        window = FocusedWindow(title="Terminal")
+    elif case == "no-processes":
+        window = FocusedWindow(title=str(workspace.app), pid=7)
+        processes = _in_window(names=())
     elif case == "unknown-title":
-        window = FocusedWindow(title="/nowhere/at/all", pid=None)
+        window = FocusedWindow(title="/nowhere/at/all", pid=7)
     elif case == "no-file":
-        cwds = [workspace.bare]
+        processes = _in_window(workspace.bare)
     elif case == "two-projects":
-        cwds = [workspace.app, workspace.other]
+        processes = _in_window(workspace.app, workspace.other)
     elif case == "project-and-bare":
-        cwds = [workspace.app, workspace.bare]
-    assert detect_project_file(window, process_cwds=lambda _pid: cwds) is None
+        # Two shells of a single-instance terminal: the focused one may be the one outside the project.
+        processes = _in_window(workspace.app, workspace.bare)
+    elif case == "project-and-unreadable":
+        processes = _in_window(workspace.app, None)
+    assert detect_project_file(window, window_processes=processes) is None
 
 
-# --- /proc process tree -----------------------------------------------------
+@pytest.mark.parametrize(
+    "program", ["tmux: client", "tmux", "screen", "screen-5.0.0", "zellij", "herdr", "ssh", "ssh.exe", "mosh-client"]
+)
+@pytest.mark.parametrize("titled", [True, False])
+def test_multiplexer_or_ssh_client_makes_the_window_unsure(
+    workspace: SimpleNamespace, program: str, titled: bool
+) -> None:
+    window = FocusedWindow(title=str(workspace.app) if titled else "Terminal", pid=1)
+    processes = _in_window(workspace.app, names=("terminal", "bash", program))
+    assert detect_project_file(window, window_processes=processes) is None
+
+
+def test_ssh_agent_is_not_an_ssh_client(workspace: SimpleNamespace) -> None:
+    processes = _in_window(workspace.app, names=("terminal", "bash", "ssh-agent"))
+    found = detect_project_file(FocusedWindow("", 1), window_processes=processes)
+    assert found == workspace.app / PROJECT_FILE_NAME
+
+
+# --- focused window and process lookups -------------------------------------
 
 
 def _fake_proc(root: Path, pid: int, parent: int, cwd: Path | None, comm: str = "proc") -> None:
@@ -195,18 +260,160 @@ def _fake_proc(root: Path, pid: int, parent: int, cwd: Path | None, comm: str = 
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs symlinks")
-def test_proc_cwds_collects_the_window_process_and_its_descendants(tmp_path: Path, workspace: SimpleNamespace) -> None:
+def test_linux_window_processes_are_the_programs_inside_the_window(tmp_path: Path, workspace: SimpleNamespace) -> None:
     proc = tmp_path / "proc"
     proc.mkdir()
     _fake_proc(proc, 10, 1, workspace.bare, comm="my term (x)")
-    _fake_proc(proc, 11, 10, workspace.app)
-    _fake_proc(proc, 12, 11, workspace.app)  # same directory is listed once
+    _fake_proc(proc, 11, 10, workspace.app, comm="bash")
+    _fake_proc(proc, 12, 11, workspace.app, comm="claude")  # same directory is listed once
     _fake_proc(proc, 13, 1, workspace.other)  # not a descendant
-    _fake_proc(proc, 14, 10, None)  # exited: no cwd link
+    _fake_proc(proc, 14, 10, None, comm="gone")  # exited: no cwd link
     (proc / "self").mkdir()  # non-numeric entries are skipped
-    assert proc_cwds(10, proc) == [workspace.bare.resolve(), workspace.app.resolve()]
-    assert proc_cwds(999, proc_root=proc) == []
-    assert proc_cwds(10, tmp_path / "no-proc") == []
+
+    def look(pid: int, root: Path = proc) -> WindowProcesses:
+        return window_processes(pid, platform="linux", proc_root=root)
+
+    inside = look(10)
+    assert sorted(inside.names) == ["bash", "claude", "gone", "my term (x)"]
+    assert inside.cwds == [workspace.app]  # not the directory the terminal was started from
+    assert detect_project_file(FocusedWindow("Claude Code", 10), window_processes=look) == (
+        workspace.app / PROJECT_FILE_NAME
+    )
+    assert look(13).cwds == [workspace.other]  # a window with nothing inside speaks for itself
+    assert look(999) == WindowProcesses()
+    assert look(10, tmp_path / "no-proc") == WindowProcesses()
+
+
+def test_hyprland_window_comes_from_hyprctl() -> None:
+    def hyprctl(out: str) -> FocusedWindow | None:
+        return focused_window(platform="linux", run=lambda *_a, **_k: SimpleNamespace(stdout=out))
+
+    assert hyprctl('{"title": "~/app", "pid": 5}') == FocusedWindow("~/app", 5)
+    for nothing in ("{}", "[]", "not json", '{"title": "x", "pid": -1}'):
+        assert hyprctl(nothing) is None
+
+    def missing(*_args: object, **_kwargs: object) -> None:
+        raise FileNotFoundError("hyprctl")
+
+    assert focused_window(platform="linux", run=missing) is None
+
+
+class FakeWindows:
+    def __init__(self, title: str, child: str) -> None:
+        self.title = title
+        self.child = child
+
+    def foreground_window(self) -> tuple[str, int] | None:
+        return (self.title, 20) if self.title else None
+
+    def processes(self) -> dict[int, tuple[int, str]]:
+        return {20: (1, "WindowsTerminal.exe"), 21: (20, "pwsh.exe"), 22: (21, self.child), 30: (1, "ssh.exe")}
+
+
+@pytest.mark.parametrize(
+    ("child", "in_title", "detected"), [("node.exe", True, True), ("ssh.exe", True, False), ("node.exe", False, False)]
+)
+def test_windows_project_comes_from_the_focused_window_title(
+    workspace: SimpleNamespace, child: str, in_title: bool, detected: bool
+) -> None:
+    desktop = FakeWindows(f"Administrator: {workspace.app}" if in_title else "PowerShell", child)
+    found = detect_project_file(
+        focused_window(platform="win32", desktop=desktop),  # type: ignore[arg-type]
+        window_processes=lambda pid: window_processes(pid, platform="win32", desktop=desktop),  # type: ignore[arg-type]
+    )
+    assert found == (workspace.app / PROJECT_FILE_NAME if detected else None)
+
+
+def test_windows_without_a_focused_window() -> None:
+    assert focused_window(platform="win32", desktop=FakeWindows("", "")) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows desktop")
+def test_real_windows_lookups() -> None:
+    desktop = Win32Desktop()
+    assert desktop.processes()[os.getpid()][0] == os.getppid()
+    found = desktop.foreground_window()  # a CI runner may have no focused window
+    assert found is None or found[1] > 0
+
+
+def _mac(title: str, *, trusted: bool = True, missing: str = "") -> tuple[Mock, MacAccessibility]:
+    """System frameworks that serve one frontmost app (pid 20) as numbered elements."""
+    api = Mock()
+    attributes = {(1, "AXFocusedApplication"): 2, (2, "AXFocusedWindow"): 3, (3, "AXTitle"): 4}
+    names: dict[int, str] = {}
+
+    def create_string(_allocator: None, name: bytes, _encoding: int) -> int:
+        reference = 100 + len(names)
+        names[reference] = name.decode()
+        return reference
+
+    def copy_attribute(element: int, attribute: int, out: Any) -> int:
+        name = names[attribute]
+        if name == missing:
+            return -25212  # kAXErrorNoValue
+        out._obj.value = attributes[element, name]
+        return 0
+
+    def get_pid(element: int, out: Any) -> int:
+        out._obj.value = {2: 20}[element]
+        return 0
+
+    def get_c_string(_string: int, buffer: Any, _size: int, _encoding: int) -> bool:
+        buffer.value = title.encode()
+        return True
+
+    api.AXIsProcessTrusted.return_value = trusted
+    api.AXUIElementCreateSystemWide.return_value = 1
+    api.AXUIElementCopyAttributeValue.side_effect = copy_attribute
+    api.AXUIElementGetPid.side_effect = get_pid
+    api.CFStringCreateWithCString.side_effect = create_string
+    api.CFStringGetLength.return_value = len(title)
+    api.CFStringGetMaximumSizeForEncoding.side_effect = lambda length, _encoding: length * 3
+    api.CFStringGetCString.side_effect = get_c_string
+    with patch("ctypes.CDLL", return_value=api):
+        return api, MacAccessibility()
+
+
+@pytest.mark.parametrize(
+    ("child", "in_title", "detected"),
+    [("/usr/local/bin/node", True, True), ("/usr/bin/ssh", True, False), ("-zsh", False, False)],
+)
+def test_macos_project_comes_from_the_focused_window_title(
+    workspace: SimpleNamespace, child: str, in_title: bool, detected: bool
+) -> None:
+    api, accessibility = _mac(str(workspace.app) if in_title else "Terminal çalış")
+    ps = (
+        "    1     0 /sbin/launchd\n"
+        "   20     1 /Applications/My Term.app/Contents/MacOS/My Term\n"
+        "   21    20 -zsh\n"
+        f"   22    21 {child}\n"
+        "   30     1 /usr/bin/ssh\n"
+    )
+    found = detect_project_file(
+        focused_window(platform="darwin", accessibility=accessibility),
+        window_processes=lambda pid: window_processes(
+            pid, platform="darwin", run=lambda *_a, **_k: SimpleNamespace(stdout=ps)
+        ),
+    )
+    assert found == (workspace.app / PROJECT_FILE_NAME if detected else None)
+    # Everything created or copied is released exactly once.
+    assert sorted(call.args[0] for call in api.CFRelease.call_args_list) == [1, 2, 3, 4, 100, 101, 102]
+
+
+def test_macos_window_is_unknown_without_access_or_a_title() -> None:
+    api, accessibility = _mac("/x", trusted=False)
+    assert focused_window(platform="darwin", accessibility=accessibility) is None
+    api.AXUIElementCopyAttributeValue.assert_not_called()
+    api.AXIsProcessTrustedWithOptions.assert_not_called()
+    for missing in ("AXFocusedApplication", "AXFocusedWindow", "AXTitle"):
+        assert focused_window(platform="darwin", accessibility=_mac("/x", missing=missing)[1]) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs the macOS frameworks")
+def test_real_macos_lookups() -> None:
+    found = MacAccessibility().focused_window()  # None unless the runner has Accessibility access
+    assert found is None or found[1] > 0
+    assert window_processes(os.getpid()).names
 
 
 # --- the prompt of one Dictation --------------------------------------------
@@ -218,7 +425,7 @@ def _lists(tmp_path: Path, window: FocusedWindow | None, cwds: list[Path], base:
         tmp_path / "dictionary.txt",
         base,
         focused_window=lambda: window,
-        process_cwds=lambda _pid: cwds,
+        window_processes=_in_window(*cwds),
     )
 
 
@@ -226,14 +433,32 @@ def test_prompt_merges_project_and_global_words_and_logs_the_file(
     tmp_path: Path, workspace: SimpleNamespace, caplog: pytest.LogCaptureFixture
 ) -> None:
     (workspace.app / PROJECT_FILE_NAME).write_text("appterm\nshared\n", encoding="utf-8")
-    lists = _lists(tmp_path, FocusedWindow(pid=1), [workspace.app], base="GitHub")
+    lists = _lists(tmp_path, FocusedWindow("", 1), [workspace.app], base="GitHub")
     with caplog.at_level(logging.INFO):
         assert lists.prompt() == "GitHub, appterm, shared, Hyprland"
     assert f"Applied project word list {workspace.app / PROJECT_FILE_NAME}" in caplog.text
 
 
+def test_log_does_not_claim_an_unreadable_project_list_was_applied(
+    tmp_path: Path, workspace: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    (workspace.app / PROJECT_FILE_NAME).write_bytes(b"\xff\xfe")
+    with caplog.at_level(logging.INFO):
+        assert _lists(tmp_path, FocusedWindow("", 1), [workspace.app]).prompt() == "Hyprland, shared"
+    assert "Ignoring word list" in caplog.text
+    assert "Applied" not in caplog.text
+
+
+def test_log_says_how_many_terms_did_not_fit(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO):
+        build_prompt("base", ["fits"], ["alsofits"])
+        assert caplog.text == ""
+        build_prompt("x" * 400, ["one", "two"], ["TWO", "three"])
+    assert "3 of 3 word list terms did not fit" in caplog.text
+
+
 def test_prompt_is_global_only_when_the_project_is_unclear(tmp_path: Path, workspace: SimpleNamespace) -> None:
-    lists = _lists(tmp_path, FocusedWindow(pid=1), [workspace.app, workspace.other])
+    lists = _lists(tmp_path, FocusedWindow("", 1), [workspace.app, workspace.other])
     assert lists.prompt() == "Hyprland, shared"
     assert _lists(tmp_path, None, []).prompt() == "Hyprland, shared"
 

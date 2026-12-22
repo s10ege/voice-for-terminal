@@ -1,4 +1,4 @@
-"""Win32 clipboard, foreground-window and keystroke calls used to paste on Windows.
+"""Win32 clipboard, window, process and keystroke calls used to paste and find the active project.
 
 Importable on every OS so the struct layouts can be tested anywhere; the DLLs are
 only loaded when `Win32Desktop` is created, which needs Windows.
@@ -26,6 +26,8 @@ _KEYEVENTF_KEYUP = 0x0002
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _HWND_MESSAGE = -3
 _EXTENDED_KEYS = {VK_INSERT}
+_TH32CS_SNAPPROCESS = 0x00000002
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 _CLIPBOARD_OPEN_ATTEMPTS = 10
 _CLIPBOARD_RETRY_SECONDS = 0.02
@@ -64,6 +66,21 @@ class _INPUTUNION(ctypes.Union):
 
 class _INPUT(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("u", _INPUTUNION)]
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", wintypes.LONG),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * 260),
+    ]
 
 
 @dataclass(frozen=True)
@@ -114,6 +131,10 @@ class Win32Desktop:
         user32.GetForegroundWindow.restype = void_p
         user32.GetWindowThreadProcessId.argtypes = [void_p, ctypes.POINTER(wintypes.DWORD)]
         user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowTextLengthW.argtypes = [void_p]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [void_p, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
         user32.SendInput.argtypes = [uint, ctypes.POINTER(_INPUT), ctypes.c_int]
         user32.SendInput.restype = uint
         kernel32.GlobalAlloc.argtypes = [uint, ctypes.c_size_t]
@@ -132,6 +153,11 @@ class Win32Desktop:
         kernel32.QueryFullProcessImageNameW.restype = bool_t
         kernel32.CloseHandle.argtypes = [void_p]
         kernel32.CloseHandle.restype = bool_t
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = void_p
+        for walk in (kernel32.Process32FirstW, kernel32.Process32NextW):
+            walk.argtypes = [void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+            walk.restype = bool_t
 
     def _last_error(self, what: str) -> Win32Error:
         code = ctypes.get_last_error()
@@ -198,6 +224,33 @@ class Win32Desktop:
             return Foreground(buffer.value)
         finally:
             self._kernel32.CloseHandle(process)
+
+    def foreground_window(self) -> tuple[str, int] | None:
+        """The focused window's title and process id."""
+        hwnd = self._user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        pid = wintypes.DWORD()
+        self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        title = ctypes.create_unicode_buffer(self._user32.GetWindowTextLengthW(hwnd) + 1)
+        self._user32.GetWindowTextW(hwnd, title, len(title))
+        return title.value, pid.value
+
+    def processes(self) -> dict[int, tuple[int, str]]:
+        """Parent process id and program name of every process."""
+        snapshot = self._kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
+        if snapshot == _INVALID_HANDLE_VALUE:
+            raise self._last_error("listing processes")
+        try:
+            table: dict[int, tuple[int, str]] = {}
+            entry = _PROCESSENTRY32W(dwSize=ctypes.sizeof(_PROCESSENTRY32W))
+            more = self._kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while more:
+                table[entry.th32ProcessID] = (entry.th32ParentProcessID, entry.szExeFile)
+                more = self._kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+            return table
+        finally:
+            self._kernel32.CloseHandle(snapshot)
 
     def send_chord(self, keys: Sequence[int]) -> None:
         """Press `keys` together and release them, as one uninterruptible SendInput call."""
