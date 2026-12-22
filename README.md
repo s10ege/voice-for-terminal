@@ -48,7 +48,7 @@ flowchart LR
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
-    NTFY -. "Optional tap link (ntfy_click_url)" .-> DL
+    NTFY -. "Default tap link (ntfy_click_url)" .-> DL
 
     subgraph Tailnet["Optional: Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -427,7 +427,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
-- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).
 - **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 

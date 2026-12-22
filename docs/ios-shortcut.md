@@ -16,7 +16,7 @@ Use Apple's built-in **Shortcuts** app as a /voice for terminal iPhone client wi
 
 ## Build the Shortcut by Hand
 
-Open the **Shortcuts** app on your iPhone, tap **+** to create a new shortcut, and name it **`/voice for terminal`** (keeping this exact name lets the `ntfy` notification trigger below work without changes).
+Open the **Shortcuts** app on your iPhone, tap **+** to create a new shortcut, and name it **`/voice for terminal`**.
 
 Add these five actions in order:
 
