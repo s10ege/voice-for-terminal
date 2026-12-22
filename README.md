@@ -2,7 +2,7 @@
 
 Say and read in your terminal
 
-Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop or a Mac (macOS 13 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
+Dictate from a locked iPhone directly into the focused window on a Linux (Wayland / Hyprland) laptop, a Mac (macOS 13 or newer) or a Windows PC (Windows 10 or newer) using local Whisper over your home or office Wi-Fi (Tailscale is optional, for use away from that Wi-Fi).
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
@@ -28,7 +28,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
+3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the Receiver's global shortcut on macOS and Windows can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The Receiver makes the Transcript locally with Whisper `large-v3-turbo` (mixed Turkish + English) and pastes it as UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -38,7 +38,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 ```mermaid
 flowchart LR
     subgraph LaptopShortcut["Optional Laptop Trigger"]
-        HK["Hyprland Keybind"] --> NTFY["voice-for-terminal-notify (ntfy)"]
+        HK["Hyprland Keybind / macOS & Windows Shortcut"] --> NTFY["voice-for-terminal-notify (ntfy)"]
     end
 
     subgraph iPhone["iPhone (/voice for terminal App)"]
@@ -76,6 +76,7 @@ flowchart LR
 ### Repository Layout
 
 - [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
+- [`install.ps1`](install.ps1) - One-line installer, upgrader and uninstaller for the Windows Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
 - [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
@@ -219,6 +220,7 @@ The installer:
 - Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log`, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
 - Explains the incoming-connections prompt macOS shows the first time your iPhone connects: choose **Allow**.
 - Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python. If a future release has to change it, the installer tells you to switch the new entry on.
+- Offers a shortcut to start a Dictation from this Mac (five choices plus Skip, `Cmd+Ctrl+V` by default) and saves it as `start_dictation_shortcut` in `config.toml`; re-running keeps your choice, and a run with no terminal available uses the default (the `curl | bash` command above still asks you in Terminal). The Receiver registers it globally and pressing it sends the 'speak now' notification, so it needs `ntfy_topic_url` (the Receiver log says so when it is empty).
 - Runs the speed check to show the expected seconds per Dictation, sets up Tailscale Serve if Tailscale is installed and signed in, and shows the Pairing QR code.
 
 **Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python.
@@ -227,9 +229,43 @@ The installer:
 
 ### Pasting on macOS
 
-The Receiver copies each Transcript to the clipboard and sends `Cmd+V`. It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand.
+The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand.
 
-The keystroke uses the position of `V` on a US keyboard, so layouts that move that key, such as Turkish F and Dvorak, do not paste correctly yet ([#52](https://github.com/s10ege/voice-for-terminal/issues/52)).
+## Receiver Setup (Windows)
+
+Needs 64-bit Windows 10 or newer with the [Microsoft Visual C++ Runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Python is not needed: the installer brings its own. Paste this into a normal PowerShell window, not one running as administrator:
+
+```powershell
+irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1 | iex
+```
+
+It installs the Receiver for your Windows account, starts it now and at every logon without a window, prints the expected seconds per typical Dictation and shows the Pairing QR code. With an NVIDIA GPU, the first install downloads about 2.9 GB (CUDA libraries and the speech model), otherwise about 0.7 GB. Run the same command again to upgrade; it keeps your config, bearer token and certificate.
+
+**Start-Dictation shortcut:** During install, the installer detects your keyboard layout and offers five layout-safe `Ctrl+Alt` shortcuts (avoiding `AltGr` characters and dead keys, `Ctrl+Alt+V` by default on English layouts, plus Skip), saving the choice as `start_dictation_shortcut` in `config.toml`. Re-running keeps your choice, and a non-interactive run picks the default. The Receiver registers it globally without a tray app or administrator rights, and pressing it sends the `'speak now'` notification once `ntfy_topic_url` is set in `config.toml`. Pasting stays automatic (`Ctrl+V`, or `Shift+Insert` for terminals that need it) across keyboard layouts with no prompt.
+
+**Same Wi-Fi:** Windows Defender Firewall blocks your iPhone until an administrator allows the Receiver once. That takes two rules, both only for the Receiver's own program, on Private networks and from your local network: TCP port 8766 (`lan_port`) for the connection, and UDP port 5353 for the name lookup (mDNS) your iPhone sends first. The installer explains them, asks you, and then Windows asks for one approval for both. If you say no, the install still finishes and prints the exact command to run later. Do not click **Allow** in Windows' own firewall prompt without an administrator account, because Windows then creates a rule that blocks the Receiver. An existing `tailscale serve` route to the Receiver needs no firewall rule, and its address goes into the Pairing QR code.
+
+To show the Pairing QR code again later, for example for another iPhone:
+
+```powershell
+& "$env:LOCALAPPDATA\voice-for-terminal\app\venv\Scripts\voice-for-terminal-pair.exe"
+```
+
+**Uninstall**, keeping the config, certificate and bearer token (so a reinstall needs no new Pairing), the speech models and the logs:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1))) -Uninstall
+```
+
+Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs, shared caches or Tailscale.
+
+| What | Where |
+| --- | --- |
+| Config, bearer token and certificate | `%USERPROFILE%\.config\voice-for-terminal` |
+| Private Python and packages | `%LOCALAPPDATA%\voice-for-terminal\app` |
+| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` (or your own `HF_HOME`, which is never removed) |
+| Log | `%LOCALAPPDATA%\voice-for-terminal\logs\receiver.log` |
+| Logon task | `voice-for-terminal` in Task Scheduler |
 
 ## Receiver Setup (Linux / Wayland / Hyprland)
 
@@ -356,11 +392,12 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `lan_port` - HTTPS listener for your Wi-Fi. Defaults to `8766` and must differ from `port`.
 - `engine` - `"auto"` picks the speech engine for this computer, or set `"mlx"` (Apple Silicon on macOS 14+) or `"faster-whisper"`. The Receiver logs its engine, model and device choice at startup.
 - `model` - Leave `""` to pick for this computer (`large-v3-turbo` on MLX or an NVIDIA GPU, `small` on the CPU). For MLX, use an MLX Whisper Hugging Face repository ID or local model directory. For `faster-whisper`, use a model name or a local CTranslate2 model directory. Older configs may call this `model_path`.
-- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. With `"cuda"` it never switches, and the failure is reported.
+- `device` / `compute_type` - `faster-whisper` device (`"auto"`, `"cuda"` or `"cpu"`) and quantization (`"int8"`). Setting a device other than `"auto"` selects `faster-whisper` in automatic mode; leave it on `"auto"` for MLX. With `"auto"`, if the NVIDIA GPU runs out of memory while loading the model or making a Transcript, the Receiver logs a warning, switches to the processor with `int8` (your `model` if set, else `small`), retries that Clip once, and stays on the processor until restart. On Windows it does the same for any other CUDA failure. With `"cuda"` it never switches, and the failure is reported.
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
 - `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
+- `start_dictation_shortcut` - Optional global shortcut for the laptop nudge Trigger (macOS and Windows Receivers). See [`laptop/config.example.toml`](laptop/config.example.toml) for the format.
 
 #### Word lists for names and technical words
 
@@ -466,7 +503,7 @@ A laptop keybind can chime your iPhone when you are ready to talk. `ntfy_click_u
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voice-for-terminal/config.toml`.
 2. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"` (already set in the config the installer writes), so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. Set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` if you want the notification to stay a cue to start a Dictation yourself.
-3. Add a Hyprland keybind:
+3. On macOS, the Receiver provides the shortcut itself: choose it in [the installer](#install-on-macos) or set `start_dictation_shortcut` in `config.toml` and restart the Receiver. On Windows, choose it in [the Windows installer](#receiver-setup-windows) or set `start_dictation_shortcut` in `config.toml` (for example `"ctrl+alt+v"`) and restart the Receiver. On Hyprland, add a keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 
@@ -538,7 +575,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 
 - **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
-- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
+- **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows).
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).

@@ -26,6 +26,18 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73). The installer now requires the service itself to be running without restarts, and otherwise fails with a hint and the log command.
 - Stops it: `test_health_check_rejects_stale_receiver_answering_while_service_crash_loops` and `test_install_rejects_stale_receiver_while_restarted_service_is_still_loading` in `laptop/tests/test_install_script.py`.
 
+## On Windows, two programs could share the Receiver's port
+- Went wrong: a new Receiver could start while a stale one held the port, and the stale one could keep answering.
+- Cause: Python's `allow_reuse_address` is harmless on Linux and macOS, but on Windows it lets a second program open a port already in use.
+- Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). The Receiver sets it only on Linux and macOS, and `install.ps1` accepts `/health` only when the Receiver's own program holds the port.
+- Stops it: `VoiceForTerminalServer` in `laptop/voice_for_terminal/server.py`; the taken-port steps of `test_install_upgrade_uninstall_and_purge` in `laptop/tests/test_install_windows.py`.
+
+## install.ps1 kept going after a Windows command failed
+- Went wrong: when Windows refused to remove the logon task, the uninstall would still delete the files and report success (found in review).
+- Cause: commands that are functions in a PowerShell module, such as `Unregister-ScheduledTask` and `Expand-Archive`, do not see the script's `$ErrorActionPreference = 'Stop'`.
+- Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Such calls pass `-ErrorAction Stop` themselves when a failure must stop the installer.
+- Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
+
 ## Limits for connections on the same-Wi-Fi Receiver
 - What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, and closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`; a slow upload that keeps sending is untouched.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80).
@@ -36,6 +48,18 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: they waited 2 seconds for work on the main actor, which a cold start can stall for longer.
 - Fix: [#66](https://github.com/s10ege/voice-for-terminal/pull/66). Those waits are now 30 seconds; they return as soon as the condition holds.
 - Stops it: `SampleClipAudioRecorderTests` also waits 30 seconds; the iOS unit test job checks all unit test sources for timeout arguments and polling defaults below 30 seconds.
+
+## macOS installer prompt tests stalled at process exit
+- Went wrong: the macOS CI job ran into its 30-minute limit on a test that answers the `install.sh` shortcut prompt.
+- Cause: the test pseudo-terminal echoed the typed input and nobody read it; [macOS waits for that output to drain](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_exit.c) when a session leader exits, even after SIGKILL.
+- Fix: [#88](https://github.com/s10ege/voice-for-terminal/pull/88). The test helper turns echo off, closes the terminal before waiting for exit, and kills the whole process group on timeout.
+- Stops it: `_run_with_terminal` in `laptop/tests/test_install_script_macos.py`; test `test_terminal_timeout_stops_installer_children`.
+
+## On Windows, Ctrl+Alt is AltGr and types characters on many layouts
+- Went wrong: offering a fixed list of `Ctrl+Alt` shortcuts (such as `Ctrl+Alt+V`, `B`, `J`, `Y`, `U`) would collide with characters typed via AltGr on layouts like Turkish F (which types with AltGr on `V`, `B`, `J`, `Y`, `H`, `U` and others).
+- Cause: Windows treats `Ctrl+Alt` as `AltGr`, so registering a `Ctrl+Alt` hotkey on a key that produces a character or dead key under AltGr hijacks normal typing.
+- Fix: [#63](https://github.com/s10ege/voice-for-terminal/issues/63). `windows_choices` probes every installed layout with `ToUnicodeEx` (with `Ctrl+Alt` held and the keep-state flag) and skips any letter that produces a character or dead key, picking from a long enough candidate list to still offer five safe choices on Turkish F.
+- Stops it: `WinHotkeys.types_with_altgr` in `laptop/voice_for_terminal/win32.py`, `windows_choices` in `laptop/voice_for_terminal/hotkey.py`, and tests `test_five_choices_that_type_nothing_with_altgr`, `test_choices_avoid_altgr_characters_of_every_installed_layout`, and `test_real_layouts_keep_paste_keys_and_offer_five_choices` in `laptop/tests/test_hotkey_windows.py`.
 
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.

@@ -10,7 +10,7 @@ import time
 import wave
 
 from voice_for_terminal.config import ConfigError, load_config
-from voice_for_terminal.engine import load_transcriber
+from voice_for_terminal.engine import choice_in_use, load_transcriber
 from voice_for_terminal.server import Transcriber
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 
@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with wave.open(str(SAMPLE_CLIP), "rb") as wav:
         clip_seconds = wav.getnframes() / wav.getframerate()
-    print(f"Speech engine: {choice.describe()}")
+    print(f"Speech engine: {choice_in_use(transcriber, choice).describe()}")
     print(
         f"Expected speed: about {seconds:.1f} s per typical Dictation "
         f"(timed on the bundled {clip_seconds:.0f}-second sample Clip)."

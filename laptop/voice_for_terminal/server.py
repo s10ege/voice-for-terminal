@@ -8,6 +8,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import os
 import signal
 import socket
 import socketserver
@@ -21,9 +22,12 @@ from urllib.parse import urlsplit
 from voice_for_terminal.config import Config, ConfigError, load_config
 from voice_for_terminal.discovery import LanAdvertiser
 from voice_for_terminal.engine import load_transcriber
+from voice_for_terminal.hotkey import register_start_dictation
+from voice_for_terminal.macos import MacMainLoop
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
+from voice_for_terminal.win32 import WinHotkeys
 from voice_for_terminal.wordlist import WordLists
 
 
@@ -56,7 +60,8 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
     """Threaded stdlib HTTP server holding receiver state."""
 
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows this option lets two programs share a port, so a stale Receiver could keep answering.
+    allow_reuse_address = os.name == "posix"
 
     def __init__(
         self,
@@ -377,6 +382,27 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _serve_beside_main_loop(server: ThreadingHTTPServer, config: Config, stop: threading.Event) -> None:
+    """Serve HTTP on a thread: the global shortcut, and macOS keyboard layouts, need the main one."""
+    def _serve() -> None:
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
+
+    windows = WinHotkeys() if sys.platform == "win32" else None
+    hotkey = register_start_dictation(config, backend=windows)
+    http_thread = threading.Thread(target=_serve, name="http-server", daemon=True)
+    http_thread.start()
+    try:
+        (windows or MacMainLoop()).run(stop, hotkey.refresh if hotkey else None)
+    finally:
+        if hotkey:
+            hotkey.close()
+        server.shutdown()
+        http_thread.join(timeout=2)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     logging.basicConfig(
@@ -407,9 +433,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     servers = (server, lan_server)
+    stop = threading.Event()
 
     def _handle_signal(signum: int, _frame: object) -> None:
         logger.info("Received signal %d; shutting down", signum)
+        stop.set()
         # shutdown() must be called from another thread than serve_forever().
         for running in servers:
             threading.Thread(target=running.shutdown, daemon=True).start()
@@ -430,7 +458,10 @@ def main(argv: list[str] | None = None) -> int:
     lan_thread = threading.Thread(target=lan_server.serve_forever, name="lan-server", daemon=True)
     lan_thread.start()
     try:
-        server.serve_forever()
+        if sys.platform in ("darwin", "win32"):
+            _serve_beside_main_loop(server, config, stop)
+        else:
+            server.serve_forever()
     finally:
         lan_server.shutdown()
         lan_thread.join(timeout=2)

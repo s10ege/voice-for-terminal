@@ -20,8 +20,14 @@ dependencies = [
 
 [project.optional-dependencies]
 cuda = [
-    "nvidia-cublas-cu12",
-    "nvidia-cudnn-cu12",
+    "nvidia-cublas-cu12; sys_platform != 'win32'",
+    "nvidia-cudnn-cu12; sys_platform != 'win32'",
+    # Windows needs exact versions: not every release has a Windows wheel, and CTranslate2
+    # bundles a cuDNN loader DLL that has to match the cuDNN wheel.
+    "ctranslate2==4.9.3; sys_platform == 'win32'",
+    "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12==9.10.2.21; sys_platform == 'win32'",
+    "nvidia-cuda-nvrtc-cu12==12.9.86; sys_platform == 'win32'",
 ]
 bench = [
     "jiwer>=3.0.0",

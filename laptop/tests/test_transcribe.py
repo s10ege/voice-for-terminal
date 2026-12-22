@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import av
@@ -11,6 +13,7 @@ import faster_whisper
 import numpy as np
 import pytest
 
+from voice_for_terminal import transcribe
 from voice_for_terminal.transcribe import AudioDecodeError, WhisperTranscriber, decode_audio_bytes
 
 
@@ -101,3 +104,33 @@ def test_whisper_transcriber_language_override_preserves_config_and_logs(
     assert auto_transcriber.transcribe(audio) == "merhaba"
     assert auto_transcriber.transcribe(audio, language="tr") == "merhaba"
     assert seen_languages == ["tr", "en", "tr", None, "tr"]
+
+
+def test_windows_nvidia_dll_folders_go_on_the_process_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The layout of the pinned nvidia-cublas-cu12 and nvidia-cudnn-cu12 Windows wheels."""
+    cublas, cudnn = tmp_path / "nvidia" / "cublas" / "bin", tmp_path / "nvidia" / "cudnn" / "bin"
+    for folder, names in ((cublas, ("cublas64_12.dll", "cublasLt64_12.dll")), (cudnn, ("cudnn64_9.dll",))):
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).touch()
+    loaded: list[str] = []
+    monkeypatch.setattr(transcribe.ctypes, "CDLL", loaded.append)
+    monkeypatch.setenv("PATH", "original")
+
+    transcribe._add_nvidia_dll_folders([str(tmp_path / "no-packages"), str(tmp_path)])
+
+    assert os.environ["PATH"].split(os.pathsep) == [str(cublas), str(cudnn), "original"]
+    # Loaded by full path, so a CUDA_PATH install with the same file name cannot win.
+    assert loaded == [str(cublas / "cublasLt64_12.dll"), str(cublas / "cublas64_12.dll")]
+
+
+def test_windows_nvidia_dll_folders_leave_a_cpu_only_install_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", "original")
+
+    transcribe._add_nvidia_dll_folders([str(tmp_path)])
+
+    assert os.environ["PATH"] == "original"

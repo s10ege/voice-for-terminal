@@ -29,7 +29,7 @@ engine = "auto"
 model = ""
 
 # faster-whisper compute device: "auto" (CUDA if an NVIDIA GPU is found, else CPU), "cuda", or "cpu".
-# Only "auto" switches to the CPU when the GPU runs out of memory; see README.md.
+# Only "auto" can switch to the CPU when the GPU fails; see README.md for when it does.
 # Setting "cuda" or "cpu" also keeps the automatic engine choice on faster-whisper.
 device = "auto"
 
@@ -59,3 +59,9 @@ ntfy_token = ""
 # Notification tap link and Record action button. The default opens the /voice for terminal
 # iOS app and starts a Dictation; set it to "" to keep the notification a cue only.
 ntfy_click_url = "voice-for-terminal://dictate"
+
+# Global shortcut that sends the "speak now" notification (macOS and Windows Receivers; install.sh
+# and install.ps1 offer a choice. On Windows, cmd means the Windows key and "ctrl+alt+v" is default).
+# Modifiers (cmd, ctrl, alt, shift) and one letter (a-z), joined by "+". The key follows your
+# keyboard layout. Needs ntfy_topic_url above. Leave it out or empty for no shortcut.
+# start_dictation_shortcut = "cmd+ctrl+v"

@@ -11,11 +11,16 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import pty
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tarfile
+import termios
+import time
 
 import pytest
 
@@ -909,3 +914,114 @@ def test_linux_install_summary_documents_both_uninstall_flags(tmp_path: Path) ->
     assert res.returncode == 0, res.stderr
     assert "install.sh --uninstall " in res.stdout
     assert "install.sh --uninstall --purge" in res.stdout
+
+
+def _run_with_terminal(h: MacHarness, typed: str, *, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+    """Run install.sh with a terminal on stdin; `typed` is what the person types."""
+    master, slave = pty.openpty()
+    with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb", buffering=0) as stdin:
+        # macOS drains a session leader's controlling terminal on exit. Only stdin uses the
+        # PTY here, so prevent input echo from queuing output that nobody reads.
+        attrs = termios.tcgetattr(stdin)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(stdin, termios.TCSANOW, attrs)
+        terminal.write(typed.encode())
+        with subprocess.Popen(
+            [str(h.bin_dir / "bash"), str(INSTALL_SCRIPT)],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=h.env(),
+            stdin=stdin,
+            start_new_session=True,
+        ) as proc:
+            try:
+                stdout, stderr = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                raise
+            finally:
+                # Close before Popen waits: even SIGKILL cannot bypass macOS's exit drain.
+                terminal.close()
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+def test_terminal_timeout_stops_installer_children(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    fifo = h.state_dir / "child-output"
+    os.mkfifo(fifo)
+    h.remove_bin("uname")
+    _write_exec(
+        h.bin_dir / "uname",
+        f"""#!{sys.executable}
+import os
+import signal
+import time
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+with open({str(fifo)!r}, "wb", buffering=0) as output:
+    if os.fork():
+        output.write(b"ready")
+    time.sleep(30)
+""",
+    )
+
+    with os.fdopen(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK), "rb", buffering=0) as output:
+        started = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired):
+            _run_with_terminal(h, "2\n", timeout=5)
+        assert time.monotonic() - started < 20, "timeout waited for the 30-second command to finish"
+
+        # POSIX delivers FIFO EOF only after every writer closes. Killing only bash leaves
+        # the command and its child alive. Wait for EOF to allow their exit to complete.
+        assert output.read(5) == b"ready"
+        assert select.select([output], [], [], 5)[0], "installer descendants survived the timeout"
+        assert output.read(1) == b""
+
+
+def _shortcut(h: MacHarness) -> str:
+    return load_config(h.config_dir / "config.toml").start_dictation_shortcut
+
+
+def test_noninteractive_install_saves_the_default_start_dictation_shortcut(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    res = h.run()
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == "cmd+ctrl+v"
+    assert 'start_dictation_shortcut = "cmd+ctrl+v"' in (h.config_dir / "config.toml").read_text(encoding="utf-8")
+    assert "no terminal to ask on, so using the default" in res.stdout
+    assert "ntfy_topic_url" in res.stdout + res.stderr
+
+
+def test_interactive_install_offers_five_choices_plus_skip_and_saves_the_pick(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    res = _run_with_terminal(h, "2\n")
+    assert res.returncode == 0, res.stderr
+    menu = [line for line in res.stdout.splitlines() if line.lstrip()[:2] in {f"{n})" for n in range(1, 6)}]
+    assert len(menu) == 5
+    assert "(default)" in menu[0] and "Cmd+Ctrl+V" in menu[0]
+    assert "s) Skip" in res.stdout
+    assert _shortcut(h) == "cmd+ctrl+b"
+
+
+@pytest.mark.parametrize(("typed", "saved"), [("\n", "cmd+ctrl+v"), ("s\n", ""), ("9\nx\n5\n", "cmd+ctrl+y")])
+def test_interactive_install_default_skip_and_retry(tmp_path: Path, typed: str, saved: str) -> None:
+    h = _mac(tmp_path)
+    res = _run_with_terminal(h, typed)
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == saved
+
+
+@pytest.mark.parametrize("existing", ['start_dictation_shortcut = "ctrl+alt+v"', 'start_dictation_shortcut = ""'])
+def test_upgrade_keeps_the_saved_start_dictation_choice(tmp_path: Path, existing: str) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    config_file = h.config_dir / "config.toml"
+    text = config_file.read_text(encoding="utf-8").replace('start_dictation_shortcut = "cmd+ctrl+v"', existing)
+    config_file.write_text(text, encoding="utf-8")
+
+    res = _run_with_terminal(h, "2\n")
+
+    assert res.returncode == 0, res.stderr
+    assert config_file.read_text(encoding="utf-8") == text
+    assert "keeping the choice saved" in res.stdout
+    assert "Cmd+Ctrl+V" not in res.stdout

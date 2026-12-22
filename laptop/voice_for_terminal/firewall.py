@@ -1,8 +1,8 @@
 """Detect a host firewall that would block phones from reaching the receiver.
 
-Only Linux is handled today: ufw (the Omarchy default) can be opened for local network
+Only Linux is handled here: ufw (the Omarchy default) can be opened for local network
 ranges after the user agrees to sudo; firewalld gets printed instructions. Other
-systems return no plan.
+systems return no plan; on Windows, install.ps1 handles the firewall.
 """
 
 from __future__ import annotations
