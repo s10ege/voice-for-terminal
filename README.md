@@ -188,7 +188,7 @@ Benchmarked using synthesized 16 kHz mono AAC (`.m4a`) Clips (`edge-tts` `tr-TR-
 
 ## Receiver speech engine on macOS
 
-On Apple Silicon with macOS 14 or newer, the Receiver automatically loads MLX Whisper with the multilingual [large-v3-turbo model](https://huggingface.co/mlx-community/whisper-large-v3-turbo) in FP16. The first run downloads about 1.6 GB. If MLX fails to load, the Receiver logs the error and tries `faster-whisper` on the CPU with `int8`. Set `engine = "mlx"` to require MLX and see any startup error directly.
+On Apple Silicon with macOS 14 or newer, the Receiver automatically loads MLX Whisper with the multilingual [large-v3-turbo model](https://huggingface.co/mlx-community/whisper-large-v3-turbo) in FP16. The first run downloads about 1.6 GB. If MLX fails to load, the Receiver logs the error and tries `faster-whisper` on the CPU with `int8` (your `model` if `faster-whisper` can load it, else `small`). Set `engine = "mlx"` to require MLX and see any startup error directly.
 
 Intel Macs and Apple Silicon Macs running macOS 13 use `faster-whisper` on the CPU with the smaller multilingual `small` model. Mixed Turkish and English may be less accurate on the smaller model. Both engines accept `tr` and `en` for a single Dictation. For mixed speech, leave `language = ""` and omit the language header.
 
