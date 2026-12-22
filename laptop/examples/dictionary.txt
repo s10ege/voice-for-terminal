@@ -6,7 +6,7 @@
 # Words before any [section] header count as [words].
 #
 # [snippets]: say a short trigger phrase and the Receiver pastes the longer text instead.
-# One `trigger phrase => text to paste` per line. Case and a trailing . ! ? are ignored,
+# One `trigger phrase => text to paste` per line. Case and trailing punctuation are ignored,
 # and the whole Transcript must be the trigger. Write each snippet on a single line;
 # continuation lines are ignored. Enter is never pressed.
 

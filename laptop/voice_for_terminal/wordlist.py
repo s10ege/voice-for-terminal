@@ -1,4 +1,4 @@
-"""Global and per-project word lists that become Whisper's `initial_prompt`.
+"""Global and per-project word lists: hints for the Whisper `initial_prompt`, and snippets to paste.
 
 Everything here is local: plain text files the user writes, the focused window as the
 desktop reports it, and the names and working directories of its processes. Nothing is scraped from
@@ -371,7 +371,7 @@ def _proc_cwds(pids: Iterable[int], proc_root: Path) -> list[Path | None]:
 
 
 class WordLists:
-    """Builds the `initial_prompt` for one Dictation from the global and project word lists."""
+    """Builds the `initial_prompt` and expands snippets for one Dictation from the global and project files."""
 
     def __init__(
         self,

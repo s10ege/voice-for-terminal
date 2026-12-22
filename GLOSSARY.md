@@ -13,7 +13,7 @@ The audio of one **Dictation**.
 _Avoid_: Recording, audio file, upload
 
 **Transcript**:
-The text made from a **Clip**, which is pasted where the cursor is.
+The text made from a **Clip**, which is pasted where the cursor is. If it is a saved snippet's trigger phrase, the snippet's text is pasted instead.
 _Avoid_: Transcription, result, output
 
 **Receiver**:

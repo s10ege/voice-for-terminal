@@ -85,7 +85,7 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | The Clip as a raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono by the Receiver; max 25 MB). Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that Dictation; omit it to use the Receiver's config default | `200 {"text": "<Transcript>"}` |
+| `POST /dictate` | `Authorization: Bearer <token>` | The Clip as a raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono by the Receiver; max 25 MB). Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that Dictation; omit it to use the Receiver's config default | `200 {"text": "<Transcript>"}`, or the snippet text when the Transcript is a saved trigger phrase |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.
@@ -302,7 +302,7 @@ rm -rf ~/.local/share/voice-for-terminal
 
 If the installer opened a `ufw` rule for the Wi-Fi port, list it with `sudo ufw status numbered` and remove the rule commented `voice-for-terminal` (`sudo ufw delete <number>`).
 
-Optionally, also remove your config, certificate, bearer token, and global word list (`dictionary.txt`; copy it elsewhere first if you want to keep it):
+Optionally, also remove your config, certificate, bearer token, and global word list with its snippets (`dictionary.txt`; copy it elsewhere first if you want to keep it):
 
 ```bash
 rm -rf ~/.config/voice-for-terminal
@@ -388,7 +388,7 @@ code review checklist => Review this change for bugs, missing tests, unclear nam
 commit message => Write a conventional commit message for the staged changes: a short subject, then a body that explains why.
 ```
 
-- The whole Transcript must be the trigger. Case, extra spaces and trailing punctuation (`.` `,` `;` `:` `!` `?`) are ignored, so "Commit message." matches; "write a commit message please" does not and is pasted as spoken.
+- The whole Transcript must be the trigger. Case, extra spaces and trailing punctuation (`.` `,` `;` `:` `!` `?` `…`) are ignored, so "Commit message." matches; "write a commit message please" does not and is pasted as spoken.
 - A project snippet replaces a global snippet with the same trigger. The project is found the way word lists find it (below); when the Receiver is unsure, only global snippets apply.
 - Write each snippet on a single line, however long; a snippet cannot continue on the next line, and continuation lines are ignored. Enter is never pressed, so a coding agent never submits it by surprise. There is no rewriting, no variables and no commands: it is plain text for plain text.
 - The trigger phrases are added to the end of the hint Whisper gets, which helps it write them the way you did. Triggers over 64 characters, or that do not fit after your words, still work but are left out of the hint.
@@ -413,7 +413,7 @@ On Windows and macOS, set your terminal or shell to show the full path in the wi
 - the title has no path, and the shells and programs in the window are in different projects or one of them is outside the project (some terminals run all their windows as one program, so this can be another window);
 - the window runs a terminal multiplexer (tmux, screen, zellij, herdr and similar) or `ssh`, because the shell you see there runs somewhere else.
 
-The log says which project file was applied. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list or its snippets.
+The log says which project word list was applied and which snippet trigger was expanded. The Receiver never reads your source files and never edits your project; it only reads the files you write. Restarting is not needed after editing a list or its snippets.
 
 #### 3. Create the Certificate and Open the Wi-Fi Port
 
