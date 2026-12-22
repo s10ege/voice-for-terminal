@@ -1,7 +1,7 @@
-"""Start-Dictation shortcut: its choices, its config format and the macOS global hot key.
+"""Start-Dictation shortcut: its choices, its config format and its registration.
 
 `start_dictation_shortcut` in config.toml is modifiers and one letter (a-z) joined by "+",
-for example "cmd+ctrl+v". Modifiers are cmd, ctrl, alt (option) and shift; the key is named by
+for example "cmd+ctrl+v". Modifiers are cmd (the Windows key on Windows), ctrl, alt (option) and shift; the key is named by
 the character it types, so it follows the keyboard layout. An empty value means no shortcut.
 """
 
@@ -33,6 +33,8 @@ SHORTCUT_CHOICES = (
     ("cmd+ctrl+u", "Cmd+Ctrl+U"),
     ("cmd+ctrl+y", "Cmd+Ctrl+Y"),
 )
+# Windows keeps the Windows key for itself, so its choices are Ctrl+Alt with these letters.
+_WINDOWS_LETTERS = "vbjymnkhgu"
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,9 @@ class StartDictationHotkey:
             self._keycode = keycode
             self._register()
 
+    def close(self) -> None:
+        self._backend.unregister()
+
     def _find_keycode(self) -> int | None:
         return _keycode_for(self._backend, self._shortcut)
 
@@ -99,6 +104,16 @@ class StartDictationHotkey:
 
 def _keycode_for(lookup: KeyLookup, shortcut: Shortcut) -> int | None:
     return lookup.keycode_for(shortcut.key, command=bool(shortcut.modifiers & _MODIFIERS["cmd"]))
+
+
+class AltGrLookup(Protocol):
+    def types_with_altgr(self, char: str) -> bool: ...
+
+
+def windows_choices(keyboard: AltGrLookup) -> list[tuple[str, str]]:
+    """Five Ctrl+Alt shortcuts, leaving out letters that Ctrl+Alt (AltGr) types a character with."""
+    safe = [letter for letter in _WINDOWS_LETTERS if not keyboard.types_with_altgr(letter)]
+    return [(f"ctrl+alt+{letter}", f"Ctrl+Alt+{letter.upper()}") for letter in safe[:5]]
 
 
 def _thread(task: Callable[[], None]) -> None:
@@ -159,12 +174,18 @@ _NO_TOPIC = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`python -m voice_for_terminal.hotkey choices`: one `value<TAB>label` line per choice for install.sh."""
+    """`python -m voice_for_terminal.hotkey choices`: one `value<TAB>label` line per choice for the installers."""
     if argv is None:
         argv = sys.argv[1:]
     if argv != ["choices"]:
         print("usage: python -m voice_for_terminal.hotkey choices", file=sys.stderr)
         return 2
+    if sys.platform == "win32":
+        from voice_for_terminal.win32 import WinHotkeys
+
+        for value, label in windows_choices(WinHotkeys()):
+            print(f"{value}\t{label}")
+        return 0
     layout = None
     if sys.platform == "darwin":
         try:

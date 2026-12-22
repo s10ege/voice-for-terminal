@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -181,7 +182,8 @@ def test_invalid_shortcut_is_a_warning_not_a_crash(tmp_path: Path, shortcut: str
 
 
 def test_choices_command_lists_the_five_choices(capsys: pytest.CaptureFixture[str]) -> None:
-    assert hotkey.main(["choices"]) == 0
+    with patch.object(sys, "platform", "darwin" if sys.platform == "darwin" else "linux"):
+        assert hotkey.main(["choices"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert [line.split("\t")[0] for line in lines] == [value for value, _ in SHORTCUT_CHOICES]
 

@@ -1,13 +1,15 @@
-"""Win32 clipboard, window, process and keystroke calls used to paste and find the active project.
+"""Win32 clipboard, window, process and keystroke calls used to paste and find the active project,
+and the global Start-Dictation hot key.
 
 Importable on every OS so the struct layouts can be tested anywhere; the DLLs are
-only loaded when `Win32Desktop` is created, which needs Windows.
+only loaded when `Win32Desktop` or `WinHotkeys` is created, which needs Windows.
 """
 
 from __future__ import annotations
 
 import ctypes
 import ntpath
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -28,6 +30,17 @@ _HWND_MESSAGE = -3
 _EXTENDED_KEYS = {VK_INSERT}
 _TH32CS_SNAPPROCESS = 0x00000002
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+# hotkey.parse_shortcut's modifier masks (cmd, shift, alt, ctrl) to RegisterHotKey's MOD_WIN,
+# MOD_SHIFT, MOD_ALT and MOD_CONTROL.
+_HOTKEY_MODIFIERS = {1 << 8: 0x8, 1 << 9: 0x4, 1 << 11: 0x1, 1 << 12: 0x2}
+_MOD_NOREPEAT = 0x4000
+_WM_HOTKEY = 0x0312
+_PM_REMOVE = 0x0001
+_HOTKEY_ID = 1
+# ToUnicodeEx: leave the keyboard's dead-key state alone (Windows 10 1607 and newer).
+_TO_UNICODE_KEEP_STATE = 0x4
+_MESSAGE_WAIT_SECONDS = 0.05
 
 _CLIPBOARD_OPEN_ATTEMPTS = 10
 _CLIPBOARD_RETRY_SECONDS = 0.02
@@ -266,3 +279,107 @@ class Win32Desktop:
                 f"SendInput sent {sent} of {len(events)} key events (Windows error {code}); "
                 "a focused window running as administrator cannot receive keystrokes from the Receiver"
             )
+
+
+class WinHotkeys:
+    """One global hot key for this process (user32 RegisterHotKey), without a window or admin rights.
+
+    Windows ties a hot key to the thread that registers it: register, `run` and unregister on one thread.
+    """
+
+    def __init__(self, user32: object = None, last_error: Callable[[], int] | None = None) -> None:
+        self._user32 = user32 or _hotkey_user32()
+        self._last_error = last_error or ctypes.get_last_error  # type: ignore[attr-defined]
+        self._callback: Callable[[], None] | None = None
+        self._layout = self._user32.GetKeyboardLayout(0)
+
+    def keycode_for(self, char: str, *, command: bool = False) -> int:
+        """The virtual key that types `char` in the focused window's keyboard layout."""
+        return self._virtual_key(char, self._active_layout())
+
+    def types_with_altgr(self, char: str) -> bool:
+        """Whether any installed layout types something with AltGr, which is Ctrl+Alt, and `char`'s key."""
+        state = (ctypes.c_ubyte * 256)()
+        for vk in (VK_CONTROL, 0x12, 0xA2, 0xA5):  # Ctrl, Alt, left Ctrl, right Alt
+            state[vk] = 0x80
+        buffer = ctypes.create_unicode_buffer(8)
+        for layout in self._installed_layouts():
+            vk = self._virtual_key(char, layout)
+            scan = self._user32.MapVirtualKeyExW(vk, 0, layout)
+            # Nonzero means a character or, when negative, a dead key.
+            if self._user32.ToUnicodeEx(vk, scan, state, buffer, len(buffer), _TO_UNICODE_KEEP_STATE, layout):
+                return True
+        return False
+
+    def register(self, keycode: int, modifiers: int, callback: Callable[[], None]) -> None:
+        """Raise OSError when Windows refuses the key, for example because another app owns it."""
+        flags = _MOD_NOREPEAT
+        for mask, flag in _HOTKEY_MODIFIERS.items():
+            if modifiers & mask:
+                flags |= flag
+        if not self._user32.RegisterHotKey(None, _HOTKEY_ID, flags, keycode):
+            raise Win32Error(
+                f"Windows refused the key (error {self._last_error()}); it may belong to another app"
+            )
+        self._callback = callback
+
+    def unregister(self) -> None:
+        """Release the hot key, if one is registered."""
+        if self._callback is not None:
+            self._user32.UnregisterHotKey(None, _HOTKEY_ID)
+            self._callback = None
+
+    def run(self, stop: threading.Event, refresh: Callable[[], None] | None = None) -> None:
+        """Deliver presses until `stop` is set; `refresh` runs on every pass."""
+        message = wintypes.MSG()
+        while not stop.is_set():
+            while self._user32.PeekMessageW(ctypes.byref(message), None, 0, 0, _PM_REMOVE):
+                if message.message == _WM_HOTKEY and self._callback:
+                    self._callback()
+            if refresh:
+                refresh()
+            stop.wait(_MESSAGE_WAIT_SECONDS)
+
+    def _virtual_key(self, char: str, layout: int) -> int:
+        scan = self._user32.VkKeyScanExW(char, layout)
+        # A layout that types no such letter (Cyrillic, Greek) still gives its keys the letter codes.
+        if scan == -1 or scan >> 8:
+            return ord(char.upper())
+        return scan & 0xFF
+
+    def _active_layout(self) -> int:
+        window = self._user32.GetForegroundWindow()
+        thread = self._user32.GetWindowThreadProcessId(window, None) if window else 0
+        # A console window reports no layout, so keep the last one seen.
+        self._layout = (self._user32.GetKeyboardLayout(thread) if thread else 0) or self._layout
+        return self._layout
+
+    def _installed_layouts(self) -> list[int]:
+        layouts = (ctypes.c_void_p * 64)()
+        count = self._user32.GetKeyboardLayoutList(len(layouts), layouts)
+        return list(layouts[:count])
+
+
+def _hotkey_user32() -> object:
+    user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+    void_p, bool_t, uint = ctypes.c_void_p, wintypes.BOOL, wintypes.UINT
+    signatures = {
+        "GetForegroundWindow": ([], void_p),
+        "GetWindowThreadProcessId": ([void_p, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD),
+        "GetKeyboardLayout": ([wintypes.DWORD], void_p),
+        "GetKeyboardLayoutList": ([ctypes.c_int, ctypes.POINTER(void_p)], ctypes.c_int),
+        "VkKeyScanExW": ([wintypes.WCHAR, void_p], wintypes.SHORT),
+        "MapVirtualKeyExW": ([uint, uint, void_p], uint),
+        "ToUnicodeEx": (
+            [uint, uint, ctypes.POINTER(ctypes.c_ubyte), wintypes.LPWSTR, ctypes.c_int, uint, void_p],
+            ctypes.c_int,
+        ),
+        "RegisterHotKey": ([void_p, ctypes.c_int, uint, uint], bool_t),
+        "UnregisterHotKey": ([void_p, ctypes.c_int], bool_t),
+        "PeekMessageW": ([ctypes.POINTER(wintypes.MSG), void_p, uint, uint, uint], bool_t),
+    }
+    for name, (argtypes, restype) in signatures.items():
+        function = getattr(user32, name)
+        function.argtypes = argtypes
+        function.restype = restype
+    return user32
