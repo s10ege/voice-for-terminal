@@ -16,7 +16,7 @@ Use Apple's built-in **Shortcuts** app as a /voice for terminal iPhone client wi
 
 ## Build the Shortcut by Hand
 
-Open the **Shortcuts** app on your iPhone, tap **+** to create a new shortcut, and name it **`/voice for terminal`** (keeping this exact name lets the `ntfy` notification trigger below work without changes).
+Open the **Shortcuts** app on your iPhone, tap **+** to create a new shortcut, and name it **`/voice for terminal`**.
 
 Add these five actions in order:
 
@@ -75,24 +75,16 @@ Add these five actions in order:
 - **Lock Screen:** Touch and hold the Lock Screen -> **Customize** -> **Lock Screen** -> tap a bottom-corner control slot (iOS 18+) or the widget row -> add **Shortcuts** -> choose **/voice for terminal**.
 - **Action Button (iPhone 15 Pro and newer):** Open **Settings** -> **Action Button** -> swipe to **Shortcut** -> select **/voice for terminal**.
 
-### 3. Tap the Laptop's `ntfy` Notification
+### 3. After the Laptop's `ntfy` Notification
 
-If you use `voice-for-terminal-notify` from a laptop keybind to cue your phone, set `ntfy_click_url` in `~/.config/voice-for-terminal/config.toml`:
-
-```toml
-ntfy_click_url = "shortcuts://run-shortcut?name=%2Fvoice%20for%20terminal"
-```
-
-Pressing your laptop keybind makes `voice-for-terminal-notify` attach `ntfy_click_url` to the notification's `Click` header and **Record** action. Tapping the notification on your iPhone opens the **/voice for terminal** Shortcut directly.
-
-If you name the Shortcut something other than `/voice for terminal`, URL-encode the name in `ntfy_click_url` (for example, replace spaces with `%20`).
+If you use `voice-for-terminal-notify` from a laptop keybind to cue your phone, tapping the notification opens the /voice for terminal iOS app, not the Shortcut. When the notification chimes, start the Shortcut from one of the triggers above instead. Without the app installed, set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` so the notification is a cue only.
 
 ## Shortcut vs. Native iOS App
 
 | Capability | iOS Shortcut | Native iOS App ([`ios/`](../ios/)) |
 | --- | --- | --- |
 | Setup | Built-in Shortcuts app, free, ~2 minutes | Requires Apple Developer / TestFlight or sideloading |
-| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center, `ntfy` tap) | Yes (Lock Screen & Control Center controls, `ntfy` tap via `voice-for-terminal://dictate`) |
+| Works without Action Button | Yes (Back Tap, Lock Screen, Control Center) | Yes (Lock Screen & Control Center controls, `ntfy` tap via `voice-for-terminal://dictate`) |
 | Recording while locked | Prompts to unlock | Zero-unlock via `AudioRecordingIntent` |
 | Long dictations (Auto-Lock) | Stops when Auto-Lock turns the screen off | Keeps the screen awake and continues if locked |
 | Auto-stop on silence | No (tap to finish recording) | Yes (~10 s trailing silence auto-stop, 5-minute cap) |

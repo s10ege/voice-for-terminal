@@ -28,7 +28,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
 2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
-3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; with `ntfy_click_url = "voice-for-terminal://dictate"`, tapping it opens the /voice for terminal app and starts a Dictation immediately.
+3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local GPU Whisper + Wayland universal paste:** The Receiver makes the Transcript locally with Whisper `large-v3-turbo` (mixed Turkish + English) and pastes it as UTF-8 text via `omarchy-clipboard-paste-text --universal` (sending `Ctrl+Shift+V` to terminals and `Ctrl+V` elsewhere) or falls back to `wl-copy` + `wtype` (`Shift+Insert`) on standard Wayland desktops. It strips newlines and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
@@ -48,7 +48,7 @@ flowchart LR
     end
 
     NTFY -. "Chime cue only (never starts mic)" .-> AB
-    NTFY -. "Optional tap link (ntfy_click_url)" .-> DL
+    NTFY -. "Default tap link (ntfy_click_url)" .-> DL
 
     subgraph Tailnet["Optional: Tailscale WireGuard Mesh"]
         TS["tailscale serve (HTTPS / Let's Encrypt)"]
@@ -300,7 +300,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
-- `ntfy_click_url` - Optional notification tap link and **Record** button URL, for example `"voice-for-terminal://dictate"` to open the /voice for terminal iOS app and start a Dictation. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). Empty by default (notification cue only).
+- `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
 
 #### 3. Create the Certificate and Open the Wi-Fi Port
 
@@ -349,10 +349,10 @@ Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE
 
 ### 5. Optional Laptop Nudge Trigger (`ntfy` Chime)
 
-A laptop keybind can chime your iPhone when you are ready to talk. Configure `ntfy_click_url = "voice-for-terminal://dictate"` so tapping the notification or its **Record** button opens the /voice for terminal iOS app and starts a Dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
+A laptop keybind can chime your iPhone when you are ready to talk. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"`, so tapping the notification or its **Record** button opens the /voice for terminal iOS app and starts a Dictation immediately, including on iPhones without an Action Button. The notification itself does not start the microphone.
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voice-for-terminal/config.toml`.
-2. Set `ntfy_click_url = "voice-for-terminal://dictate"` in `~/.config/voice-for-terminal/config.toml` so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. If unset, the notification remains a cue to start a Dictation yourself. (If you do not install the app and use the iOS Shortcut fallback instead, see [`docs/ios-shortcut.md`](docs/ios-shortcut.md).)
+2. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"` (already set in the config the installer writes), so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. Set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` if you want the notification to stay a cue to start a Dictation yourself.
 3. Add a Hyprland keybind:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
@@ -427,7 +427,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall for private address ranges only.
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
-- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the optional `ntfy_click_url` tap link - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and no bearer tokens. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml` (`chmod 600`), and the certificate key lives in `~/.config/voice-for-terminal/tls/` (`chmod 600`).
 - **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 
