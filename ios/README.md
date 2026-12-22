@@ -79,7 +79,7 @@ No personal bundle IDs, team IDs, or signing credentials live in this repository
 
 ### 2. Create an App Store Connect API Key
 
-1. Go to **App Store Connect** -> **Users and Access** -> **Integrations** -> **App Store Connect API** -> **Team Keys** (Team-level key is required for automatic cloud signing).
+1. Go to **App Store Connect** -> **Users and Access** -> **Integrations** -> **App Store Connect API** -> **Team Keys** (a team key is required to create provisioning profiles).
 2. Click `+` to generate a key with **App Manager** or **Admin** access.
 3. Record:
    - **Issuer ID** (UUID shown at the top of the page)
@@ -88,7 +88,7 @@ No personal bundle IDs, team IDs, or signing credentials live in this repository
 
 ### 3. Add GitHub Actions Secrets
 
-In your GitHub repository (or fork), go to **Settings** -> **Secrets and variables** -> **Actions** -> **New repository secret** and add all five secrets:
+In your GitHub repository (or fork), go to **Settings** -> **Secrets and variables** -> **Actions** -> **New repository secret** and add these five secrets (section 4 adds two more):
 
 | Secret | Value |
 | --- | --- |
@@ -98,9 +98,9 @@ In your GitHub repository (or fork), go to **Settings** -> **Secrets and variabl
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
 | `IOS_BUNDLE_ID` | Your unique bundle ID (e.g., `com.yourname.voice-for-terminal`) |
 
-### 4. Reuse an Apple Distribution Certificate (Recommended)
+### 4. Add an Apple Distribution Certificate
 
-Without the two optional secrets below, CI keeps its existing automatic signing behaviour (`-allowProvisioningUpdates` with the API key). Fresh runners can create new distribution certificates and eventually hit Apple's certificate limit. Importing one persisted certificate and its private key avoids that churn. The paid Developer membership and the five secrets above are still required; this does not enable TestFlight for free accounts.
+CI signs the app and the widget extension for App Store distribution with one Apple Distribution certificate that you create once and store in two more secrets. No registered iPhone and no development profile is needed. The paid Developer membership is still required; this does not enable TestFlight for free accounts.
 
 You can create the certificate on Linux without a Mac:
 
@@ -130,11 +130,31 @@ You can create the certificate on Linux without a Mac:
    | `APPLE_DISTRIBUTION_CERT_BASE64` | Contents of `distribution.p12.base64` |
    | `APPLE_DISTRIBUTION_CERT_PASSWORD` | The PKCS#12 export password |
 
-CI imports the `.p12` into an unlocked temporary keychain before archiving so automatic signing can reuse it for distribution, and removes the keychain and temporary credential files even on failure. Automatic provisioning remains enabled to obtain profiles for the app and widget. Both optional secrets must be nonempty to enable import; an invalid configured certificate fails the job rather than silently creating a replacement. Keep the private key and `.p12` in secure backup, remove temporary copies when finished, and replace the secrets before the certificate expires or is revoked.
+How the upload job signs:
+
+- It imports the `.p12` into a temporary keychain, and removes the keychain and the temporary credential files even on failure. A missing or invalid certificate never makes CI create a replacement.
+- For each of the two App IDs it uses the App Store provisioning profile that contains this certificate, and creates the profile through the [App Store Connect API](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-profiles) if there is none (with [`fastlane sigh`](https://docs.fastlane.tools/actions/sigh/), which the GitHub runner includes).
+- It archives and exports with [manual signing](https://developer.apple.com/documentation/xcode/build-settings-reference) (`CODE_SIGN_STYLE = Manual`) and those profiles. Automatic signing archives with a development profile, which Apple cannot create for a team that has no registered device. An [App Store profile](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile/) contains only an App ID and a distribution certificate.
+
+If Apple refuses to create a profile for lack of permission, create a new App Store Connect API key with the **Admin** role and replace the three `APP_STORE_CONNECT_API_*` secrets.
+
+Keep the private key and `.p12` in secure backup, remove temporary copies when finished, and replace the two secrets before the certificate expires or is revoked. CI then creates new profiles for the new certificate.
+
+### 5. Upload a Test Build From a Branch
+
+To test an unmerged pull request on an iPhone, run the workflow on its branch:
+
+```bash
+gh workflow run voice-for-terminal-ios.yml --ref <branch> -f upload_to_testflight=true
+```
+
+In the web UI, choose the branch under **Run workflow** -> **Use workflow from**.
+
+Every upload gets its own build number: the archive time in seconds since 1970 (UTC). Uploads run one at a time across all branches, so each number is higher than every earlier upload, also when you re-run an older run. The run's summary page shows the build number with its branch and commit, so you can find the build in TestFlight. The branch must contain this version of the workflow; merge `main` into an older branch first.
 
 ## Installing via TestFlight
 
-1. A TestFlight upload only runs when you start it by hand; pushes and merges to `main` build and test the app but never upload. Once all five secrets are configured, open **Actions** -> **voice-for-terminal iOS** -> **Run workflow**, tick **Archive and upload a TestFlight build**, and run it on `main`. From a terminal, the same run is `gh workflow run voice-for-terminal-ios.yml --ref main -f upload_to_testflight=true`.
+1. A TestFlight upload only runs when you start it by hand; pushes and merges to `main` build and test the app but never upload. Once all seven secrets are configured, open **Actions** -> **voice-for-terminal iOS** -> **Run workflow**, tick **Archive and upload a TestFlight build**, and run it on `main`. From a terminal, the same run is `gh workflow run voice-for-terminal-ios.yml --ref main -f upload_to_testflight=true`. To upload an unmerged pull request, see [Upload a Test Build From a Branch](#5-upload-a-test-build-from-a-branch).
    - If the box is left unticked or the secrets are not set yet, the `Build & Unit Tests` job still runs on every PR and push while the `Archive & Upload to TestFlight` job skips cleanly.
 2. Wait for the `Archive & Upload to TestFlight` job to finish, then open **App Store Connect** -> **Apps** -> **/voice for terminal** -> **TestFlight**.
 3. Wait a few minutes for Apple's build processing to complete, add yourself to an Internal Testing group, and install **TestFlight** from the iOS App Store on your iPhone.
