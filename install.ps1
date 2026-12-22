@@ -241,6 +241,11 @@ print(json.dumps({
             Get-NetFirewallRule
     }
 
+    # What the firewall must let in for the same Wi-Fi: the rules below are made and checked from this list.
+    function Get-LanOpening([int]$Port) {
+        @{ Protocol = 'TCP'; Port = $Port }
+    }
+
     function Test-LanFirewallRule([string]$Program, [int]$Port) {
         try {
             $rules = @(Get-NetFirewallApplicationFilter | Where-Object { $_.Program -eq $Program } | Get-NetFirewallRule |
@@ -248,28 +253,33 @@ print(json.dumps({
             if ($rules | Where-Object { $_.Action -eq 'Block' }) {
                 return $false
             }
-            foreach ($rule in $rules) {
-                $ports = $rule | Get-NetFirewallPortFilter
-                if ("$($rule.Profile)" -match 'Any|Private' -and $ports.Protocol -in 'Any', 'TCP' -and
-                    ($ports.LocalPort -contains 'Any' -or $ports.LocalPort -contains "$Port")) {
-                    return $true
+            $allowed = @($rules | Where-Object { "$($_.Profile)" -match 'Any|Private' } | Get-NetFirewallPortFilter)
+            foreach ($opening in Get-LanOpening $Port) {
+                if (-not ($allowed | Where-Object { $_.Protocol -in 'Any', $opening.Protocol -and
+                            ($_.LocalPort -contains 'Any' -or $_.LocalPort -contains "$($opening.Port)") })) {
+                    return $false
                 }
             }
+            return $true
         }
         catch {
             Write-Warn "Could not read the Windows Firewall rules: $_"
+            return $false
         }
-        return $false
     }
 
     # One line, shown to the user and run as is by the elevated helper. It must not contain a double quote.
     function Get-FirewallAllowCommand([string]$Program, [int]$Port) {
         $path = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Program)
-        return "Get-NetFirewallApplicationFilter | Where-Object { `$_.Program -eq '$path' } | Get-NetFirewallRule | " +
+        $clear = "Get-NetFirewallApplicationFilter | Where-Object { `$_.Program -eq '$path' } | Get-NetFirewallRule | " +
         "Where-Object { `$_.Direction -eq 'Inbound' -and (`$_.Action -eq 'Block' -or `$_.Group -eq '$FirewallGroup') } | " +
-        "Remove-NetFirewallRule; New-NetFirewallRule -DisplayName 'voice-for-terminal Receiver (same Wi-Fi)' " +
-        "-Group '$FirewallGroup' -Direction Inbound -Action Allow -Program '$path' -Protocol TCP -LocalPort $Port " +
-        '-Profile Private -RemoteAddress LocalSubnet'
+        'Remove-NetFirewallRule'
+        $allow = foreach ($opening in Get-LanOpening $Port) {
+            "New-NetFirewallRule -DisplayName 'voice-for-terminal Receiver (same Wi-Fi)' -Group '$FirewallGroup' " +
+            "-Direction Inbound -Action Allow -Program '$path' -Protocol $($opening.Protocol) -LocalPort $($opening.Port) " +
+            '-Profile Private -RemoteAddress LocalSubnet'
+        }
+        return @($clear) + $allow -join '; '
     }
 
     function Get-FirewallRemoveCommand {
