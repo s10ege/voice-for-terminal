@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, call, patch
 
@@ -15,14 +18,26 @@ from voice_for_terminal.macos import MacKeyboard
 from voice_for_terminal.paste import PasteError, paste_text
 
 
+_SYMBOLS = {
+    "kAXTrustedCheckOptionPrompt": 101,
+    "kCFBooleanTrue": 102,
+    "kCFTypeDictionaryKeyCallBacks": 103,
+    "kCFTypeDictionaryValueCallBacks": 104,
+}
+
+
 @pytest.fixture
-def mac() -> tuple[Mock, MacKeyboard]:
+def mac() -> Iterator[tuple[Mock, MacKeyboard]]:
     actions = Mock()
     with patch("ctypes.CDLL", return_value=actions):
         keyboard = MacKeyboard()
     actions.AXIsProcessTrusted.return_value = True
     actions.CGPreflightPostEventAccess.return_value = True
-    return actions, keyboard
+    with patch(
+        "voice_for_terminal.macos._symbol",
+        side_effect=lambda _library, name: ctypes.c_void_p(_SYMBOLS[name]),
+    ):
+        yield actions, keyboard
 
 
 def test_macos_copies_one_line_then_sends_only_cmd_v(mac: tuple[Mock, MacKeyboard]) -> None:
@@ -64,13 +79,61 @@ def test_macos_rechecks_permission_after_revocation_and_recovery(
     with pytest.raises(PasteError, match="blocked") as error:
         paste_text("denied", platform="darwin", run=actions.run, keyboard=keyboard)
     assert "System Settings > Privacy & Security > Accessibility" in str(error.value)
-    assert os.path.realpath(sys.executable) in str(error.value)
     actions.run.assert_not_called()
     actions.CGEventPost.assert_not_called()
 
     paste_text("after", platform="darwin", run=actions.run, keyboard=keyboard)
     assert actions.run.call_args.kwargs["input"] == b"after"
     assert actions.CGEventPost.call_count == 2
+
+
+def test_macos_requests_access_once_per_receiver_run(mac: tuple[Mock, MacKeyboard]) -> None:
+    actions, keyboard = mac
+    actions.CFDictionaryCreate.return_value = "options"
+
+    paste_text("allowed", platform="darwin", run=actions.run, keyboard=keyboard)
+    actions.AXIsProcessTrustedWithOptions.assert_not_called()
+
+    actions.AXIsProcessTrusted.return_value = False
+    for _ in range(2):
+        with pytest.raises(PasteError, match="blocked"):
+            paste_text("denied", platform="darwin", run=actions.run, keyboard=keyboard)
+
+    actions.AXIsProcessTrustedWithOptions.assert_called_once_with("options")
+    _, keys, values, count, _, _ = actions.CFDictionaryCreate.call_args.args
+    assert (keys[0], values[0], count) == (
+        _SYMBOLS["kAXTrustedCheckOptionPrompt"],
+        _SYMBOLS["kCFBooleanTrue"],
+        1,
+    )
+    assert actions.CFRelease.call_args_list[-1] == call("options")
+
+
+@pytest.mark.parametrize("framework", [True, False])
+def test_macos_blocked_message_names_the_entry_to_switch_on(
+    mac: tuple[Mock, MacKeyboard],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    framework: bool,
+) -> None:
+    actions, keyboard = mac
+    actions.AXIsProcessTrusted.return_value = False
+    prefix = tmp_path.resolve() / "Python.framework" / "Versions" / "3.12"
+    launcher = prefix / "bin" / "python3.12"
+    launcher.parent.mkdir(parents=True)
+    launcher.touch()
+    app = prefix / "Resources" / "Python.app"
+    if framework:
+        app.mkdir(parents=True)
+    monkeypatch.setattr(sys, "base_prefix", str(prefix))
+    monkeypatch.setattr(sys, "executable", str(launcher))
+
+    with pytest.raises(PasteError) as error:
+        paste_text("denied", platform="darwin", run=actions.run, keyboard=keyboard)
+
+    message = str(error.value)
+    assert f"switch on the Receiver's Python ({app if framework else launcher})" in message
+    assert 'add it with "+" if it is not listed, then dictate again' in message
 
 
 def test_macos_silence_touches_nothing(mac: tuple[Mock, MacKeyboard]) -> None:
@@ -127,6 +190,7 @@ def test_macos_concurrent_dictations_do_not_interleave(mac: tuple[Mock, MacKeybo
 def test_macos_native_permission_check_and_clipboard_without_posting_keys() -> None:
     keyboard = MacKeyboard()
     assert isinstance(keyboard.can_post_events(), bool)
+    keyboard.request_access_once()
     with (
         patch.object(keyboard, "can_post_events", return_value=True),
         patch.object(keyboard, "send_cmd_v"),

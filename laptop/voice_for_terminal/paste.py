@@ -171,13 +171,21 @@ def _real_keyboard() -> MacKeyboard:
     return MacKeyboard()
 
 
+def _accessibility_target() -> str:
+    """Name what macOS grants access to: framework builds of Python run as their Python.app."""
+    app = os.path.join(os.path.realpath(sys.base_prefix), "Resources", "Python.app")
+    return app if os.path.isdir(app) else os.path.realpath(sys.executable)
+
+
 def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard | None) -> str:
     try:
         keyboard = keyboard or _real_keyboard()
         if not keyboard.can_post_events():
+            keyboard.request_access_once()
             raise PasteError(
                 "macOS paste blocked. In System Settings > Privacy & Security > Accessibility, "
-                f"enable the Receiver's Python ({os.path.realpath(sys.executable)}). "
+                f"switch on the Receiver's Python ({_accessibility_target()}), "
+                'or add it with "+" if it is not listed, then dictate again. '
                 "Restart the Receiver if pasting is still blocked."
             )
         # A LaunchAgent may have no locale. Make pbcopy interpret stdin as UTF-8.
