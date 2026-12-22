@@ -35,13 +35,6 @@ struct SettingsView: View {
             && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private enum ConnectionStatus: Equatable {
-        case idle
-        case testing
-        case connected(ReceiverPath)
-        case failed(String)
-    }
-
     init(
         coordinator: DictationCoordinator,
         settingsStore: SettingsStore = .shared,
@@ -380,7 +373,7 @@ struct SettingsView: View {
                 )
             ) {
                 SetupFlowView(
-                    pairingStatus: setupPairingStatus,
+                    pairingStatus: connectionStatus,
                     pairingError: pairingError,
                     onScan: { Task { await scanPairingCode() } },
                     onSkip: { setupFlowGate.skip() },
@@ -479,19 +472,6 @@ struct SettingsView: View {
         }
     }
 
-    private var setupPairingStatus: SetupPairingStatus {
-        switch connectionStatus {
-        case .idle:
-            return .notStarted
-        case .testing:
-            return .testing
-        case .connected(let path):
-            return .connected("Connected over \(path.displayName) (/health ok)")
-        case .failed(let message):
-            return .failed(message)
-        }
-    }
-
     @ViewBuilder
     private var connectionStatusView: some View {
         switch connectionStatus {
@@ -583,7 +563,7 @@ struct SettingsView: View {
             saveError = nil
             await testConnection()
         } catch {
-            saveError = error.localizedDescription
+            connectionStatus = .failed(error.localizedDescription)
         }
     }
 

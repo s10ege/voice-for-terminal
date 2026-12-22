@@ -39,3 +39,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
+
+## Pairing save errors disappeared behind setup
+- Went wrong: Save & Test closed its confirmation after a Keychain failure without explaining why setup stopped.
+- Cause: confirmation failures used a Settings-only error while setup displayed connection status.
+- Fix: confirmation failures now set the connection status shared by Settings and setup; only successful health checks enable Done.
+- Stops it: both screens consume the same `ConnectionStatus`; `SetupFlowTests.testOnlyAConnectedStatusMovesTheFlowOn` covers completion gating for failures and both routes.

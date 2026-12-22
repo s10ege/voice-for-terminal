@@ -59,11 +59,10 @@ struct SetupFlowLaunchGate: Equatable {
     }
 }
 
-/// What step 2 of the setup flow shows after the Pairing code is scanned.
-enum SetupPairingStatus: Equatable {
-    case notStarted
+enum ConnectionStatus: Equatable {
+    case idle
     case testing
-    case connected(String)
+    case connected(ReceiverPath)
     case failed(String)
 
     var isConnected: Bool {

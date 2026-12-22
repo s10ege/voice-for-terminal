@@ -88,9 +88,10 @@ final class SetupFlowTests: XCTestCase {
     }
 
     func testOnlyAConnectedStatusMovesTheFlowOn() {
-        XCTAssertFalse(SetupPairingStatus.notStarted.isConnected)
-        XCTAssertFalse(SetupPairingStatus.testing.isConnected)
-        XCTAssertFalse(SetupPairingStatus.failed("No answer").isConnected)
-        XCTAssertTrue(SetupPairingStatus.connected("Connected over Wi-Fi (/health ok)").isConnected)
+        XCTAssertFalse(ConnectionStatus.idle.isConnected)
+        XCTAssertFalse(ConnectionStatus.testing.isConnected)
+        XCTAssertFalse(ConnectionStatus.failed("No answer").isConnected)
+        XCTAssertTrue(ConnectionStatus.connected(.localNetwork).isConnected)
+        XCTAssertTrue(ConnectionStatus.connected(.tailscale).isConnected)
     }
 }

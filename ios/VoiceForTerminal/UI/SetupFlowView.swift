@@ -43,7 +43,7 @@ struct InstallCommandSection: View {
 
 /// The two-step flow shown at launch while no Receiver is paired.
 struct SetupFlowView: View {
-    let pairingStatus: SetupPairingStatus
+    let pairingStatus: ConnectionStatus
     let pairingError: String?
     let onScan: () -> Void
     let onSkip: () -> Void
@@ -121,7 +121,7 @@ struct SetupFlowView: View {
             }
 
             switch pairingStatus {
-            case .notStarted:
+            case .idle:
                 EmptyView()
             case .testing:
                 HStack {
@@ -130,8 +130,8 @@ struct SetupFlowView: View {
                     ProgressView()
                 }
                 .accessibilityIdentifier("setupFlowPairingStatus")
-            case .connected(let message):
-                Label(message, systemImage: "checkmark.circle.fill")
+            case .connected(let path):
+                Label("Connected over \(path.displayName) (/health ok)", systemImage: "checkmark.circle.fill")
                     .font(.footnote)
                     .foregroundStyle(.green)
                     .accessibilityIdentifier("setupFlowPairingStatus")
