@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - fm/vft-26-wininstall
   pull_request:
 
 permissions:
