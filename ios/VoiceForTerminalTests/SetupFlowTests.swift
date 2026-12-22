@@ -85,4 +85,86 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertTrue(ConnectionStatus.connected(.localNetwork).isConnected)
         XCTAssertTrue(ConnectionStatus.connected(.tailscale).isConnected)
     }
+
+    func testConnectionModeDefaultsToSameWiFiWithPlainTitles() {
+        XCTAssertEqual(SetupConnectionMode.defaultMode, .sameWiFi)
+        XCTAssertEqual(
+            SetupConnectionMode.allCases.map(\.title),
+            ["Same Wi-Fi", "Anywhere (needs Tailscale)"]
+        )
+        XCTAssertTrue(SetupConnectionMode.sameWiFi.subtitle.contains("Nothing extra to install"))
+        XCTAssertTrue(SetupConnectionMode.anywhere.subtitle.contains("cellular"))
+    }
+
+    func testSameWiFiStepsStayStreamlinedWithoutTailscale() {
+        for system in ComputerSystem.allCases {
+            let steps = SetupConnectionMode.sameWiFi.steps(for: system)
+            XCTAssertEqual(steps.map(\.number), [1, 2, 3])
+            let combined = steps.map(\.text).joined(separator: " ")
+            XCTAssertTrue(combined.contains("same Wi-Fi"))
+            XCTAssertTrue(combined.contains("Nothing extra to install"))
+            XCTAssertTrue(combined.contains("Pairing QR code"))
+            XCTAssertTrue(combined.contains("Save & Test"))
+            XCTAssertTrue(combined.contains("local network"))
+            XCTAssertFalse(combined.localizedCaseInsensitiveContains("tailscale"))
+        }
+    }
+
+    func testAnywhereStepsCoverTailscaleWalkthroughPerComputerSystem() {
+        for system in ComputerSystem.allCases {
+            let steps = SetupConnectionMode.anywhere.steps(for: system)
+            XCTAssertEqual(steps.map(\.number), [1, 2, 3, 4])
+            XCTAssertTrue(steps[0].text.contains("iPhone"))
+            XCTAssertTrue(steps[0].text.contains("computer"))
+            XCTAssertTrue(steps[0].text.contains("same Tailscale account"))
+
+            XCTAssertTrue(steps[1].text.contains("MagicDNS"))
+            XCTAssertTrue(steps[1].text.contains("HTTPS Certificates"))
+            XCTAssertTrue(steps[1].text.contains("Enable HTTPS"))
+            XCTAssertTrue(steps[1].text.contains("Serve"))
+            XCTAssertTrue(steps[1].text.contains("https://"))
+
+            XCTAssertTrue(steps[2].text.contains("tailscale serve --bg"))
+            XCTAssertTrue(steps[2].text.contains("install command"))
+            XCTAssertTrue(steps[2].text.contains("Pairing QR code"))
+
+            XCTAssertTrue(steps[3].text.contains("Scan Pairing Code"))
+            XCTAssertTrue(steps[3].text.contains("Save & Test"))
+            XCTAssertTrue(steps[3].text.contains("Settings"))
+            XCTAssertTrue(steps[3].text.contains("Test Connection"))
+        }
+
+        let windowsExposeStep = SetupConnectionMode.anywhere.steps(for: .windows)[2].text
+        XCTAssertTrue(windowsExposeStep.contains("tailscale serve --bg http://127.0.0.1:8765"))
+        XCTAssertTrue(windowsExposeStep.contains("PowerShell as administrator"))
+
+        let macExposeStep = SetupConnectionMode.anywhere.steps(for: .macOS)[2].text
+        let linuxExposeStep = SetupConnectionMode.anywhere.steps(for: .linux)[2].text
+        XCTAssertFalse(macExposeStep.contains("PowerShell"))
+        XCTAssertFalse(linuxExposeStep.contains("PowerShell"))
+        XCTAssertTrue(SetupConnectionMode.anywhere.stepsFooter.contains("Same Wi-Fi first"))
+        XCTAssertTrue(SetupConnectionMode.anywhere.stepsFooter.contains("Tailscale"))
+    }
+
+    func testSetupFlowStateTracksStepsAndConnectionMode() {
+        var state = SetupFlowState()
+        XCTAssertEqual(state.step, .install)
+        XCTAssertEqual(state.navigationTitle, "Step 1 of 2")
+        XCTAssertEqual(state.computerSystem, .macOS)
+        XCTAssertEqual(state.connectionMode, .sameWiFi)
+        XCTAssertEqual(state.currentSteps, SetupConnectionMode.sameWiFi.steps(for: .macOS))
+
+        state.computerSystem = .windows
+        state.advanceToPair()
+        XCTAssertEqual(state.step, .pair)
+        XCTAssertEqual(state.navigationTitle, "Step 2 of 2")
+
+        state.connectionMode = .anywhere
+        XCTAssertEqual(state.currentSteps, SetupConnectionMode.anywhere.steps(for: .windows))
+
+        state.returnToInstall()
+        XCTAssertEqual(state.step, .install)
+        XCTAssertEqual(state.connectionMode, .anywhere)
+        XCTAssertEqual(state.computerSystem, .windows)
+    }
 }
