@@ -1,18 +1,33 @@
 #!/usr/bin/env bash
-# /voice for terminal Linux laptop receiver installer and upgrader.
+# /voice for terminal laptop receiver installer, upgrader and uninstaller (Linux and macOS).
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
+#   bash ~/.local/share/voice-for-terminal/install.sh --uninstall [--purge]
+#
+# The macOS branch runs under the bash 3.2 that macOS ships: no associative arrays,
+# mapfile, case-changing expansions, or expansions of possibly empty arrays.
 
 set -euo pipefail
 
 DEFAULT_REPO_URL="https://github.com/s10ege/voice-for-terminal.git"
+DEFAULT_ARCHIVE_URL="https://github.com/s10ege/voice-for-terminal/archive/refs/heads/main.tar.gz"
+# uv is downloaded only when the Mac has none; the pinned version keeps installs repeatable.
+UV_VERSION="0.12.22"
 SERVICE_NAME="voice-for-terminal.service"
+LAUNCH_LABEL="voice-for-terminal"
+MACOS_MIN_MAJOR=13
+MACOS_MAJOR=""
+MODEL_DOWNLOAD_SIZE=""
 TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
+TMP_DIR=""
 
 cleanup() {
   if [[ -n "$TMP_CONFIG" && -e "$TMP_CONFIG" ]]; then
     rm -f "$TMP_CONFIG"
+  fi
+  if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
+    rm -rf "$TMP_DIR"
   fi
 }
 trap cleanup EXIT
@@ -32,30 +47,41 @@ die() {
 
 usage() {
   cat <<'EOF'
-/voice for terminal Linux laptop receiver installer
+/voice for terminal laptop receiver installer (Linux, and macOS 13 or newer)
 
 Usage:
   install.sh [OPTIONS]
 
+With no options it installs the Receiver, or upgrades it in place and keeps your
+config, bearer token and certificate.
+
 Options:
+  --uninstall      Stop and remove the Receiver service (systemd user unit on Linux,
+                   LaunchAgent on macOS), remove its Tailscale Serve route when that
+                   route still points at this Receiver, and remove the install
+                   directory (~/.local/share/voice-for-terminal). Keeps
+                   ~/.config/voice-for-terminal (config, certificate, bearer token),
+                   so installing again needs no new Pairing.
+  --purge          Only with --uninstall: also remove everything else the Receiver
+                   owns - that config, certificate and bearer token, its logs and
+                   its own model cache.
   -h, --help       Show this help message.
 
+Examples:
+  install.sh --uninstall
+  install.sh --uninstall --purge
+
 Environment overrides:
-  VOICE_FOR_TERMINAL_REPO_URL         Git repository URL (default: https://github.com/s10ege/voice-for-terminal.git)
+  VOICE_FOR_TERMINAL_REPO_URL         Git repository URL on Linux (default: https://github.com/s10ege/voice-for-terminal.git)
+  VOICE_FOR_TERMINAL_ARCHIVE_URL      Source tarball URL on macOS, which needs no git (default: the main branch)
   VOICE_FOR_TERMINAL_HEALTH_TIMEOUT   Seconds to wait for /health (default: 300)
   VOICE_FOR_TERMINAL_HEALTH_INTERVAL  Seconds between /health checks (default: 2)
 EOF
 }
 
-check_platform_and_user() {
-  local os_name
-  os_name="$(uname -s)"
-  if [[ "$os_name" != "Linux" ]]; then
-    die "/voice for terminal laptop receiver requires Linux (detected: $os_name)."
-  fi
-
+check_user() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
-    die "Run this installer as your normal user, not root. It installs into ~/.local/share/voice-for-terminal and systemd --user, and prompts with sudo only if needed."
+    die "Run this installer as your normal user, not root. It installs into ~/.local/share/voice-for-terminal and a per-user login service, and prompts with sudo only if needed."
   fi
 
   if [[ -z "${HOME:-}" ]]; then
@@ -568,7 +594,41 @@ show_expected_speed() {
   fi
 }
 
-run_install() {
+# Sets the Receiver up behind Tailscale Serve when Tailscale is installed and signed in.
+# Succeeds only when Tailscale routes HTTPS to the Receiver.
+try_tailscale_serve() {
+  local local_url="$1"
+  local python_bin="$2"
+  local config_file="$3"
+
+  if ! tailscale_is_ready; then
+    info "Tailscale is not installed or not signed in; skipping it (optional, see the end of this output)."
+    return 1
+  fi
+
+  if ! ( configure_tailscale_serve "$local_url" "$python_bin" ); then
+    warn "Tailscale was not set up, so pairing covers your local Wi-Fi only. Fix the problem above and re-run this installer to add it."
+    return 1
+  fi
+
+  if ! tailscale_routes_to_receiver "$python_bin" "$config_file"; then
+    warn "Tailscale Serve is not routing HTTPS to $local_url, so pairing covers your local Wi-Fi only. If tailscale serve status shows separate /health or /dictate handlers, remove them. $TAILSCALE_ENABLE_HINT"
+    return 1
+  fi
+  return 0
+}
+
+print_tailscale_footer() {
+  if [[ "$1" -eq 1 ]]; then
+    printf 'Tailscale is set up too, so dictation also works away from this Wi-Fi.\n'
+  else
+    printf 'Optional: to dictate away from this Wi-Fi, or on a network that blocks devices from\n'
+    printf 'reaching each other, install Tailscale on this computer and your iPhone, sign in, and\n'
+    printf 're-run this installer.\n'
+  fi
+}
+
+run_install_linux() {
   local repo_url="${VOICE_FOR_TERMINAL_REPO_URL:-$DEFAULT_REPO_URL}"
   local install_dir="$HOME/.local/share/voice-for-terminal"
   local config_dir="$HOME/.config/voice-for-terminal"
@@ -578,7 +638,7 @@ run_install() {
   local venv_python="$install_dir/.venv/bin/python"
   local config_file="$config_dir/config.toml"
 
-  check_platform_and_user
+  check_user
   check_install_prerequisites
 
   sync_repository "$repo_url" "$install_dir"
@@ -598,18 +658,8 @@ run_install() {
   open_firewall_for_local_network "$venv_python" "$config_file"
 
   local tailscale_serving=0
-  if tailscale_is_ready; then
-    if ( configure_tailscale_serve "$local_url" "$venv_python" ); then
-      if tailscale_routes_to_receiver "$venv_python" "$config_file"; then
-        tailscale_serving=1
-      else
-        warn "Tailscale Serve is not routing HTTPS to $local_url, so pairing covers your local Wi-Fi only. If tailscale serve status shows separate /health or /dictate handlers, remove them. $TAILSCALE_ENABLE_HINT"
-      fi
-    else
-      warn "Tailscale was not set up, so pairing covers your local Wi-Fi only. Fix the problem above and re-run this installer to add it."
-    fi
-  else
-    info "Tailscale is not installed or not signed in; skipping it (optional, see the end of this output)."
+  if try_tailscale_serve "$local_url" "$venv_python" "$config_file"; then
+    tailscale_serving=1
   fi
 
   local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
@@ -631,24 +681,607 @@ run_install() {
   printf 'Manual token: %s --show-token\n' "$pair_bin"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
-  printf 'Uninstall   : https://github.com/s10ege/voice-for-terminal#uninstall\n'
+  print_uninstall_commands "$install_dir"
   printf '\n'
   printf 'Dictate with your iPhone on the same Wi-Fi as this computer. Nothing else to install.\n'
-  if [[ "$tailscale_serving" -eq 1 ]]; then
-    printf 'Tailscale is set up too, so dictation also works away from this Wi-Fi.\n'
-  else
-    printf 'Optional: to dictate away from this Wi-Fi, or on a network that blocks devices from\n'
-    printf 'reaching each other, install Tailscale on this computer and your iPhone, sign in, and\n'
-    printf 're-run this installer.\n'
+  print_tailscale_footer "$tailscale_serving"
+}
+
+# --- macOS --------------------------------------------------------------------------------
+
+# Refuses macOS older than 13 and anything that cannot run a per-user LaunchAgent.
+check_macos_prerequisites() {
+  local version major
+
+  version="$(sw_vers -productVersion </dev/null 2>/dev/null || true)"
+  major="${version%%.*}"
+  if ! [[ "$major" =~ ^[0-9]+$ ]]; then
+    die "Could not read the macOS version (sw_vers printed '$version')."
+  fi
+  if [[ "$major" -lt "$MACOS_MIN_MAJOR" ]]; then
+    die "macOS $MACOS_MIN_MAJOR (Ventura) or newer is required (detected: macOS $version). Nothing was installed."
+  fi
+  MACOS_MAJOR="$major"
+
+  local -a failures=()
+  local tool
+  for tool in curl tar launchctl; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      failures+=("$tool is not installed, but macOS ships it. Check your PATH.")
+    fi
+  done
+  if [[ "${#failures[@]}" -eq 0 ]] && ! launchctl print "gui/$(id -u)" </dev/null >/dev/null 2>&1; then
+    failures+=("No graphical login session found (launchctl cannot reach gui/$(id -u)). Run this installer in Terminal on the Mac itself, not over SSH.")
+  fi
+
+  if [[ "${#failures[@]}" -gt 0 ]]; then
+    printf '[/voice for terminal] Prerequisite check failed:\n' >&2
+    local item
+    for item in "${failures[@]}"; do
+      printf '  - %s\n' "$item" >&2
+    done
+    exit 1
   fi
 }
 
+# The Tailscale app keeps its command line tool inside the app bundle.
+use_tailscale_app_cli() {
+  if ! command -v tailscale >/dev/null 2>&1 && [[ -x /Applications/Tailscale.app/Contents/MacOS/Tailscale ]]; then
+    PATH="$PATH:/Applications/Tailscale.app/Contents/MacOS"
+  fi
+}
+
+# Downloads the source as a tarball so a Mac with no git (and so no Xcode tools) can install.
+# Replaces the source tree but keeps .venv and runtime, which hold the private Python.
+sync_source_archive() {
+  local archive_url="$1"
+  local install_dir="$2"
+  local entry name
+
+  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/voice-for-terminal-src.XXXXXX")"
+  info "Downloading /voice for terminal source..."
+  curl -fsSL "$archive_url" -o "$TMP_DIR/source.tar.gz" </dev/null \
+    || die "Could not download $archive_url. Check your connection and re-run."
+  mkdir "$TMP_DIR/source"
+  tar -xzf "$TMP_DIR/source.tar.gz" -C "$TMP_DIR/source" --strip-components=1 \
+    || die "Could not unpack the downloaded source from $archive_url."
+  [[ -f "$TMP_DIR/source/laptop/pyproject.toml" ]] \
+    || die "$archive_url is not a /voice for terminal source archive."
+
+  mkdir -p "$install_dir"
+  for entry in "$install_dir"/* "$install_dir"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    name="${entry##*/}"
+    case "$name" in
+      .venv|runtime) continue ;;
+    esac
+    rm -rf "$entry"
+  done
+  for entry in "$TMP_DIR/source"/* "$TMP_DIR/source"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    mv "$entry" "$install_dir/"
+  done
+}
+
+# Prints the uv to use. An installed uv is reused; otherwise a pinned one goes into the
+# Receiver's own runtime directory, with no change to the shell profile.
+ensure_uv() {
+  local install_dir="$1"
+  local private_dir="$install_dir/runtime/uv"
+
+  if command -v uv >/dev/null 2>&1; then
+    command -v uv
+    return 0
+  fi
+  if [[ ! -x "$private_dir/uv" ]]; then
+    info "Installing uv $UV_VERSION into $private_dir..." >&2
+    mkdir -p "$private_dir"
+    curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" </dev/null \
+      | UV_UNMANAGED_INSTALL="$private_dir" sh >&2 \
+      || die "Could not install uv. Check your connection and re-run."
+  fi
+  [[ -x "$private_dir/uv" ]] || die "uv was not installed into $private_dir."
+  printf '%s\n' "$private_dir/uv"
+}
+
+# The private Python 3.12 and virtualenv live under the install directory. An existing
+# virtualenv is kept, so a routine upgrade never swaps the Python that Accessibility trusts.
+install_python_package_macos() {
+  local install_dir="$1"
+  local venv_dir="$install_dir/.venv"
+  local venv_python="$venv_dir/bin/python"
+  local uv_bin
+
+  uv_bin="$(ensure_uv "$install_dir")"
+  export UV_PYTHON_INSTALL_DIR="$install_dir/runtime/python"
+  export UV_CACHE_DIR="$install_dir/runtime/cache"
+
+  if [[ -x "$venv_python" ]] \
+    && "$venv_python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' </dev/null >/dev/null 2>&1; then
+    info "Keeping the private Python 3.12 runtime in $venv_dir."
+  else
+    info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
+    rm -rf "$venv_dir"
+    "$uv_bin" venv --managed-python --python 3.12 "$venv_dir" </dev/null
+  fi
+
+  info "Installing the Receiver..."
+  "$uv_bin" pip install --python "$venv_python" -e "$install_dir/laptop" </dev/null
+}
+
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+write_launch_agent_plist() {
+  local plist="$1"
+  local venv_python="$2"
+  local log_file="$3"
+  local hf_home="$4"
+  local tmp_plist
+
+  mkdir -p "$(dirname "$plist")" "$(dirname "$log_file")"
+  tmp_plist="$(mktemp "$plist.tmp.XXXXXX")"
+  # The interpreter is started directly (not through the console script), so the process
+  # macOS sees, and the Accessibility entry belongs to, is the private Python itself.
+  cat >"$tmp_plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$LAUNCH_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml_escape "$venv_python")</string>
+    <string>-m</string>
+    <string>voice_for_terminal.server</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>3</integer>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONUNBUFFERED</key>
+    <string>1</string>
+    <key>HF_HOME</key>
+    <string>$(xml_escape "$hf_home")</string>
+    <key>HF_HUB_CACHE</key>
+    <string>$(xml_escape "$hf_home/hub")</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>$(xml_escape "$log_file")</string>
+  <key>StandardErrorPath</key>
+  <string>$(xml_escape "$log_file")</string>
+</dict>
+</plist>
+EOF
+  chmod 644 "$tmp_plist"
+  if command -v plutil >/dev/null 2>&1 && ! plutil -lint "$tmp_plist" </dev/null >/dev/null 2>&1; then
+    rm -f "$tmp_plist"
+    die "Generated an invalid LaunchAgent plist for $plist. Please report this."
+  fi
+  mv "$tmp_plist" "$plist"
+}
+
+explain_incoming_connections() {
+  info "The first time your iPhone connects, macOS may ask whether Python may accept incoming network connections."
+  info "Choose Allow: without it the Receiver cannot hear your iPhone. If you chose Deny, open System Settings > Network > Firewall > Options and allow incoming connections for the Python listed there."
+}
+
+install_launch_agent() {
+  local plist="$1"
+  local venv_python="$2"
+  local log_file="$3"
+  local hf_home="$4"
+  local health_url="$5/health"
+  local domain attempt bootstrapped=0
+
+  domain="gui/$(id -u)"
+
+  info "Installing and starting the $LAUNCH_LABEL LaunchAgent..."
+  write_launch_agent_plist "$plist" "$venv_python" "$log_file" "$hf_home"
+
+  launchctl bootout "$domain/$LAUNCH_LABEL" </dev/null >/dev/null 2>&1 || true
+  if receiver_answers "$health_url"; then
+    die "A stale Receiver still answers at $health_url after stopping the $LAUNCH_LABEL LaunchAgent, so the new one cannot use the port. Find it with: lsof -nP -iTCP -sTCP:LISTEN. Stop it, then re-run this installer."
+  fi
+
+  launchctl enable "$domain/$LAUNCH_LABEL" </dev/null >/dev/null 2>&1 || true
+  for attempt in 1 2 3 4 5; do
+    if launchctl bootstrap "$domain" "$plist" </dev/null; then
+      bootstrapped=1
+      break
+    fi
+    # launchd can take a moment to finish unloading the previous job.
+    sleep "$attempt"
+  done
+  if [[ "$bootstrapped" -ne 1 ]]; then
+    die "launchctl could not load $plist. Run this installer in Terminal on the Mac itself (not over SSH), then re-run it."
+  fi
+}
+
+# Prints "key = value" fields of the LaunchAgent from launchctl print.
+launch_agent_field() {
+  local info_text="$1"
+  local field="$2"
+
+  sed -n "s/^[[:space:]]*$field = //p" <<<"$info_text" | head -n 1
+}
+
+# The LaunchAgent itself must be running before /health counts: a stale process on the
+# port could answer while the new one crashed.
+wait_for_health_macos() {
+  local local_url="$1"
+  local timeout_sec="$2"
+  local interval_sec="$3"
+  local log_file="$4"
+  local health_url="${local_url}/health"
+  local port="${local_url##*:}"
+  local domain deadline agent_info state pid last_exit listeners
+
+  if ! [[ "$timeout_sec" =~ ^[0-9]+$ ]]; then
+    die "VOICE_FOR_TERMINAL_HEALTH_TIMEOUT must be a non-negative integer (got: $timeout_sec)."
+  fi
+
+  domain="gui/$(id -u)"
+  info "Waiting for receiver at $health_url (first run downloads the Whisper model, $MODEL_DOWNLOAD_SIZE, and may take a few minutes)..."
+  deadline=$(( $(date +%s) + timeout_sec ))
+
+  while true; do
+    agent_info="$(launchctl print "$domain/$LAUNCH_LABEL" </dev/null 2>/dev/null || true)"
+    if [[ -z "$agent_info" ]]; then
+      die "The $LAUNCH_LABEL LaunchAgent is not loaded. Inspect the log with: tail -n 50 $log_file"
+    fi
+    state="$(launch_agent_field "$agent_info" state)"
+    pid="$(launch_agent_field "$agent_info" pid)"
+    last_exit="$(launch_agent_field "$agent_info" "last exit code")"
+    if [[ -n "$last_exit" && "$last_exit" != "(never exited)" ]]; then
+      die "The $LAUNCH_LABEL LaunchAgent exited (last exit code $last_exit) before becoming healthy. A stale Receiver may still be holding the port (a health response from it does not mean this install worked); look for it with: lsof -nP -iTCP:$port -sTCP:LISTEN. Inspect the log with: tail -n 50 $log_file"
+    fi
+
+    if [[ "$state" == "running" && "$pid" =~ ^[0-9]+$ ]] && receiver_answers "$health_url"; then
+      listeners=""
+      if command -v lsof >/dev/null 2>&1; then
+        listeners="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t </dev/null 2>/dev/null || true)"
+      fi
+      if [[ -n "$listeners" ]] && ! grep -qx "$pid" <<<"$listeners"; then
+        die "Something other than the new $LAUNCH_LABEL LaunchAgent (pid $pid) is listening on port $port, so the health response does not prove this install worked. Stop it (find it with: lsof -nP -iTCP:$port -sTCP:LISTEN), then re-run this installer."
+      fi
+      info "Receiver is healthy ($health_url)."
+      return 0
+    fi
+
+    if [[ "$(date +%s)" -ge "$deadline" ]]; then
+      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: tail -f $log_file"
+    fi
+
+    sleep "$interval_sec"
+  done
+}
+
+# macOS ties the Accessibility grant to the Receiver's own Python, so the installer names
+# that file, asks once, and asks again only when the runtime path changed.
+guide_accessibility() {
+  local venv_python="$1"
+  local config_dir="$2"
+  local marker="$config_dir/accessibility-runtime"
+  local target previous=""
+
+  target="$("$venv_python" -c 'from voice_for_terminal.paste import _accessibility_target; print(_accessibility_target())' </dev/null)" \
+    || die "Could not read the Receiver's Python path from $venv_python."
+  if [[ -f "$marker" ]]; then
+    previous="$(head -n 1 "$marker")"
+  fi
+
+  if [[ "$previous" == "$target" ]]; then
+    info "Accessibility: the Receiver's Python is unchanged ($target), so your earlier choice still applies."
+    return 0
+  fi
+
+  mkdir -p "$config_dir"
+  printf '\n'
+  if [[ -n "$previous" ]]; then
+    info "The Receiver's private Python changed (it was $previous), and macOS ties Accessibility to that exact file."
+    info "Switch the old entry off and the new one on to paste again."
+  else
+    info "Pasting needs Accessibility: macOS only lets a program press Cmd+V for you after you allow it."
+  fi
+  info "Open System Settings > Privacy & Security > Accessibility and switch on this Python (add it with + if it is not listed):"
+  info "  $target"
+  info "Only the Receiver runs with this Python. Pasting works as soon as it is on; nothing else changes."
+  printf '%s\n' "$target" >"$marker"
+  if [[ -t 1 ]]; then
+    open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" </dev/null >/dev/null 2>&1 || true
+  fi
+}
+
+run_install_macos() {
+  local archive_url="${VOICE_FOR_TERMINAL_ARCHIVE_URL:-$DEFAULT_ARCHIVE_URL}"
+  local install_dir="$HOME/.local/share/voice-for-terminal"
+  local config_dir="$HOME/.config/voice-for-terminal"
+  local plist="$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist"
+  local log_file="$HOME/Library/Logs/voice-for-terminal/receiver.log"
+  local hf_home="$HOME/Library/Caches/voice-for-terminal/huggingface"
+  local health_timeout="${VOICE_FOR_TERMINAL_HEALTH_TIMEOUT:-300}"
+  local health_interval="${VOICE_FOR_TERMINAL_HEALTH_INTERVAL:-2}"
+  local venv_python="$install_dir/.venv/bin/python"
+  local config_file="$config_dir/config.toml"
+
+  check_user
+  check_macos_prerequisites
+
+  if [[ "$(uname -m)" == "arm64" && "$MACOS_MAJOR" -ge 14 ]]; then
+    MODEL_DOWNLOAD_SIZE="about 1.6 GB"
+  else
+    MODEL_DOWNLOAD_SIZE="about 0.5 GB"
+  fi
+  # The speed check here and the LaunchAgent share one model cache that only the Receiver owns.
+  export HF_HOME="$hf_home"
+  export HF_HUB_CACHE="$hf_home/hub"
+
+  sync_source_archive "$archive_url" "$install_dir"
+  install_python_package_macos "$install_dir"
+  ensure_config "$install_dir" "$config_dir" "$venv_python"
+
+  local local_url
+  if ! local_url="$(read_local_url "$venv_python" "$config_file")"; then
+    exit 1
+  fi
+
+  ensure_certificate "$venv_python" "$config_file"
+
+  explain_incoming_connections
+  install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url"
+
+  use_tailscale_app_cli
+  local tailscale_serving=0
+  if try_tailscale_serve "$local_url" "$venv_python" "$config_file"; then
+    tailscale_serving=1
+  fi
+
+  guide_accessibility "$venv_python" "$config_dir"
+
+  wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file"
+
+  local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
+  local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
+  show_expected_speed "$speed_bin" "$config_file"
+
+  printf '\n'
+  if ! "$pair_bin" --config "$config_file" </dev/null; then
+    die "Could not show the pairing QR code. Check the error above."
+  fi
+
+  printf '\n'
+  printf '/voice for terminal laptop receiver is ready.\n'
+  printf '\n'
+  printf 'Config file : %s\n' "$config_file"
+  printf 'Pair again  : %s\n' "$pair_bin"
+  printf 'Manual token: %s --show-token\n' "$pair_bin"
+  printf 'Service logs: tail -f %s\n' "$log_file"
+  printf 'Upgrade     : re-run this installer (keeps your config.toml, token and certificate)\n'
+  print_uninstall_commands "$install_dir"
+  printf '\n'
+  printf 'Dictate with your iPhone on the same Wi-Fi as this computer. Nothing else to install.\n'
+  print_tailscale_footer "$tailscale_serving"
+}
+
+run_install() {
+  local os_name
+  os_name="$(uname -s)"
+  case "$os_name" in
+    Linux) run_install_linux ;;
+    Darwin) run_install_macos ;;
+    *) die "/voice for terminal laptop receiver requires Linux or macOS (detected: $os_name)." ;;
+  esac
+}
+
+# --- uninstall ----------------------------------------------------------------------------
+
+print_uninstall_commands() {
+  local install_dir="$1"
+
+  printf 'Uninstall   : bash %s/install.sh --uninstall           (keeps your config, certificate and token)\n' "$install_dir"
+  printf 'Full removal: bash %s/install.sh --uninstall --purge   (removes those too)\n' "$install_dir"
+}
+
+uninstall_systemd_service() {
+  local unit_file="$HOME/.config/systemd/user/$SERVICE_NAME"
+
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now "$SERVICE_NAME" </dev/null >/dev/null 2>&1 || true
+  fi
+  rm -f "$unit_file"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload </dev/null >/dev/null 2>&1 || true
+  fi
+  info "Stopped and removed $SERVICE_NAME."
+}
+
+uninstall_launch_agent() {
+  local plist="$HOME/Library/LaunchAgents/$LAUNCH_LABEL.plist"
+
+  if command -v launchctl >/dev/null 2>&1; then
+    launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" </dev/null >/dev/null 2>&1 || true
+  fi
+  rm -f "$plist"
+  info "Stopped and removed the $LAUNCH_LABEL LaunchAgent."
+}
+
+# Prints owned, foreground or none for the Tailscale Serve root handler on HTTPS port 443.
+tailscale_route_verdict() {
+  local python_bin="$1"
+  local config_file="$2"
+
+  "$python_bin" - "$config_file" <<'PY'
+import json
+import subprocess
+import sys
+
+from voice_for_terminal.config import ConfigError, load_config
+from voice_for_terminal.pair import format_local_target
+
+try:
+    config = load_config(sys.argv[1])
+except ConfigError as exc:
+    sys.exit(f"Cannot read the Receiver config {sys.argv[1]}: {exc}")
+target = format_local_target(config.host, config.port)
+
+try:
+    status = subprocess.run(
+        ["tailscale", "serve", "status", "--json"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True,
+    )
+    serve = json.loads(status.stdout) or {}
+except (OSError, subprocess.SubprocessError, ValueError) as exc:
+    sys.exit(f"Cannot read tailscale serve status --json: {exc}")
+
+
+def has_root_to_receiver(scope):
+    for host_port, web in scope.get("Web", {}).items():
+        if host_port.endswith(":443") and web.get("Handlers", {}).get("/", {}).get("Proxy") == target:
+            return True
+    return False
+
+
+if has_root_to_receiver(serve):
+    print("owned")
+elif any(has_root_to_receiver(scope) for scope in serve.get("Foreground", {}).values()):
+    print("foreground")
+else:
+    print("none")
+PY
+}
+
+# Removes only a background Tailscale Serve root handler that still proxies to this Receiver.
+remove_tailscale_serve_route() {
+  local install_dir="$1"
+  local config_file="$2"
+  local python_bin="$install_dir/.venv/bin/python"
+  local verdict
+
+  if ! command -v tailscale >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ ! -x "$python_bin" ]]; then
+    warn "The Receiver's Python is already gone, so its Tailscale Serve route cannot be checked. If you set one up, see tailscale serve status."
+    return 0
+  fi
+  if ! tailscale_is_ready; then
+    info "Tailscale is not running or signed in, so its Serve routes were left alone. If you set one up, see tailscale serve status."
+    return 0
+  fi
+
+  if ! verdict="$(tailscale_route_verdict "$python_bin" "$config_file")"; then
+    warn "Could not check the Tailscale Serve route, so it was left alone. Inspect it with: tailscale serve status"
+    return 0
+  fi
+
+  case "$verdict" in
+    owned)
+      if tailscale serve --https=443 --set-path=/ off </dev/null; then
+        info "Removed the Tailscale Serve route to this Receiver (other paths and ports were kept)."
+      else
+        warn "Could not remove the Tailscale Serve route. Remove it with: tailscale serve --https=443 --set-path=/ off"
+      fi
+      ;;
+    foreground)
+      warn "The Tailscale Serve route to this Receiver runs in the foreground; stop the process that owns it. Nothing was changed."
+      ;;
+    *)
+      info "No Tailscale Serve root route points at this Receiver, so Tailscale was left alone."
+      ;;
+  esac
+}
+
+run_uninstall() {
+  local purge="$1"
+  local os_name install_dir config_dir config_file cache_dir log_dir
+
+  os_name="$(uname -s)"
+  case "$os_name" in
+    Linux|Darwin) ;;
+    *) die "/voice for terminal laptop receiver requires Linux or macOS (detected: $os_name)." ;;
+  esac
+  check_user
+  if [[ "$os_name" == "Darwin" ]]; then
+    use_tailscale_app_cli
+  fi
+
+  install_dir="$HOME/.local/share/voice-for-terminal"
+  config_dir="$HOME/.config/voice-for-terminal"
+  config_file="$config_dir/config.toml"
+  if [[ "$os_name" == "Darwin" ]]; then
+    cache_dir="$HOME/Library/Caches/voice-for-terminal"
+    log_dir="$HOME/Library/Logs/voice-for-terminal"
+  else
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/voice-for-terminal"
+    log_dir=""
+  fi
+
+  if [[ -e "$install_dir" && ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/.git" ]]; then
+    die "$install_dir does not look like a /voice for terminal install, so nothing was removed. Move your own files out of it, or delete it yourself."
+  fi
+
+  if [[ "$os_name" == "Darwin" ]]; then
+    uninstall_launch_agent
+  else
+    uninstall_systemd_service
+  fi
+  remove_tailscale_serve_route "$install_dir" "$config_file"
+
+  rm -rf "$install_dir"
+  info "Removed $install_dir (the Receiver, its private Python and its virtualenv)."
+
+  if [[ "$purge" -eq 1 ]]; then
+    rm -rf "$config_dir"
+    info "Removed $config_dir (config, certificate and bearer token)."
+    rm -rf "$cache_dir"
+    info "Removed $cache_dir (the Receiver's own model cache)."
+    if [[ -n "$log_dir" ]]; then
+      rm -rf "$log_dir"
+      info "Removed $log_dir (logs)."
+    else
+      info "Logs live in the systemd journal; nothing of the Receiver's own to remove."
+    fi
+  else
+    info "Kept $config_dir (config, certificate and bearer token), so installing again needs no new Pairing."
+    info "To remove that too, run: install.sh --uninstall --purge"
+  fi
+
+  if [[ "$os_name" == "Linux" ]] && command -v ufw >/dev/null 2>&1; then
+    info "If the installer opened a ufw rule for the Wi-Fi port, remove it: sudo ufw status numbered, then sudo ufw delete <number> for the rule commented voice-for-terminal."
+  fi
+  if [[ "$os_name" == "Darwin" ]]; then
+    info "macOS keeps the Accessibility and Firewall entries for the Receiver's Python; remove them in System Settings if you want them gone."
+  fi
+  info "Uninstalled."
+}
+
 main() {
+  local uninstall=0
+  local purge=0
+
   while [[ "$#" -gt 0 ]]; do
     case "$1" in
       -h|--help)
         usage
         exit 0
+        ;;
+      --uninstall)
+        uninstall=1
+        ;;
+      --purge)
+        purge=1
         ;;
       *)
         printf '[/voice for terminal] ERROR: Unknown option: %s\n\n' "$1" >&2
@@ -656,9 +1289,20 @@ main() {
         exit 2
         ;;
     esac
+    shift
   done
 
-  run_install
+  if [[ "$purge" -eq 1 && "$uninstall" -eq 0 ]]; then
+    printf '[/voice for terminal] ERROR: --purge only works together with --uninstall.\n\n' >&2
+    usage >&2
+    exit 2
+  fi
+
+  if [[ "$uninstall" -eq 1 ]]; then
+    run_uninstall "$purge"
+  else
+    run_install
+  fi
 }
 
 main "$@"
