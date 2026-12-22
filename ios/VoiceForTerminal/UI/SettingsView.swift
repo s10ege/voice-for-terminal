@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var isScanningPairingCode = false
     @State private var scannedPairingCode: String?
     @State private var pairingError: String?
+    @State private var setupFlowGate = SetupFlowLaunchGate()
 
     private enum Destination: Hashable {
         case setupGuide
@@ -370,7 +371,24 @@ struct SettingsView: View {
                     SetupGuideView()
                 }
             }
+            .navigationDestination(
+                isPresented: Binding(
+                    get: { setupFlowGate.isPresented },
+                    set: { isPresented in
+                        if !isPresented { setupFlowGate.skip() }
+                    }
+                )
+            ) {
+                SetupFlowView(
+                    pairingStatus: setupPairingStatus,
+                    pairingError: pairingError,
+                    onScan: { Task { await scanPairingCode() } },
+                    onSkip: { setupFlowGate.skip() },
+                    onFinish: { setupFlowGate.finish() }
+                )
+            }
             .onAppear {
+                setupFlowGate.evaluateAtLaunch(isConfigured: settingsStore.isConfigured)
                 baseURLText = settingsStore.baseURLString
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
                 tokenText = settingsStore.loadToken()
@@ -458,6 +476,19 @@ struct SettingsView: View {
             } else {
                 Text("Save \(request.displayServerAddress) as your Receiver? Your bearer token will be stored in the iOS Keychain.")
             }
+        }
+    }
+
+    private var setupPairingStatus: SetupPairingStatus {
+        switch connectionStatus {
+        case .idle:
+            return .notStarted
+        case .testing:
+            return .testing
+        case .connected(let path):
+            return .connected("Connected over \(path.displayName) (/health ok)")
+        case .failed(let message):
+            return .failed(message)
         }
     }
 

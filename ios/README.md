@@ -163,6 +163,7 @@ Every upload gets its own build number: the archive time in seconds since 1970 (
 ## First-Time App & Lock Screen Configuration
 
 1. Open **/voice for terminal** once on your iPhone:
+   - While no Receiver is paired, the app opens a two-step setup flow at launch: step 1 shows the one-line install command for macOS, Windows or Linux with **Copy Command** and **Share Command**, step 2 scans the Pairing QR code. **Skip** goes straight to Settings and the Offline Mic Test. The same steps are under **Setup & Help** -> **Setup Guide**.
    - Connect your iPhone to the same Wi-Fi as your laptop, then run `voice-for-terminal-pair` on your laptop to show the [pairing QR code](#pairing-qr-code).
    - Tap **Scan Pairing Code**, allow camera access, and point the camera at the code. Check the server host, then tap **Save & Test**, allow **Local Network** access when iOS asks, and verify it reports `Connected over Wi-Fi (/health ok)`.
    - If you cannot scan and use the optional Tailscale route, enter your Tailscale URL (`https://<laptop>.<tailnet>.ts.net`) and bearer token manually, then tap **Test Connection**. The token is saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`.
