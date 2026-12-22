@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - fm/vft-63-winshortcut
   pull_request:
 
 permissions:
