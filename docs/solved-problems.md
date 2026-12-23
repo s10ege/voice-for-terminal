@@ -77,7 +77,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Went wrong: the setup UI tests sometimes failed on CI because the Tailscale share sheet did not open.
 - Cause: `isHittable` is true for a row with only 2 points on screen, so the tap landed on the home indicator; separately, the first share sheet on a cold Simulator took longer than the 5-second wait.
 - Fix: [#94](https://github.com/s10ege/voice-for-terminal/pull/94). The scroll helpers continue until the row is clear of the home indicator or navigation bar, and the share sheet gets 30 seconds to open.
-- Stops it: `scrollUntilVisible`, `scrollUpUntilVisible` and `checkTailscaleShare` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`.
+- Stops it: `scrollUntilVisible`, `scrollUpUntilVisible` and `checkTailscaleShare` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`. The caption can load after the sheet appears, so it also gets 30 seconds.
 
 ## iOS UI tests scrolled past a row
 - Went wrong: the Setup Guide UI test passed on some CI runs and failed on others because it could not find a row, such as the computer choice above the Tailscale steps.
