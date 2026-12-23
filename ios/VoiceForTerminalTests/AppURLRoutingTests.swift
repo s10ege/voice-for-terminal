@@ -117,6 +117,8 @@ private final class MockURLTestLiveActivityManager: LiveActivityManaging {
         onFinishFailed?()
     }
 
+    func dismissFailedSends() async {}
+
     func endImmediately() async {
         endImmediatelyCount += 1
     }

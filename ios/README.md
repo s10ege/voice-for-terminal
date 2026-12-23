@@ -41,7 +41,7 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 - Eight seconds without speech discards the Clip. Both **Last Dictation** and the Live Activity say `No speech detected.`
 - If a call, Siri, an alarm or an audio reset interrupts recording, the app tries to send what it recorded. On success, **Last Dictation** says `Interrupted, sent what was recorded.` before the Transcript. If another app or a call is using the microphone, try again afterwards.
 - If the app closes unexpectedly, a stale Live Activity shows `Interrupted` without a timer. Listening becomes stale after 5 minutes 15 seconds and sending after 10 minutes 30 seconds. Launching the app clears leftover activities.
-- If sending fails, the app asks iOS to light the screen and play the default Live Activity alert sound. It asks to keep the message visible for 15 minutes. When the Clip is available, the message starts with `Not sent. Open the app to send again.` Check **Last Dictation** for details and **Unsent Clips** for **Send Again**. If the Receiver did not answer, check the computer first.
+- If sending fails, the app asks iOS to light the screen and play the default Live Activity alert sound. It asks to keep the message visible for 15 minutes, or until the last Unsent Clip is sent or discarded. When the Clip is available, the message starts with `Not sent. Open the app to send again.` Check **Last Dictation** for details and **Unsent Clips** for **Send Again**. If the Receiver did not answer, check the computer first.
 
 ## Pairing QR Code
 

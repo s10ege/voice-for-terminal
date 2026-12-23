@@ -369,6 +369,7 @@ final class DictationCoordinator: ObservableObject {
             audioDuration: nil,
             updateLiveActivity: false
         )
+        await dismissFailedSendsIfNoClipIsLeft()
     }
 
     func discardUnsentClip(_ clip: UnsentClip) {
@@ -376,6 +377,13 @@ final class DictationCoordinator: ObservableObject {
         try? FileManager.default.removeItem(at: settingsStore.fileURL(for: clip))
         removeUnsentClip(clip)
         lastStatusMessage = nil
+        Task { await dismissFailedSendsIfNoClipIsLeft() }
+    }
+
+    /// "Open the app to send again" is wrong once every Unsent Clip was sent or discarded.
+    private func dismissFailedSendsIfNoClipIsLeft() async {
+        guard unsentClips.isEmpty else { return }
+        await liveActivityManager.dismissFailedSends()
     }
 
     /// Deletes every Unsent Clip that is an hour old (file and list entry) and drops entries whose file is gone.

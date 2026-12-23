@@ -94,6 +94,7 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
     private(set) var uploadMessage: String?
     private(set) var finishSentCount = 0
     private(set) var finishFailedCount = 0
+    private(set) var dismissFailedSendsCount = 0
     private(set) var endImmediatelyCount = 0
     private(set) var lastSentState: DictationActivityAttributes.ContentState?
     var lastSentPreview: String? { lastSentState?.detail }
@@ -127,6 +128,10 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
         if let onFinishFailed {
             await onFinishFailed()
         }
+    }
+
+    func dismissFailedSends() async {
+        dismissFailedSendsCount += 1
     }
 
     func endImmediately() async {
@@ -1108,6 +1113,30 @@ final class DictationCoordinatorTests: XCTestCase {
         let message = try XCTUnwrap(fixture.coordinator.lastStatusMessage)
         XCTAssertTrue(message.contains("Send Again does not paste it twice"), message)
         XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
+    }
+
+    @MainActor
+    func testRetryHintLeavesTheLockScreenOnlyWhenNoUnsentClipIsLeft() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        fixture.transport.setDefaultHandler { _ in throw URLError(.notConnectedToInternet) }
+        for name in ["first.m4a", "second.m4a"] {
+            fixture.recorder.nextFileURL = tempDir.appendingPathComponent(name)
+            try await coordinator.startRecording()
+            await coordinator.stopAndUpload()
+        }
+        await coordinator.retryUnsentClip(try XCTUnwrap(coordinator.unsentClips.first))
+        XCTAssertEqual(coordinator.unsentClips.count, 2)
+        XCTAssertEqual(fixture.liveActivity.dismissFailedSendsCount, 0)
+
+        let ok = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in (Data(#"{"text":"hello"}"#.utf8), ok) }
+        await coordinator.retryUnsentClip(try XCTUnwrap(coordinator.unsentClips.first))
+        XCTAssertEqual(coordinator.unsentClips.count, 1)
+        XCTAssertEqual(fixture.liveActivity.dismissFailedSendsCount, 0)
+        coordinator.discardUnsentClip(try XCTUnwrap(coordinator.unsentClips.first))
+        await waitUntil { fixture.liveActivity.dismissFailedSendsCount == 1 }
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
     }
 
     @MainActor

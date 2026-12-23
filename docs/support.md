@@ -39,7 +39,7 @@
 - **Still sending the last Clip** also applies during **Send Again**. Wait for it to finish, then press again. No new Dictation is queued.
 
 ### Upload failed or timed out
-- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes. iOS controls whether the alert lights the screen or makes a sound. If you see **Not sent. Open the app to send again.**, check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
+- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes, or until the last Unsent Clip is sent or discarded. iOS controls whether the alert lights the screen or makes a sound. If you see **Not sent. Open the app to send again.**, check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
 - **"No answer in time"** means that the whole recording was sent, but the answer did not come in time. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: the Receiver pastes the finished text at once, into the window that is in front at that moment.
 - **Send Again** does not paste the same recording twice. That needs a Receiver that is up to date (run the install command again to update it) and was not restarted in between.
 - **"Not pasted"** means that the Receiver has the text but could not paste it; see [The Transcript arrives but nothing is pasted](#the-transcript-arrives-but-nothing-is-pasted). **Send Again** tries the paste again.
