@@ -40,11 +40,10 @@ private final class UploadBackgroundTask {
     private var id: UIBackgroundTaskIdentifier = .invalid
 
     init(onExpiration: @escaping @MainActor @Sendable () -> Void) {
-        id = UIApplication.shared.beginBackgroundTask(withName: "VoiceForTerminalUpload") { [weak self] in
-            MainActor.assumeIsolated {
-                onExpiration()
-                self?.end()
-            }
+        id = UIApplication.shared.beginBackgroundTask(withName: "VoiceForTerminalUpload") {
+            // The owner calls end() after it reports the cancelled upload. Ending here could suspend
+            // the app before the Lock Screen says that the Clip was not sent.
+            MainActor.assumeIsolated { onExpiration() }
         }
     }
 
