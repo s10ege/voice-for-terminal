@@ -77,6 +77,8 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertFalse(anywhereButton.isSelected, "Anywhere should not be preselected")
         XCTAssertTrue(app.staticTexts["sameWiFiStep1"].waitForExistence(timeout: 5), "Same Wi-Fi steps did not appear")
         XCTAssertFalse(app.staticTexts["tailscaleStep1"].exists, "Tailscale steps should stay hidden for Same Wi-Fi")
+        let tailscaleSystems = app.segmentedControls["tailscaleComputerSystemPicker"]
+        XCTAssertFalse(tailscaleSystems.exists, "Same Wi-Fi should not show a computer choice")
         let scanButton = app.buttons["setupFlowScanButton"]
         scrollUntilVisible(scanButton, in: app, maxSwipes: 3)
         XCTAssertTrue(scanButton.exists, "Scan Pairing Code button did not appear")
@@ -88,6 +90,9 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(tailscaleStep1.waitForExistence(timeout: 5), "Tailscale walkthrough did not appear")
         XCTAssertTrue(anywhereButton.isSelected, "Anywhere choice did not become selected")
         XCTAssertFalse(app.staticTexts["sameWiFiStep1"].exists, "Same Wi-Fi steps should be replaced by Tailscale walkthrough")
+        XCTAssertTrue(tailscaleSystems.isHittable, "Computer choice should show above the Tailscale steps")
+        XCTAssertLessThanOrEqual(tailscaleSystems.frame.maxY, tailscaleStep1.frame.minY)
+        XCTAssertTrue(tailscaleSystems.buttons["Linux"].isSelected, "Step 2 should start with the computer from step 1")
         attachScreenshot("3-setup-step2-anywhere-linux-top")
 
         let tailscaleStep3 = app.staticTexts["tailscaleStep3"]
@@ -101,11 +106,18 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(scanButton.exists, "Scan Pairing Code button missing under Tailscale walkthrough")
         attachScreenshot("4-setup-step2-anywhere-linux-bottom")
 
+        scrollUpUntilVisible(tailscaleSystems, in: app)
+        tailscaleSystems.buttons["Windows"].tap()
+        XCTAssertTrue(tailscaleSystems.buttons["Windows"].isSelected, "Step 2 did not switch to Windows")
+        XCTAssertTrue(tailscaleStep3.label.contains("PowerShell"), "Steps did not follow the choice, got: \(tailscaleStep3.label)")
+        attachScreenshot("4b-setup-step2-anywhere-windows-choice")
+
         let backButton = app.buttons["setupFlowBackButton"]
         scrollUntilVisible(backButton, in: app, maxSwipes: 4)
         backButton.tap()
         XCTAssertTrue(systems.waitForExistence(timeout: 5), "Did not return to Step 1")
-        systems.buttons["Windows"].tap()
+        XCTAssertTrue(systems.buttons["Windows"].isSelected, "Step 1 should follow the computer chosen on step 2")
+        XCTAssertTrue(command.label.contains("install.ps1"), "Expected the Windows command, got: \(command.label)")
         app.buttons["setupFlowNextButton"].tap()
         scrollUntilVisible(tailscaleStep3, in: app, maxSwipes: 4)
         let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
@@ -155,6 +167,8 @@ final class SetupFlowUITests: XCTestCase {
         scrollUntilVisible(sameWiFiStep1, in: app)
         XCTAssertTrue(sameWiFiStep1.exists, "Setup Guide should show Same Wi-Fi steps by default")
         XCTAssertFalse(app.staticTexts["tailscaleStep1"].exists, "Tailscale steps should be hidden until Anywhere is chosen")
+        let tailscaleSystems = app.segmentedControls["tailscaleComputerSystemPicker"]
+        XCTAssertFalse(tailscaleSystems.exists, "Same Wi-Fi should not show a computer choice")
         attachScreenshot("6-setup-guide-same-wifi")
 
         let anywhereButton = app.buttons["connectionModeAnywhereButton"]
@@ -165,9 +179,16 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(tailscaleStep1.waitForExistence(timeout: 5), "Setup Guide did not show Tailscale walkthrough")
         attachScreenshot("7-setup-guide-anywhere")
 
+        scrollUntilVisible(tailscaleSystems, in: app)
+        XCTAssertTrue(tailscaleSystems.buttons["macOS"].isSelected, "Tailscale steps should start with the install command's computer")
+        tailscaleSystems.buttons["Windows"].tap()
+        XCTAssertTrue(tailscaleSystems.buttons["Windows"].isSelected, "Tailscale steps did not switch to Windows")
+        attachScreenshot("7b-setup-guide-anywhere-windows-choice")
+
         let systems = app.segmentedControls["computerSystemPicker"]
         scrollUpUntilVisible(systems, in: app)
-        systems.buttons["Windows"].tap()
+        XCTAssertTrue(systems.buttons["Windows"].isSelected, "Install command should follow the choice above the Tailscale steps")
+        XCTAssertTrue(app.staticTexts["installCommandText"].label.contains("install.ps1"), "Expected the Windows install command")
         let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
         scrollUntilVisible(tailscaleCommand, in: app)
         XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
@@ -184,6 +205,8 @@ final class SetupFlowUITests: XCTestCase {
 
         scrollUpUntilVisible(systems, in: app)
         systems.buttons["macOS"].tap()
+        scrollUntilVisible(tailscaleSystems, in: app)
+        XCTAssertTrue(tailscaleSystems.buttons["macOS"].isSelected, "Tailscale steps should follow the install command's choice")
         scrollUntilVisible(app.staticTexts["tailscaleStep3"], in: app)
         XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "macOS should use the installer rerun step")
         scrollUpUntilVisible(systems, in: app)
@@ -191,5 +214,35 @@ final class SetupFlowUITests: XCTestCase {
         scrollUntilVisible(sameWiFiButton, in: app)
         sameWiFiButton.tap()
         XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "Same Wi-Fi should hide the Tailscale command")
+        XCTAssertTrue(tailscaleSystems.waitForNonExistence(timeout: 5), "Same Wi-Fi should hide the computer choice")
+    }
+
+    @MainActor
+    func testTailscaleComputerChoiceWorksWithTheLargestText() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 15))
+        attachScreenshot("9-setup-step1-largest-text")
+        let nextButton = app.buttons["setupFlowNextButton"]
+        scrollUntilVisible(nextButton, in: app)
+        nextButton.tap()
+
+        let anywhereButton = app.buttons["connectionModeAnywhereButton"]
+        XCTAssertTrue(anywhereButton.waitForExistence(timeout: 5), "Anywhere (needs Tailscale) choice did not appear")
+        scrollUntilVisible(anywhereButton, in: app)
+        anywhereButton.tap()
+
+        let tailscaleSystems = app.segmentedControls["tailscaleComputerSystemPicker"]
+        scrollUntilVisible(tailscaleSystems, in: app)
+        tailscaleSystems.buttons["Windows"].tap()
+        XCTAssertTrue(tailscaleSystems.buttons["Windows"].isSelected, "Computer choice did not switch to Windows")
+        attachScreenshot("10-setup-step2-anywhere-windows-largest-text")
+
+        let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
+        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 12)
+        XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
     }
 }
