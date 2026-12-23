@@ -2,7 +2,7 @@
 
 Lock-screen iPhone dictation client for [/voice for terminal](../README.md). Press the Action Button or a Lock Screen control to start recording without unlocking your iPhone or opening the app, stop speaking for ~10 seconds (or press again to send immediately), and /voice for terminal uploads the audio to your laptop receiver over your Wi-Fi (or over Tailscale if you set that up).
 
-App Store name: **/voice for terminal**. Suggested App Store subtitle: **Say and read in your terminal**. The iPhone home-screen label is **/voice**.
+App Store name: **/voice for terminal**. App Store subtitle: **Dictate wherever you type**. The iPhone home-screen label is **/voice**.
 
 ## Requirements
 
@@ -93,7 +93,7 @@ No personal bundle IDs, team IDs, or signing credentials live in this repository
    - Platform: iOS
    - Bundle ID: select `com.yourname.voice-for-terminal`
    - Name: `/voice for terminal`.
-   - Subtitle: `Say and read in your terminal`.
+   - Subtitle: `Dictate wherever you type`.
    - SKU: choose a unique SKU for your build.
 
 ### 2. Create an App Store Connect API Key
