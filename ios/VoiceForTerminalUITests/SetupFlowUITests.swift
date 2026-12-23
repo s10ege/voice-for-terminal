@@ -15,11 +15,16 @@ final class SetupFlowUITests: XCTestCase {
     private func checkTailscaleShare(in app: XCUIApplication) {
         let sheet = app.otherElements["ActivityListView"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Tailscale Share did not open")
+        let caption = sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: 5), "Tailscale Share caption did not appear")
         XCTAssertEqual(
-            sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"].label,
+            caption.label,
             "tailscale serve --bg http://127.0.0.1:8765"
         )
-        sheet.cells["Copy"].tap()
+        let copyAction = sheet.cells["Copy"]
+        XCTAssertTrue(copyAction.waitForExistence(timeout: 5), "Tailscale Share Copy action did not appear")
+        copyAction.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Tailscale Share did not dismiss")
     }
 
     private func scrollUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
