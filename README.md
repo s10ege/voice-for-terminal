@@ -241,7 +241,7 @@ Needs macOS 13 Ventura or newer. Run this in Terminal on the Mac itself (not ove
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
 ```
 
-You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source. If there is no complete set for your Mac, it stops with one clear line. The install is not confirmed yet on a real Intel Mac or on macOS 13.
+You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source, so Intel Macs and macOS 13 may get older versions of some packages. If there is no complete set for your Mac, it stops with one clear line. The install is not confirmed yet on a real Intel Mac or on macOS 13.
 
 The installer:
 
