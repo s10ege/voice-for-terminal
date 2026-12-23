@@ -16,6 +16,7 @@ protocol LiveActivityManaging: AnyObject {
 @MainActor
 final class LiveActivityManager: LiveActivityManaging {
     private var currentActivity: Activity<DictationActivityAttributes>?
+    private var interruptedActivity: Activity<DictationActivityAttributes>?
     /// Ended, but still on the Lock Screen with the hint to send again.
     private var failedSends: [Activity<DictationActivityAttributes>] = []
 
@@ -46,12 +47,21 @@ final class LiveActivityManager: LiveActivityManaging {
         return ActivityContent(state: state, staleDate: staleDate)
     }
 
+    /// A call can last a while and an alert can be missed, so those results stay longer.
+    static func visibleTime(for phase: DictationActivityAttributes.Phase, alert: Bool = false) -> TimeInterval {
+        if alert || phase == .interrupted { return 15 * 60 }
+        return phase == .sent ? 4 : 15
+    }
+
     var areActivitiesEnabled: Bool {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
     func startListening(startedAt: Date) async throws {
         try start(.listening(startedAt: startedAt))
+        let interrupted = interruptedActivity
+        interruptedActivity = nil
+        await interrupted?.end(nil, dismissalPolicy: .immediate)
     }
 
     private func start(_ state: DictationActivityAttributes.ContentState) throws {
@@ -80,9 +90,10 @@ final class LiveActivityManager: LiveActivityManaging {
         let content = Self.content(for: state)
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
+        if state.phase == .interrupted { interruptedActivity = activity }
         await activity.end(
             content,
-            dismissalPolicy: .after(Date().addingTimeInterval(4))
+            dismissalPolicy: .after(Date().addingTimeInterval(Self.visibleTime(for: state.phase)))
         )
     }
 
@@ -104,7 +115,7 @@ final class LiveActivityManager: LiveActivityManaging {
         }
         await activity.end(
             content,
-            dismissalPolicy: .after(Date().addingTimeInterval(alert ? 15 * 60 : 15))
+            dismissalPolicy: .after(Date().addingTimeInterval(Self.visibleTime(for: state.phase, alert: alert)))
         )
     }
 

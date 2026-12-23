@@ -1327,6 +1327,14 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertNil(LiveActivityManager.content(for: sent).staleDate)
     }
 
+    @MainActor
+    func testInterruptedResultStaysVisibleAfterACall() {
+        XCTAssertEqual(LiveActivityManager.visibleTime(for: .interrupted), 15 * 60)
+        XCTAssertEqual(LiveActivityManager.visibleTime(for: .failed, alert: true), 15 * 60)
+        XCTAssertEqual(LiveActivityManager.visibleTime(for: .failed), 15)
+        XCTAssertEqual(LiveActivityManager.visibleTime(for: .sent), 4)
+    }
+
     // MARK: - Idle timer & recording lifecycle
 
     @MainActor
