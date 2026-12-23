@@ -51,7 +51,7 @@ On your iPhone:
 - **Microphone:** Used only when you actively start dictation or run the Offline Mic Test.
 - **Camera:** Used only to read the pairing QR code shown on your laptop after you tap **Scan Pairing Code**. /voice for terminal does not save or upload camera images.
 - **Local Network:** Used only to connect to your own laptop on your Wi-Fi. iOS asks the first time the app connects. /voice for terminal does not scan or contact any other device.
-- **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. After a successful upload, the Live Activity briefly shows a transcript preview. /voice for terminal marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
+- **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. A failed send can trigger a Live Activity alert with sound and retry instructions. The alert contains no Transcript. After a successful uninterrupted Dictation, the Live Activity briefly shows a transcript preview. /voice for terminal marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
 
 On your computer:
 

@@ -107,6 +107,44 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.isConfigured)
     }
 
+    func testOnlyChangingTheTokenForgetsTheSameWiFiReceiver() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        let original = UUID().uuidString
+        try store.saveToken(original)
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        store.baseURLString = "https://example-host"
+        XCTAssertNotNil(store.receiverEndpoints.local)
+        XCTAssertFalse(try store.saveManualToken(" \(original) "))
+        XCTAssertNotNil(store.receiverEndpoints.local)
+        XCTAssertTrue(try store.saveManualToken(UUID().uuidString))
+        XCTAssertNil(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).receiverEndpoints.local)
+        XCTAssertNotNil(store.receiverEndpoints.tailscaleURL)
+    }
+
+    func testManualEntryDoesNotReuseARouteLeftWithoutACredential() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        XCTAssertTrue(try store.saveManualToken(UUID().uuidString))
+        XCTAssertNil(store.localReceiver)
+    }
+
+    func testFailedTokenChangeKeepsTheSameWiFiReceiver() throws {
+        struct RejectingStore: TokenStoring {
+            func loadToken() -> String? { UUID().uuidString }
+            func saveToken(_ token: String) throws { throw KeychainError.unhandledStatus(errSecNotAvailable) }
+        }
+        let store = SettingsStore(userDefaults: defaults, tokenStore: RejectingStore())
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        XCTAssertThrowsError(try store.saveManualToken(UUID().uuidString))
+        XCTAssertNotNil(store.localReceiver)
+    }
+
     func testUnsentClipsSurviveDataContainerMove() {
         let oldRecordings = URL(fileURLWithPath: "/containers/OLD-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)
         let newRecordings = URL(fileURLWithPath: "/containers/NEW-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)
@@ -188,13 +226,15 @@ final class SettingsStoreTests: XCTestCase {
         let keychain = KeychainTokenStore(service: "VoiceForTerminalTests.\(UUID().uuidString)", account: "token")
         defer { try? keychain.deleteToken() }
 
-        XCTAssertNil(keychain.loadToken())
+        XCTAssertNil(try keychain.loadToken())
 
-        try keychain.saveToken("  first-token \n")
-        XCTAssertEqual(keychain.loadToken(), "first-token")
+        let first = UUID().uuidString
+        let second = UUID().uuidString
+        try keychain.saveToken("  \(first) \n")
+        XCTAssertEqual(try keychain.loadToken(), first)
 
-        try keychain.saveToken("second-token")
-        XCTAssertEqual(keychain.loadToken(), "second-token")
+        try keychain.saveToken(second)
+        XCTAssertEqual(try keychain.loadToken(), second)
 
         let attributesQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -210,6 +250,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(accessible, kSecAttrAccessibleAfterFirstUnlock as String)
 
         try keychain.saveToken("   ")
-        XCTAssertNil(keychain.loadToken())
+        XCTAssertNil(try keychain.loadToken())
     }
 }

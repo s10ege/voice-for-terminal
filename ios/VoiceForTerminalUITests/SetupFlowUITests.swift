@@ -17,7 +17,8 @@ final class SetupFlowUITests: XCTestCase {
         // The first share sheet on a cold Simulator can stall the app for longer than 5 seconds.
         XCTAssertTrue(sheet.waitForExistence(timeout: 30), "Tailscale Share did not open")
         let caption = sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"]
-        XCTAssertTrue(caption.waitForExistence(timeout: 5), "Tailscale Share caption did not appear")
+        // The sheet can appear before its preview finishes loading on a cold Simulator.
+        XCTAssertTrue(caption.waitForExistence(timeout: 30), "Tailscale Share caption did not appear")
         XCTAssertEqual(
             caption.label,
             "tailscale serve --bg http://127.0.0.1:8765"
