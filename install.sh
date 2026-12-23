@@ -838,7 +838,10 @@ install_python_package_macos() {
   fi
 
   info "Installing the Receiver..."
-  "$uv_bin" pip install --python "$venv_python" -e "$install_dir/laptop" </dev/null
+  # Newest versions can lack a wheel for Intel or macOS 13, and building one needs compilers.
+  # uv still installs the Receiver itself from its folder: the option does not cover -e.
+  "$uv_bin" pip install --python "$venv_python" --only-binary :all: -e "$install_dir/laptop" </dev/null \
+    || die "Could not install the Receiver's packages. If uv says above that it found no solution, some package has no ready-made version for this Mac, and this installer never builds packages from source. Otherwise check your connection and re-run."
 }
 
 xml_escape() {

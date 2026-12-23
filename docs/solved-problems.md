@@ -67,6 +67,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#88](https://github.com/s10ege/voice-for-terminal/pull/88). The test helper turns echo off, closes the terminal before waiting for exit, and kills the whole process group on timeout.
 - Stops it: `_run_with_terminal` in `laptop/tests/test_install_script_macos.py`; test `test_terminal_timeout_stops_installer_children`.
 
+## The newest packages had no wheel for Intel Macs and macOS 13
+- Went wrong: the macOS install would have tried to build `cryptography`, `zeroconf` or `av` from source, which needs compilers (found with uv's resolver, not seen on a real Mac).
+- Cause: `laptop/pyproject.toml` sets no upper limits, and uv prefers the newest version even when only its source fits the Mac.
+- Fix: [#97](https://github.com/s10ege/voice-for-terminal/issues/97). The macOS install passes `--only-binary :all:`, so uv picks the newest version with a wheel; the Receiver itself still installs from its folder with `-e`.
+- Stops it: `install_python_package_macos` in `install.sh`; tests `test_macos_install_and_upgrade_never_build_packages_from_source` and `test_macos_without_a_complete_set_of_ready_made_packages_stops_with_one_clear_line`.
+
 ## On Windows, Ctrl+Alt is AltGr and types characters on many layouts
 - Went wrong: offering a fixed list of `Ctrl+Alt` shortcuts (such as `Ctrl+Alt+V`, `B`, `J`, `Y`, `U`) would collide with characters typed via AltGr on layouts like Turkish F (which types with AltGr on `V`, `B`, `J`, `Y`, `H`, `U` and others).
 - Cause: Windows treats `Ctrl+Alt` as `AltGr`, so registering a `Ctrl+Alt` hotkey on a key that produces a character or dead key under AltGr hijacks normal typing.
