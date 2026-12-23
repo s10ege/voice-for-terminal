@@ -14,7 +14,8 @@ final class SetupFlowUITests: XCTestCase {
 
     private func checkTailscaleShare(in app: XCUIApplication) {
         let sheet = app.otherElements["ActivityListView"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Tailscale Share did not open")
+        // The first share sheet on a cold Simulator can stall the app for longer than 5 seconds.
+        XCTAssertTrue(sheet.waitForExistence(timeout: 30), "Tailscale Share did not open")
         let caption = sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"]
         XCTAssertTrue(caption.waitForExistence(timeout: 5), "Tailscale Share caption did not appear")
         XCTAssertEqual(
@@ -27,14 +28,19 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Tailscale Share did not dismiss")
     }
 
+    // A row peeking past a screen edge is already hittable, but tapping that sliver can hit the
+    // home indicator or navigation bar instead, so both helpers scroll until the row is clear of them.
     private func scrollUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
-        for _ in 0..<maxSwipes where !element.isHittable {
+        let homeIndicatorHeight: CGFloat = 34
+        let bottom = app.frame.maxY - homeIndicatorHeight
+        for _ in 0..<maxSwipes where !(element.isHittable && element.frame.maxY <= bottom) {
             app.swipeUp()
         }
     }
 
     private func scrollUpUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
-        for _ in 0..<maxSwipes where !element.isHittable {
+        let top = app.navigationBars.firstMatch.frame.maxY
+        for _ in 0..<maxSwipes where !(element.isHittable && element.frame.minY >= top) {
             app.swipeDown()
         }
     }
