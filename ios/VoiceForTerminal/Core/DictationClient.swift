@@ -42,16 +42,6 @@ final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         }
     }
 
-    /// The Receiver never redirects, so a redirect counts as its answer and is not followed.
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        nil
-    }
-
     func explain(_ error: Error, sending body: Data?) -> Error {
         lock.withLock {
             if body != nil, sent == 0,
@@ -464,14 +454,7 @@ struct DictationClient: Sendable {
             timeoutInterval: timeoutInterval
         )
         let (data, response) = try await send(request, using: route.transport)
-        let health = Result { try Self.mapHealthResponse(data: data, response: response) }
-        if case .success(let answer) = health,
-           challenge.isAnswered(by: answer, from: route.baseURL, token: token.value) {
-            await token.rememberAnswer()
-        } else if token.wasAnswered {
-            throw DictationClientError.notPairedReceiver
-        }
-        _ = try health.get()
+        _ = try Self.mapHealthResponse(data: data, response: response)
     }
 
     private func uploadAudioData(

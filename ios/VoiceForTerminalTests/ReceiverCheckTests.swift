@@ -4,7 +4,7 @@ import XCTest
 
 /// A token of a Pairing whose Receiver has not answered yet.
 extension PairedToken: @retroactive ExpressibleByStringLiteral {
-    init(stringLiteral value: String) {
+    public init(stringLiteral value: String) {
         self.init(value: value, wasAnswered: false) {}
     }
 }
