@@ -21,6 +21,7 @@ import pytest
 
 from voice_for_terminal import tls
 from voice_for_terminal.config import load_config
+from voice_for_terminal.linux_shortcut import hyprland_keys
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1484,7 +1485,7 @@ def test_noninteractive_install_saves_the_default_shortcut_and_edits_no_composit
     assert _shortcut(h) == "super+shift+v"
     assert conf.read_text(encoding="utf-8") == original
     assert MANUAL_HINT in res.stdout
-    assert "bind SUPER + SHIFT + V" in res.stdout
+    assert "bind Super+Shift+V in your" in res.stdout
     assert NOTIFY in res.stdout
     assert "ntfy_topic_url" in res.stderr
 
@@ -1619,14 +1620,14 @@ def test_keybind_follows_the_detected_layout(
 
 
 @pytest.mark.parametrize(
-    ("xkb_variant", "expected_layout", "expected_key"),
+    ("xkb_variant", "expected_layout", "expected_shortcut"),
     [
-        ("", "ru", "code:55"),
-        ("latin", "ru latin", "V"),
+        ("", "ru", "Super+Shift+V (keycode 55 on your layout)"),
+        ("latin", "ru latin", "Super+Shift+V"),
     ],
 )
 def test_session_xkb_overrides_localectl_for_displayed_layout_and_binding(
-    tmp_path: Path, xkb_variant: str, expected_layout: str, expected_key: str
+    tmp_path: Path, xkb_variant: str, expected_layout: str, expected_shortcut: str
 ) -> None:
     h = InstallerHarness(tmp_path)
     _set_localectl(h, "us", "dvorak")
@@ -1643,7 +1644,76 @@ def test_session_xkb_overrides_localectl_for_displayed_layout_and_binding(
     assert res.returncode == 0, res.stderr
     assert f"Keyboard layout: {expected_layout}." in res.stdout
     assert "Keyboard layout: us" not in res.stdout
-    assert f"bind SUPER + SHIFT + {expected_key} in your compositor config" in res.stdout
+    assert f"bind {expected_shortcut} in your compositor config" in res.stdout
+    assert "code:" not in res.stdout
+
+
+@pytest.mark.parametrize(
+    ("layout", "variant", "key"),
+    [
+        ("uz", "", "code:55"),
+        ("uz", "latin", "V"),
+        ("ma", "", "code:55"),
+        ("us", "rus", "code:55"),
+        ("dz", "ar", "code:55"),
+        ("me", "cyrillicyz", "code:55"),
+        ("me", "latinyz", "V"),
+        ("us", "dvorak", "V"),
+    ],
+)
+def test_keys_go_by_position_when_the_layout_types_no_latin_letters(layout: str, variant: str, key: str) -> None:
+    assert hyprland_keys("super+shift+v", layout, variant) == (["SUPER", "SHIFT"], key)
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_read_only_compositor_config_does_not_stop_the_install(tmp_path: Path, managed: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "before = 1")  # no trailing newline
+    if managed:
+        assert h.run_with_terminal("\ny\n").returncode == 0
+        config = _config_file(h)
+        config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", "super+alt+v"), encoding="utf-8")
+    original = conf.read_text(encoding="utf-8")
+    conf.chmod(0o444)
+
+    res = h.run_with_terminal("\n")
+
+    assert res.returncode == 0, res.stderr
+    assert conf.read_text(encoding="utf-8") == original
+    assert f"{conf} is not writable" in res.stdout + res.stderr
+    assert "Add the keybind" not in res.stdout
+    assert f"bind Super+{'Alt' if managed else 'Shift'}+V in your compositor config" in res.stdout
+    assert NOTIFY in res.stdout
+    assert "Pair" in res.stdout
+
+
+@pytest.mark.parametrize("purge", [False, True])
+def test_read_only_compositor_config_does_not_stop_the_removal(tmp_path: Path, purge: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "before = 1\n")
+    assert h.run_with_terminal("\ny\n").returncode == 0
+    installed = conf.read_text(encoding="utf-8")
+    conf.chmod(0o444)
+
+    if purge:
+        res = subprocess.run(
+            ["bash", str(INSTALL_SCRIPT), "--uninstall", "--purge"],
+            text=True,
+            capture_output=True,
+            env=h.env(),
+            start_new_session=True,
+            timeout=30,
+        )
+        assert "Uninstalled." in res.stdout
+    else:
+        config = _config_file(h)
+        config.write_text(config.read_text(encoding="utf-8").replace("super+shift+v", ""), encoding="utf-8")
+        res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert conf.read_text(encoding="utf-8") == installed
+    assert f"{conf} is not writable" in res.stderr
+    assert "Removed the Start-Dictation keybind" not in res.stdout
 
 
 def test_uninstall_keeps_and_purge_removes_the_managed_keybind(tmp_path: Path) -> None:
@@ -1800,7 +1870,7 @@ def test_other_desktop_leaves_old_hyprland_files_alone_and_prints_command(
     assert rerun.returncode == 0, rerun.stderr
     assert target.read_text(encoding="utf-8") == installed
     assert MANUAL_HINT in rerun.stdout
-    assert "bind SUPER + ALT + V" in rerun.stdout
+    assert "bind Super+Alt+V in your" in rerun.stdout
     assert NOTIFY in rerun.stdout
 
 
@@ -1819,5 +1889,5 @@ def test_other_desktop_interactive_install_does_not_prompt_for_old_hyprland_file
     assert conf.read_text(encoding="utf-8") == original_conf
     assert "Add the keybind" not in res.stdout
     assert MANUAL_HINT in res.stdout
-    assert "bind SUPER + SHIFT + V" in res.stdout
+    assert "bind Super+Shift+V in your" in res.stdout
     assert NOTIFY in res.stdout

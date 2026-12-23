@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -26,8 +27,10 @@ SHORTCUT_CHOICES = (
 
 # XKB layouts whose letter keys do not type Latin letters, so a bind by letter never fires.
 _NON_LATIN = frozenset(
-    "af am ara bd bg by et ge gr il in iq ir kg kh kz la lk mk mm mn mv np pk rs ru sy th tj ua".split()
+    "af am ara bd bg bt by eg et ge gn gr il in iq ir kg kh kz la lk ma mk mm mn mv my np pk rs ru sy th tj ua uz".split()
 )
+# Cyrillic and Arabic variants of the other layouts, such as "us rus", "me cyrillic" and "dz ar".
+_NON_LATIN_VARIANT = re.compile(r"cyr|^rus?(_|$)|^ar$")
 # XKB keycode of each letter's position on a US keyboard.
 _US_KEYCODES = {
     letter: first + offset
@@ -83,7 +86,9 @@ def detect_layout() -> tuple[str, str]:
 
 
 def _types_latin(layout: str, variant: str) -> bool:
-    return layout not in _NON_LATIN or "latin" in variant or "eng" in variant
+    if layout in _NON_LATIN:
+        return "latin" in variant or "eng" in variant
+    return not _NON_LATIN_VARIANT.search(variant)
 
 
 def hyprland_keys(text: str, layout: str, variant: str) -> tuple[list[str], str]:
@@ -97,7 +102,7 @@ def hyprland_keys(text: str, layout: str, variant: str) -> tuple[list[str], str]
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`choices`, `layout`, or `keys SHORTCUT`, which prints "MODIFIERS<TAB>KEY"."""
+    """`choices`, `layout`, or `keys SHORTCUT`, which prints "MODIFIERS<TAB>KEY<TAB>LABEL"."""
     if argv is None:
         argv = sys.argv[1:]
     if argv == ["choices"]:
@@ -111,7 +116,10 @@ def main(argv: list[str] | None = None) -> int:
         except ConfigError as exc:
             print(exc, file=sys.stderr)
             return 1
-        print(f"{' '.join(names)}\t{key}")
+        label = "+".join(part.strip().capitalize() for part in argv[1].split("+"))
+        if key.startswith("code:"):
+            label += f" (keycode {key.removeprefix('code:')} on your layout)"
+        print(f"{' '.join(names)}\t{key}\t{label}")
     else:
         print("usage: python -m voice_for_terminal.linux_shortcut choices|layout|keys SHORTCUT", file=sys.stderr)
         return 2

@@ -1182,7 +1182,11 @@ rewrite_keybind_block() {
 remove_keybind_blocks() {
   local keybind_file
   for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
-    if has_keybind_block "$keybind_file"; then
+    if ! has_keybind_block "$keybind_file"; then
+      continue
+    elif [[ ! -w "$keybind_file" ]]; then
+      warn "$keybind_file is not writable. Edit it to remove the voice-for-terminal Start-Dictation shortcut block."
+    else
       rewrite_keybind_block "$keybind_file" ""
       info "Removed the Start-Dictation keybind from $keybind_file."
     fi
@@ -1204,7 +1208,7 @@ is_hyprland_or_unknown_session() {
 wire_start_dictation_keybind() {
   local venv_python="$1"
   local config_file="$2"
-  local shortcut keys mods key combo file="" comment="" line="" block answer=""
+  local shortcut keys mods key label combo file="" comment="" line="" block answer=""
 
   shortcut="$("$venv_python" - "$config_file" <<'PY'
 import pathlib, sys, tomllib
@@ -1225,8 +1229,7 @@ PY
     warn "No keybind was set up. Fix start_dictation_shortcut in $config_file and re-run this installer."
     return 0
   fi
-  mods="${keys%%$'\t'*}"
-  key="${keys#*$'\t'}"
+  IFS=$'\t' read -r mods key label <<<"$keys"
   combo="${mods// / + } + $key"
 
   if is_hyprland_or_unknown_session; then
@@ -1243,11 +1246,15 @@ PY
 
   if [[ -n "$file" ]]; then
     block="$comment $KEYBIND_BEGIN (managed by install.sh) >>>"$'\n'"$line"$'\n'"$comment $KEYBIND_END <<<"
-    if has_keybind_block "$file"; then
+    if ! has_keybind_block "$file" &&
+      grep -Eq '^[[:space:]]*(o\.(re)?bind|bind[a-z]*[[:space:]]*=).*voice-for-terminal-notify' "$file"; then
+      info "$file already runs voice-for-terminal-notify from a binding of your own, so it was left alone."
+    elif [[ ! -w "$file" ]]; then
+      warn "$file is not writable, so the Start-Dictation keybind was not saved there."
+      file=""
+    elif has_keybind_block "$file"; then
       rewrite_keybind_block "$file" "$block"
       info "Start-Dictation keybind: $combo in $file."
-    elif grep -Eq '^[[:space:]]*(o\.(re)?bind|bind[a-z]*[[:space:]]*=).*voice-for-terminal-notify' "$file"; then
-      info "$file already runs voice-for-terminal-notify from a binding of your own, so it was left alone."
     else
       find_terminal
       answer="n"
@@ -1270,7 +1277,7 @@ PY
   fi
 
   if [[ -z "$file" ]]; then
-    info "To start a Dictation with a key press, bind $combo in your compositor config to this command:"
+    info "To start a Dictation with a key press, bind $label in your compositor config to this command:"
     info "  $NOTIFY_COMMAND"
   fi
   warn_if_no_ntfy_topic "$venv_python" "$config_file"
