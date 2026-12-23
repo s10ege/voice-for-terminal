@@ -8,6 +8,17 @@ struct SetupGuideView: View {
         List {
             InstallCommandSection(system: $computerSystem)
 
+            if computerSystem == .macOS {
+                Section {
+                    Text("macOS calls it python3 or python3.12. This is /voice for terminal: a private copy that only it uses. Switch it on once.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("macPermissionNote")
+                } header: {
+                    Label("Mac permission", systemImage: "lock.shield")
+                }
+            }
+
             ConnectionModeSection(selection: $connectionMode)
 
             ConnectionWalkthroughSection(

@@ -55,8 +55,8 @@ On your iPhone:
 
 On your computer:
 
-- **macOS, Accessibility:** needed to press `Cmd+V` for you and to read the focused window's title. The permission belongs to the Receiver's own private Python.
-- **macOS, incoming connections:** needed so your iPhone can reach the Receiver.
+- **macOS, Accessibility:** needed to press `Cmd+V` for you and to read the focused window's title. macOS calls it `python3` or `python3.12`. This is /voice for terminal: a private copy that only it uses. Switch it on once.
+- **macOS, incoming connections:** needed so your iPhone can reach the Receiver. macOS names `python3` or `python3.12` here too.
 - **Windows, one administrator approval (optional):** adds two firewall rules for the Receiver's own program, only on Private networks and only for devices on your local network. The Receiver itself runs without administrator rights.
 - **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges.
 - **Linux and macOS, `sudo` for Tailscale (optional):** if Tailscale is signed in but needs operator permission to serve the Receiver, the installer asks first, and Enter means no. Only after a yes does it run `sudo tailscale set --operator` for your account; `sudo` may ask for your password. Your account may from then on manage Tailscale on this computer without `sudo`. Uninstalling does not change this; to take it back, run `sudo tailscale set --operator=""`.

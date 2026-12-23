@@ -1153,8 +1153,9 @@ EOF
 }
 
 explain_incoming_connections() {
-  info "The first time your iPhone connects, macOS may ask whether Python may accept incoming network connections."
-  info "Choose Allow: without it the Receiver cannot hear your iPhone. If you chose Deny, open System Settings > Network > Firewall > Options and allow incoming connections for the Python listed there."
+  info "The first time your iPhone connects, macOS may ask whether python3 or python3.12 may accept incoming network connections."
+  info "This is /voice for terminal: a private copy of Python that only it uses. Choose Allow once."
+  info "Without it the Receiver cannot hear your iPhone. If you chose Deny, open System Settings > Network > Firewall > Options and allow incoming connections for the python3 or python3.12 listed there."
 }
 
 # Succeeds once launchd no longer knows the LaunchAgent, including when it was never loaded.
@@ -1298,9 +1299,10 @@ guide_accessibility() {
   else
     info "Pasting needs Accessibility: macOS only lets a program press Cmd+V for you after you allow it."
   fi
+  info "macOS calls it python3 or python3.12. This is /voice for terminal: a private copy that only it uses. Switch it on once."
   info "Open System Settings > Privacy & Security > Accessibility and switch on this Python (add it with + if it is not listed):"
   info "  $target"
-  info "Only the Receiver runs with this Python. Pasting works as soon as it is on; nothing else changes."
+  info "Pasting works as soon as it is on; nothing else changes."
   printf '%s\n' "$target" >"$marker"
   if [[ -t 1 ]]; then
     open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" </dev/null >/dev/null 2>&1 || true

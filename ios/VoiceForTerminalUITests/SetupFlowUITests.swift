@@ -163,6 +163,9 @@ final class SetupFlowUITests: XCTestCase {
         link.tap()
 
         XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 5))
+        let macPermissionNote = app.staticTexts["macPermissionNote"]
+        scrollUntilVisible(macPermissionNote, in: app)
+        XCTAssertTrue(macPermissionNote.label.contains("python3 or python3.12"), "Setup Guide should name the macOS permission entry")
         let sameWiFiButton = app.buttons["connectionModeSameWiFiButton"]
         scrollUntilVisible(sameWiFiButton, in: app)
         XCTAssertTrue(sameWiFiButton.isSelected, "Setup Guide should preselect Same Wi-Fi")
