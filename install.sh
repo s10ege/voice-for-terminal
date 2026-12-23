@@ -23,6 +23,10 @@ TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicD
 TMP_CONFIG=""
 TMP_DIR=""
 TTY_INPUT=""
+# Set while an update may have to be undone; see begin_update.
+UPDATE_DIR=""
+UPDATE_COMMIT=""
+UPDATE_SOURCE_OUT=0
 # Kept as a literal ~ in compositor configs; the compositor's shell expands it.
 # shellcheck disable=SC2088
 NOTIFY_COMMAND='~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify'
@@ -36,6 +40,7 @@ cleanup() {
   if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
     rm -rf "$TMP_DIR"
   fi
+  undo_update
 }
 trap cleanup EXIT
 
@@ -50,6 +55,70 @@ warn() {
 die() {
   printf '[/voice for terminal] ERROR: %s\n' "$*" >&2
   exit 1
+}
+
+# The virtualenv runs the Receiver from the source in the install directory, so new source
+# without its new packages would not start. From here until finish_update, a run that ends for
+# any reason puts back the source and the virtualenv it replaced. What it moves out of the way
+# waits in .previous-version.
+begin_update() {
+  rm -rf "$1/.previous-version"
+  UPDATE_DIR="$1"
+}
+
+finish_update() {
+  local dir="$UPDATE_DIR"
+
+  UPDATE_DIR=""
+  if [[ -n "$dir" ]]; then
+    rm -rf "$dir/.previous-version"
+  fi
+}
+
+undo_update() {
+  local dir="$UPDATE_DIR"
+  local previous="$UPDATE_DIR/.previous-version"
+  local put_back=0
+
+  [[ -n "$dir" ]] || return 0
+  UPDATE_DIR=""
+  # A second Ctrl+C must not stop this halfway.
+  trap '' HUP INT TERM
+
+  if [[ -n "$UPDATE_COMMIT" && "$(git -C "$dir" rev-parse HEAD </dev/null)" != "$UPDATE_COMMIT" ]]; then
+    # --keep leaves the user's own changes in the checkout alone.
+    if git -C "$dir" reset --quiet --keep "$UPDATE_COMMIT" </dev/null; then
+      put_back=1
+    else
+      warn "The update did not finish, and the version from before could not be put back. Run: git -C $dir reset --keep $UPDATE_COMMIT"
+    fi
+  fi
+  if [[ -d "$previous/source" && -n "$(ls -A "$previous/source")" ]]; then
+    if [[ "$UPDATE_SOURCE_OUT" -eq 1 ]]; then
+      mkdir "$previous/unfinished"
+      move_source "$dir" "$previous/unfinished"
+    fi
+    move_source "$previous/source" "$dir"
+    put_back=1
+  fi
+  if [[ -e "$previous/.venv" || -L "$previous/.venv" ]]; then
+    rm -rf "$dir/.venv"
+    mv "$previous/.venv" "$dir/.venv"
+  fi
+  rm -rf "$previous"
+  if [[ "$put_back" -eq 1 ]]; then
+    info "The update did not finish, so the version from before was put back. Re-run this installer to try again." >&2
+  fi
+}
+
+# Moves a virtualenv that has to be made anew out of the way.
+set_aside_venv() {
+  local install_dir="$1"
+
+  if [[ -e "$install_dir/.venv" || -L "$install_dir/.venv" ]]; then
+    mkdir -p "$install_dir/.previous-version"
+    mv "$install_dir/.venv" "$install_dir/.previous-version/.venv"
+  fi
 }
 
 usage() {
@@ -260,6 +329,8 @@ sync_repository() {
 
   if [[ -d "$install_dir/.git" ]]; then
     info "Upgrading existing /voice for terminal checkout in $install_dir..."
+    begin_update "$install_dir"
+    UPDATE_COMMIT="$(git -C "$install_dir" rev-parse --verify --quiet HEAD </dev/null || true)"
     if ! git -C "$install_dir" pull --ff-only </dev/null; then
       die "Could not fast-forward $install_dir. Commit, stash, or remove local changes there and re-run."
     fi
@@ -290,7 +361,11 @@ install_python_package() {
     use_uv=1
   fi
 
-  if ! python_is_311_plus "$venv_python"; then
+  # Without uv the packages need pip, which is missing when the virtualenv was only half made
+  # or when the system's Python moved to a newer version.
+  if ! python_is_311_plus "$venv_python" \
+    || { [[ "$use_uv" -eq 0 ]] && ! "$venv_python" -m pip --version </dev/null >/dev/null 2>&1; }; then
+    set_aside_venv "$install_dir"
     info "Creating Python virtualenv in $venv_dir..."
     if [[ "$use_uv" -eq 1 ]]; then
       uv venv --python 3.12 "$venv_dir" </dev/null
@@ -669,6 +744,7 @@ run_install_linux() {
 
   sync_repository "$repo_url" "$install_dir"
   install_python_package "$install_dir"
+  finish_update
   ensure_config "$install_dir" "$config_dir" "$venv_python"
 
   local local_url
@@ -775,12 +851,26 @@ require_macos_install_dir() {
   fi
 }
 
+# Moves every source entry, which is all but .venv, runtime and .previous-version.
+move_source() {
+  local from="$1"
+  local to="$2"
+  local entry
+
+  for entry in "$from"/* "$from"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    case "${entry##*/}" in
+      .venv|runtime|.previous-version) continue ;;
+    esac
+    mv "$entry" "$to/"
+  done
+}
+
 # Downloads the source as a tarball so a Mac with no git (and so no Xcode tools) can install.
 # Replaces the source tree but keeps .venv and runtime, which hold the private Python.
 sync_source_archive() {
   local archive_url="$1"
   local install_dir="$2"
-  local entry name
 
   if [[ -e "$install_dir" && -n "$(ls -A "$install_dir")" ]]; then
     require_macos_install_dir "$install_dir"
@@ -797,18 +887,11 @@ sync_source_archive() {
     || die "$archive_url is not a /voice for terminal source archive."
 
   mkdir -p "$install_dir"
-  for entry in "$install_dir"/* "$install_dir"/.[!.]*; do
-    [[ -e "$entry" ]] || continue
-    name="${entry##*/}"
-    case "$name" in
-      .venv|runtime) continue ;;
-    esac
-    rm -rf "$entry"
-  done
-  for entry in "$TMP_DIR/source"/* "$TMP_DIR/source"/.[!.]*; do
-    [[ -e "$entry" ]] || continue
-    mv "$entry" "$install_dir/"
-  done
+  begin_update "$install_dir"
+  mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
+  move_source "$install_dir" "$install_dir/.previous-version/source"
+  UPDATE_SOURCE_OUT=1
+  move_source "$TMP_DIR/source" "$install_dir"
 }
 
 # Prints the uv to use. An installed uv is reused; otherwise a pinned one goes into the
@@ -849,7 +932,7 @@ install_python_package_macos() {
     info "Keeping the private Python 3.12 runtime in $venv_dir."
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
-    rm -rf "$venv_dir"
+    set_aside_venv "$install_dir"
     UV_PYTHON_PREFERENCE=only-managed "$uv_bin" venv --python 3.12 "$venv_dir" </dev/null
   fi
 
@@ -1336,6 +1419,7 @@ run_install_macos() {
 
   sync_source_archive "$archive_url" "$install_dir"
   install_python_package_macos "$install_dir"
+  finish_update
   ensure_config "$install_dir" "$config_dir" "$venv_python"
 
   local local_url

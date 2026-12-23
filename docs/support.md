@@ -35,7 +35,7 @@
 
 The Receiver works on Windows 10/11, macOS 13+ and Wayland Linux. The commands to stop, start and check it, read its log and show the Pairing QR code again are in the README, for [Windows](../README.md#receiver-commands-on-windows), [macOS](../README.md#receiver-commands-on-macos) and [Linux](../README.md#receiver-commands-on-linux).
 
-If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code.
+If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code. On Linux and macOS, that includes making the Receiver's Python environment anew when it is damaged. If an update there stops before it is complete, for example without internet, the installer puts the version from before back.
 
 ### Is the Receiver running?
 

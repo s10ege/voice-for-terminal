@@ -91,6 +91,18 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). `/dev/tty` is opened once for writing and once for reading.
 - Stops it: `test_question_is_asked_and_answered_on_a_real_terminal` in `laptop/tests/test_firewall.py` and `test_piped_install_asks_before_it_opens_the_ufw_port` in `laptop/tests/test_install_script.py`, both with a real pseudo-terminal.
 
+## A failed update stopped the Receiver at its next start
+- Went wrong: after an update that could not download its packages, the next start failed with "No module named 'tornado'".
+- Cause: `install.sh` put the new source in place before its packages, and the virtualenv runs the Receiver straight from that source (an editable install).
+- Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). Until the packages are in, a run that ends for any reason, also with Ctrl+C, puts the old source and the old virtualenv back.
+- Stops it: `begin_update`, `undo_update` and `finish_update` in `install.sh`; tests `test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back` and `test_macos_update_interrupted_while_it_swaps_the_source_puts_the_old_version_back`.
+
+## A proxy hid the Receiver on the same computer
+- Went wrong: with `http_proxy` or `all_proxy` set, the installer waited 300 seconds for a healthy Receiver and then failed without a Pairing QR code.
+- Cause: `curl` also sends requests for `127.0.0.1` to the proxy unless `no_proxy` names it; Python's `urllib` does the same.
+- Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). The `/health` call in `install.sh` passes `--noproxy '*'`.
+- Stops it: `receiver_answers` in `install.sh`; test `test_real_curl_against_local_health_endpoint`, which also runs with a proxy set.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
 

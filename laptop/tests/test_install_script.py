@@ -195,6 +195,11 @@ echo "uv $*" >> "{self.log_file}"
 case "${{1:-}}" in
   venv)
     venv_dir="${{@: -1}}"
+    if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+      echo "error: Failed to create virtual environment" >&2
+      echo "  Caused by: A virtual environment already exists at $venv_dir" >&2
+      exit 2
+    fi
     mkdir -p "$venv_dir/bin"
     cat > "$venv_dir/bin/python" <<'VENVPY'
 #!/usr/bin/env bash
@@ -204,6 +209,7 @@ VENVPY
     chmod +x "$venv_dir/bin/python"
     ;;
   pip)
+    {self.package_step_stub()}
     py_path=""
     prev=""
     for arg in "$@"; do
@@ -234,6 +240,22 @@ SPEED
 esac
 """,
         )
+
+    @property
+    def package_step(self) -> Path:
+        """Write "fail" or "interrupt" here to end the next package install that way."""
+        return self.state_dir / "package-step"
+
+    def package_step_stub(self) -> str:
+        return f"""case "$(cat "{self.package_step}" 2>/dev/null)" in
+  fail) echo "error: Failed to fetch the package index" >&2; exit 1 ;;
+  interrupt) kill -INT 0; sleep 5; exit 1 ;;  # what Ctrl+C does: every process of the run gets it
+esac"""
+
+    def commit_to_origin(self, message: str) -> None:
+        git = ["git", "-C", str(self.origin), "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+        subprocess.run([*git, "add", "-A"], check=True, capture_output=True)
+        subprocess.run([*git, "commit", "-m", message], check=True, capture_output=True)
 
     def speed_stub(self) -> str:
         """Speed command stub: prints the estimate, or fails when speed-fails exists."""
@@ -271,6 +293,10 @@ if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "venv" ]]; then
 set -euo pipefail
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
   echo "venv-pip $*" >> "{self.log_file}"
+  if [[ "${{3:-}}" == "--version" ]]; then
+    exit 0
+  fi
+  {self.package_step_stub()}
   bin_dir="$(dirname "$0")"
   cat > "$bin_dir/voice-for-terminal-pair" <<'PAIR'
 #!/usr/bin/env bash
@@ -642,6 +668,7 @@ exit 7
         *,
         piped: bool = False,
         extra_env: dict[str, str] | None = None,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = self.env(extra_env)
         if piped:
@@ -651,6 +678,7 @@ exit 7
                 text=True,
                 capture_output=True,
                 env=env,
+                cwd=cwd,
                 start_new_session=True,
                 timeout=30,
             )
@@ -660,8 +688,11 @@ exit 7
             text=True,
             capture_output=True,
             env=env,
+            cwd=cwd,
             start_new_session=True,
             timeout=30,
+            # A test run started in the background ignores Ctrl+C, and its children would too.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
 
     def run_with_terminal(
@@ -1528,6 +1559,169 @@ def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> N
     assert res.returncode != 0
     assert "fast-forward" in res.stderr
     assert config_file.read_text(encoding="utf-8") == saved_config
+
+
+def _head(checkout: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.mark.parametrize("uv", [True, False])
+@pytest.mark.parametrize("ending", ["fail", "interrupt"])
+def test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
+    tmp_path: Path, uv: bool, ending: str
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    old_commit = _head(install_dir)
+    # What the user changed in the checkout stays: an edit, a staged file and a file of their own.
+    example = install_dir / "laptop" / "config.example.toml"
+    example.write_text(example.read_text(encoding="utf-8") + "# my note\n", encoding="utf-8")
+    (install_dir / "staged.txt").write_text("mine\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(install_dir), "add", "staged.txt"], check=True)
+    (install_dir / "own.txt").write_text("mine\n", encoding="utf-8")
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    (h.origin / "laptop" / "new_module.py").write_text("import something_new\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "1\n"
+    assert not (install_dir / "laptop" / "new_module.py").exists()
+    assert _head(install_dir) == old_commit
+    assert example.read_text(encoding="utf-8").endswith("# my note\n")
+    assert (install_dir / "staged.txt").read_text(encoding="utf-8") == "mine\n"
+    assert (install_dir / "own.txt").read_text(encoding="utf-8") == "mine\n"
+    assert not (install_dir / ".previous-version").exists()
+    assert "The update did not finish, so the version from before was put back." in res.stderr
+    # The Receiver that still runs is left alone.
+    assert not any("stop voice-for-terminal.service" in c for c in h.calls())
+
+    h.package_step.unlink()
+    again = h.run()
+    assert again.returncode == 0, again.stderr
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+    assert "was put back" not in again.stderr
+
+
+def test_failed_run_without_a_newer_version_does_not_mention_an_old_one(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "was put back" not in res.stderr
+
+
+def _venv(h: InstallerHarness) -> Path:
+    return h.home / ".local" / "share" / "voice-for-terminal" / ".venv"
+
+
+PYTHON_WITHOUT_PIP = f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
+  echo "$0: No module named pip" >&2
+  exit 1
+fi
+PYTHONPATH="{REPO_ROOT / 'laptop'}" exec "{sys.executable}" "$@"
+"""
+
+
+def _drop_pip(h: InstallerHarness) -> None:
+    """Leave a virtualenv whose Python runs, but which has no pip."""
+    _write_exec(_venv(h) / "bin" / "python", PYTHON_WITHOUT_PIP)
+    (_venv(h) / "old-environment").touch()
+
+
+def test_install_works_once_the_missing_venv_package_is_there(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    working_python3 = (h.bin_dir / "python3").read_text(encoding="utf-8")
+    # Debian and Ubuntu without python3-venv: the command fails and leaves a virtualenv without pip.
+    template = _write_exec(h.state_dir / "python-without-pip", PYTHON_WITHOUT_PIP)
+    _write_exec(
+        h.bin_dir / "python3",
+        f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" ]]; then
+  mkdir -p "$3/bin"
+  cp "{template}" "$3/bin/python"
+  echo "The virtual environment was not created successfully because ensurepip is not available." >&2
+  exit 1
+fi
+exec "{sys.executable}" "$@"
+""",
+    )
+    first = h.run()
+    assert first.returncode != 0
+    assert "python3-venv" in first.stderr
+    _write_exec(h.bin_dir / "python3", working_python3)
+
+    second = h.run()
+
+    assert second.returncode == 0, second.stderr
+
+
+def test_rerun_replaces_a_virtualenv_without_pip_when_there_is_no_uv(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    assert h.run().returncode == 0
+    _drop_pip(h)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert not (_venv(h) / "old-environment").exists()
+    assert not (_venv(h).parent / ".previous-version").exists()
+
+
+def test_rerun_with_uv_keeps_a_virtualenv_without_pip(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    _drop_pip(h)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (_venv(h) / "old-environment").exists()
+
+
+@pytest.mark.parametrize("uv", [True, False])
+def test_rerun_replaces_a_virtualenv_whose_python_is_gone(tmp_path: Path, uv: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    python = _venv(h) / "bin" / "python"
+    python.unlink()
+    python.symlink_to(tmp_path / "removed-python")
+    (_venv(h) / "old-environment").touch()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert not (_venv(h) / "old-environment").exists()
+
+
+@pytest.mark.parametrize("ending", ["fail", "interrupt"])
+def test_replaced_virtualenv_comes_back_when_the_new_one_gets_no_packages(tmp_path: Path, ending: str) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    assert h.run().returncode == 0
+    # A virtualenv that uv made has no pip but still runs the Receiver, so it must not get lost.
+    _drop_pip(h)
+    h.package_step.write_text(ending, encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert (_venv(h) / "old-environment").exists()
+    assert not (_venv(h).parent / ".previous-version").exists()
 
 
 @pytest.mark.parametrize("proxy_variable", [None, "http_proxy", "all_proxy"])

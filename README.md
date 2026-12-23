@@ -259,7 +259,7 @@ The installer:
 
 **Anywhere (needs Tailscale):** to add it later, install Tailscale on the Mac and the iPhone, sign in to the same account, turn on **MagicDNS** and **HTTPS Certificates**, run the install command again and scan the new Pairing QR code.
 
-**Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python. The settings in `config.toml` are the same on every system; see [Key Settings](#key-settings).
+**Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python. If the update stops before its packages are in, the installer puts the version from before back. The settings in `config.toml` are the same on every system; see [Key Settings](#key-settings).
 
 ### Receiver Commands on macOS
 
@@ -425,7 +425,7 @@ To print the raw bearer token in plain text for manual entry, pass `--show-token
 ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair --show-token
 ```
 
-**Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voice-for-terminal/config.toml`.
+**Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voice-for-terminal/config.toml`. If the update stops before its packages are in, the installer puts the version from before back and leaves your own changes in the checkout alone.
 
 If that config sets `host` to anything other than a loopback address (for example `host = "0.0.0.0"`), the receiver and `voice-for-terminal-pair` now refuse to start until you set it back to `host = "127.0.0.1"`. Plain HTTP serves this laptop only; your phone on the same Wi-Fi uses the HTTPS listener on `lan_port`.
 

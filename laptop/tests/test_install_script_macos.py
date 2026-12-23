@@ -81,7 +81,7 @@ class MacHarness(InstallerHarness):
     def plist(self) -> Path:
         return self.home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
-    def make_archive(self, version: str = "1") -> None:
+    def make_archive(self, version: str = "1", extra: str | None = None) -> None:
         """Pack the files install.sh needs into a GitHub-style source tarball."""
         staging = self.tmp_path / "archive-src" / "voice-for-terminal-main"
         shutil.rmtree(staging.parent, ignore_errors=True)
@@ -89,6 +89,8 @@ class MacHarness(InstallerHarness):
         for name in ("config.example.toml", "pyproject.toml"):
             shutil.copy2(REPO_ROOT / "laptop" / name, staging / "laptop" / name)
         (staging / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+        if extra is not None:
+            (staging / extra).write_text("new\n", encoding="utf-8")
         (staging / ".hidden-file").write_text("x\n", encoding="utf-8")
         with tarfile.open(self.archive, "w:gz") as tar:
             tar.add(staging, arcname="voice-for-terminal-main")
@@ -240,6 +242,8 @@ exec "{base}" "$@"
             stdin=subprocess.DEVNULL,
             start_new_session=True,
             timeout=60,
+            # A test run started in the background ignores Ctrl+C, and its children would too.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
 
     def run(self, *, piped: bool = False, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -624,6 +628,109 @@ def test_health_timeout_names_the_log_and_the_pairing_command(tmp_path: Path) ->
     pair_bin = h.install_dir / ".venv" / "bin" / "voice-for-terminal-pair"
     assert f"pair your iPhone with: {pair_bin}" in res.stderr
     assert pair_bin.is_file()
+
+
+@pytest.mark.parametrize("ending", ["fail", "interrupt"])
+def test_macos_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
+    tmp_path: Path, ending: str
+) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    (h.install_dir / "laptop" / "old_module.py").write_text("old\n", encoding="utf-8")
+    h.make_archive(version="2", extra="new_module.py")
+    before = _source_tree(h)
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert _source_tree(h) == before
+    assert not (h.install_dir / ".previous-version").exists()
+    assert "The update did not finish, so the version from before was put back." in res.stderr
+    assert not any(c.startswith("launchctl bootout") for c in h.calls())
+
+    h.package_step.unlink()
+    again = h.run()
+    assert again.returncode == 0, again.stderr
+    assert (h.install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+    assert (h.install_dir / "new_module.py").is_file()
+    assert not (h.install_dir / "laptop" / "old_module.py").exists()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+@pytest.mark.parametrize("move", range(1, 9))
+def test_macos_update_interrupted_while_it_swaps_the_source_puts_the_old_version_back(
+    tmp_path: Path, move: int
+) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    h.make_archive(version="2", extra="new_module.py")
+    before = _source_tree(h)
+    count = h.state_dir / "moves"
+    count.write_text("0", encoding="utf-8")
+    real_mv = shutil.which("mv")
+    h.remove_bin("mv")
+    # Ctrl+C right after the given move: three old entries go out, then four new ones come in.
+    _write_exec(
+        h.bin_dir / "mv",
+        f"""#!/usr/bin/env bash
+"{real_mv}" "$@" || exit
+n=$(( $(cat "{count}") + 1 ))
+echo "$n" > "{count}"
+if [[ "$n" -eq {move} ]]; then
+  kill -INT 0
+  sleep 5
+fi
+""",
+    )
+
+    res = h.run()
+
+    if move < 8:
+        assert res.returncode != 0
+        assert _source_tree(h) == before
+        assert "was put back" in res.stderr
+    assert (h.install_dir / ".venv" / "bin" / "python").is_file()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+def _source_tree(h: MacHarness) -> dict[str, str]:
+    return {
+        str(path.relative_to(h.install_dir)): path.read_text(encoding="utf-8")
+        for path in sorted(h.install_dir.rglob("*"))
+        if path.is_file() and path.relative_to(h.install_dir).parts[0] not in {".venv", "runtime"}
+    }
+
+
+def test_macos_failed_first_install_does_not_mention_an_old_version(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "was put back" not in res.stderr
+    h.package_step.unlink()
+    assert h.run().returncode == 0
+
+
+@pytest.mark.parametrize("ending", [None, "fail"])
+def test_macos_virtualenv_whose_python_is_gone_is_replaced_or_put_back(tmp_path: Path, ending: str | None) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    venv = h.install_dir / ".venv"
+    (venv / "bin" / "python").unlink()
+    (venv / "bin" / "python").symlink_to(tmp_path / "removed-python")
+    (venv / "old-environment").touch()
+    if ending:
+        h.package_step.write_text(ending, encoding="utf-8")
+
+    res = h.run()
+
+    assert (res.returncode == 0) is (ending is None), res.stderr
+    assert (venv / "old-environment").exists() is (ending is not None)
+    assert not (h.install_dir / ".previous-version").exists()
 
 
 def test_tailscale_not_signed_in_leaves_pairing_on_wifi_only(tmp_path: Path) -> None:
