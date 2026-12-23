@@ -44,6 +44,35 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Such calls pass `-ErrorAction Stop` themselves when a failure must stop the installer.
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
+## The Windows installer judges a program by its exit code
+- What it does now: `install.ps1` continues when a program writes to its error output and exits with 0, in every PowerShell host.
+- Why this way: `uv` writes its progress there, and Windows PowerShell 5.1 turns it into errors when the host collects it, which `$ErrorActionPreference = 'Stop'` makes fatal.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: `Invoke-Native` in `install.ps1`, which runs the programs; test `test_the_exit_code_of_a_program_decides_whether_it_failed`.
+
+## An interrupted Windows upgrade starts the Receiver again
+- What it does now: after an error or Ctrl+C during an upgrade, `install.ps1` tries to start the installed Receiver again once and says whether the upgrade failed or was interrupted. An interruption during package replacement may leave the Receiver stopped; the installer says so, and the next run rebuilds its environment. Once the start command succeeds, waiting for readiness does not restart the Receiver.
+- Why this way: PowerShell runs only `finally` after Ctrl+C, never `catch`, and Ctrl+C can end `uv` a moment before PowerShell, so `finally` waits briefly before it decides which of the two it was.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: `Install-Receiver` and `Install-ReceiverPackage` in `install.ps1`; tests `test_an_interrupted_upgrade_starts_the_receiver_again` and `test_a_run_after_an_interrupted_package_step_builds_the_environment_again`.
+
+## The Windows installer replaces a program that does not run
+- What it does now: a `uv.exe` or private Python that does not start counts as missing and is downloaded again. `uv.exe` gets its final name only after it is unpacked.
+- Why this way: PowerShell throws when a program cannot start, so each version check has its own `try`.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: `Install-Uv` and `Install-ReceiverPackage` in `install.ps1`; tests `test_a_uv_that_does_not_run_is_downloaded_again` and `test_a_private_python_that_does_not_run_is_replaced`.
+
+## The Windows installer handles only the logon task of its own account
+- What it does now: `install.ps1` compares the account of the logon task with its own by SID. Installing and uninstalling stop before any change when they differ or the account cannot be read, including when Windows hides the task from a normal window.
+- Why this way: a task name exists once per PC, and an account name can be the same for a local and a domain account.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: `Assert-OwnTask` in `install.ps1`; tests `test_the_logon_task_of_another_account_is_left_alone` and `test_a_real_logon_task_of_another_account_is_left_alone`.
+
+## The Windows installer works the same from any folder
+- What it does now: `install.ps1` runs its programs from the user's own folder with `PYTHONSAFEPATH=1`, makes relative `HF_HOME` and `SSL_CERT_*` paths full first, and puts the folder and the environment of the window back at the end.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: the settings at the end of `install.ps1`; test `test_the_installer_works_the_same_from_any_folder`.
+
 ## Limits for connections on the same-Wi-Fi Receiver
 - What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once, `MAX_CONNECTIONS_PER_ADDRESS` of them from one address other than this computer's own (where Tailscale connects from), and closes extra ones, closes a connection `CONNECTION_TIMEOUT` after it opened unless a Clip was accepted on it (the time starts again with the Transcript), closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80), [#105](https://github.com/s10ege/voice-for-terminal/issues/105).

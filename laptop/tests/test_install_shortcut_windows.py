@@ -41,7 +41,7 @@ def pick(
     script = (
         "$ErrorActionPreference = 'Stop'; "
         f"$ast = [Management.Automation.Language.Parser]::ParseFile({_ps_quote(str(INSTALL_SCRIPT))}, [ref]$null, [ref]$null); "
-        "$names = 'Write-Info', 'Write-Warn', 'Select-StartDictationShortcut'; "
+        "$names = 'Write-Info', 'Write-Warn', 'Invoke-Native', 'Select-StartDictationShortcut'; "
         "$ast.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and "
         "$names -contains $node.Name }, $true) | ForEach-Object { Invoke-Expression $_.Extent.Text }; "
         f"$ConfigFile = {_ps_quote(str(config))}; $VenvPython = {_ps_quote(python_exe)}; {read_host}"
