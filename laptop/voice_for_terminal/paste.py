@@ -96,7 +96,7 @@ def paste_text(
     `omarchy-clipboard-paste-text --universal` when available (which sends Ctrl+Shift+V
     to terminals and Ctrl+V elsewhere), and falls back to copying UTF-8 text into both
     the clipboard and primary selections with `wl-copy` and triggering Shift+Insert via
-    `wtype`.
+    `wtype`. Without `wtype` it copies the text and raises PasteError.
     """
     cleaned = sanitize_for_paste(text)
     if not cleaned:
@@ -151,10 +151,9 @@ def _paste_cleaned(
             raise PasteError(f"omarchy universal paste failed: {_failure_reason(exc)}") from None
         return "omarchy"
 
-    if backend == "wayland":
-        wl_copy_bin = which("wl-copy")
-        wtype_bin = which("wtype")
-        assert wl_copy_bin is not None and wtype_bin is not None
+    wl_copy_bin = which("wl-copy")
+    wtype_bin = which("wtype")
+    if wl_copy_bin is not None:
         try:
             # wl-copy forks a background process holding the Wayland selection;
             # DEVNULL prevents it from inheriting open pipes and blocking.
@@ -167,6 +166,8 @@ def _paste_cleaned(
                     stderr=subprocess.DEVNULL,
                     timeout=_PASTE_TIMEOUT_SECONDS,
                 )
+            if wtype_bin is None:
+                raise PasteError("wtype is missing. The Transcript is on the clipboard and can be pasted by hand.")
             sleep(_CLIPBOARD_SETTLE_SECONDS)
             run(
                 [wtype_bin, "-M", "shift", "-k", "Insert", "-m", "shift"],
