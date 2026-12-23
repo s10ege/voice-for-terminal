@@ -14,3 +14,16 @@ def test_macos_permission_entry_is_explained() -> None:
         text = _read(path).replace("`", "")
         assert "python3 or python3.12" in text, path
         assert "a private copy that only it uses" in text, path
+
+
+def test_words_land_where_the_cursor_is() -> None:
+    readme = _read("README.md")
+    top = readme[: readme.index("## Supported Systems")]
+    assert top.count("Dictate wherever you type") == 1
+    assert top.startswith("# /voice for terminal\n\nDictate wherever you type\n")
+    guide = _read("ios/VoiceForTerminal/UI/SetupGuideView.swift")
+    for text in (top, guide):
+        assert "where your cursor is" in text
+        assert "in a terminal, browser, chat, e-mail or document" in text
+        assert "GNOME" in text and "KDE Plasma" in text
+        assert "runs as administrator" in text

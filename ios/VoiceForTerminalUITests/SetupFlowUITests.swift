@@ -162,6 +162,9 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 5), "Setup Guide link not found")
         link.tap()
 
+        let anywhereText = app.staticTexts["dictateAnywhereText"]
+        XCTAssertTrue(anywhereText.waitForExistence(timeout: 5), "Setup Guide should say where the words land")
+        XCTAssertTrue(anywhereText.label.contains("where your cursor is"))
         XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 5))
         let macPermissionNote = app.staticTexts["macPermissionNote"]
         scrollUntilVisible(macPermissionNote, in: app)

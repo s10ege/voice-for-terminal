@@ -1,12 +1,12 @@
 # /voice for terminal
 
-Say and read in your terminal
+Dictate wherever you type
 
-Dictate from a locked iPhone directly into the focused window on your computer, using local Whisper. Your iPhone connects over the **Same Wi-Fi** (default, nothing extra to install) or from **Anywhere (needs Tailscale)**.
+Dictate from a locked iPhone, using local Whisper. The words land where your cursor is, in a terminal, browser, chat, e-mail or document. On GNOME and KDE Plasma you [paste them by hand](#pasting-on-linux), and also in a Windows window that runs as administrator. Your iPhone connects over the **Same Wi-Fi** (default, nothing extra to install) or from **Anywhere (needs Tailscale)**.
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text where your cursor is, without pressing Enter.
 
 A Dictation started in the app keeps the screen awake while you speak and restores the previous Auto-Lock behavior when it ends. If you lock the iPhone or switch apps mid-Dictation, it continues in the background.
 
