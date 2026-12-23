@@ -132,7 +132,7 @@ flowchart LR
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
 | `GET /health` | None | Empty | `200 {"ok": true}` |
-| `POST /dictate` | `Authorization: Bearer <token>` | The Clip as a raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono by the Receiver; max 25 MB). Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that Dictation; omit it to use the Receiver's config default | `200 {"text": "<Transcript>"}`, or the snippet text when the Transcript is a saved trigger phrase |
+| `POST /dictate` | `Authorization: Bearer <token>` | The Clip as a raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono by the Receiver; max 25 MB). The Receiver reads MP4/M4A, WAV and MP3 files and no other format. Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that Dictation; omit it to use the Receiver's config default | `200 {"text": "<Transcript>"}`, or the snippet text when the Transcript is a saved trigger phrase |
 
 Error status codes on `POST /dictate`:
 - `401` - Missing, malformed, or wrong bearer token.

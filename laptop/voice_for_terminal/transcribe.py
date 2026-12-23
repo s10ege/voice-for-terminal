@@ -26,6 +26,9 @@ VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
 CPU_COMPUTE_TYPE = "int8"
+# FFmpeg's names of the only containers it may read: .m4a from the app, the demo and the iOS Shortcut,
+# .wav for the speed check, .wav and .mp3 for the accuracy benchmark.
+AUDIO_CONTAINERS = "mov,wav,mp3"
 
 
 class AudioDecodeError(ValueError):
@@ -131,7 +134,9 @@ def decode_audio_bytes(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
             rate=sampling_rate,
         )
         chunks: list[bytes] = []
-        with av.open(io.BytesIO(data), mode="r") as container:
+        with av.open(
+            io.BytesIO(data), mode="r", container_options={"format_whitelist": AUDIO_CONTAINERS}
+        ) as container:
             audio_streams = [s for s in container.streams if s.type == "audio"]
             if not audio_streams:
                 raise AudioDecodeError("No audio stream found in payload")
