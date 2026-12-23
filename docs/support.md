@@ -16,7 +16,7 @@
 - Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall).
 - If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
-- Away from your Wi-Fi, the optional Tailscale route needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
+- **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.

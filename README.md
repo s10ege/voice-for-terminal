@@ -20,7 +20,7 @@ _iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip
 
 ## Supported Systems
 
-One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. See [iPhone Setup](#iphone-setup) for the app itself.
+One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Next: Pair with Your Receiver**, then **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. See [iPhone Setup](#iphone-setup) for the app itself.
 
 | Your computer | Install steps | Speech runs on | First download |
 | --- | --- | --- | --- |
