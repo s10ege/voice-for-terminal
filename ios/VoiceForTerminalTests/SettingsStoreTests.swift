@@ -116,11 +116,20 @@ final class SettingsStoreTests: XCTestCase {
         ))
         store.baseURLString = "https://example-host"
         XCTAssertNotNil(store.receiverEndpoints.local)
-        XCTAssertFalse(try store.saveToken(" \(original) "))
+        XCTAssertFalse(try store.saveManualToken(" \(original) "))
         XCTAssertNotNil(store.receiverEndpoints.local)
-        XCTAssertTrue(try store.saveToken(UUID().uuidString))
+        XCTAssertTrue(try store.saveManualToken(UUID().uuidString))
         XCTAssertNil(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).receiverEndpoints.local)
         XCTAssertNotNil(store.receiverEndpoints.tailscaleURL)
+    }
+
+    func testManualEntryDoesNotReuseARouteLeftWithoutACredential() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        XCTAssertTrue(try store.saveManualToken(UUID().uuidString))
+        XCTAssertNil(store.localReceiver)
     }
 
     func testFailedTokenChangeKeepsTheSameWiFiReceiver() throws {
@@ -132,7 +141,7 @@ final class SettingsStoreTests: XCTestCase {
         store.localReceiver = try XCTUnwrap(LocalReceiver(
             host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
         ))
-        XCTAssertThrowsError(try store.saveToken(UUID().uuidString))
+        XCTAssertThrowsError(try store.saveManualToken(UUID().uuidString))
         XCTAssertNotNil(store.localReceiver)
     }
 
@@ -219,11 +228,13 @@ final class SettingsStoreTests: XCTestCase {
 
         XCTAssertNil(try keychain.loadToken())
 
-        try keychain.saveToken("  first-token \n")
-        XCTAssertEqual(try keychain.loadToken(), "first-token")
+        let first = UUID().uuidString
+        let second = UUID().uuidString
+        try keychain.saveToken("  \(first) \n")
+        XCTAssertEqual(try keychain.loadToken(), first)
 
-        try keychain.saveToken("second-token")
-        XCTAssertEqual(try keychain.loadToken(), "second-token")
+        try keychain.saveToken(second)
+        XCTAssertEqual(try keychain.loadToken(), second)
 
         let attributesQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

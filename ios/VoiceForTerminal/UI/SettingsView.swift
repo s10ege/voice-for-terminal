@@ -547,7 +547,7 @@ struct SettingsView: View {
         tokenText = value
         pairingError = nil
         do {
-            if try settingsStore.saveToken(value) {
+            if try settingsStore.saveManualToken(value) {
                 localReceiverAddress = nil
                 removedWiFiReceiver = true
                 connectionStatus = .idle
