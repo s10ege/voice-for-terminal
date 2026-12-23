@@ -135,9 +135,9 @@ final class AppStoreScreenshotTests: XCTestCase {
 
     @MainActor
     private func clearNotifications(in springboard: XCUIApplication) {
-        let notification = notification(in: springboard)
-        for _ in 0..<3 where notification.waitForExistence(timeout: 5) {
-            notification.swipeLeft()
+        let item = notification(in: springboard)
+        for _ in 0..<3 where item.waitForExistence(timeout: 5) {
+            item.swipeLeft()
             let clear = springboard.buttons["Clear"]
             if clear.waitForExistence(timeout: 5) { clear.tap() }
         }
