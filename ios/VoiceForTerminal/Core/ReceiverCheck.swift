@@ -22,6 +22,17 @@ struct ReceiverChallenge: Sendable {
     }
 
     func isAnswered(by answer: String?, from baseURL: URL, token: String) -> Bool {
-        false
+        guard !token.isEmpty,
+              let answer = answer.flatMap({ Data(base64Encoded: $0) }),
+              let host = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)?.encodedHost?.lowercased()
+        else {
+            return false
+        }
+        // CryptoKit compares in constant time.
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            answer,
+            authenticating: Data("\(Self.label)\n\(value)\n\(host)".utf8),
+            using: SymmetricKey(data: Data(token.utf8))
+        )
     }
 }
