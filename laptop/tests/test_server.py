@@ -6,7 +6,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 import http.client
 import json
+import logging
 import socket
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -377,6 +380,48 @@ def test_dictate_returns_200_even_if_paste_fails() -> None:
         )
         assert status == 200
         assert payload == {"text": "merhaba"}
+
+
+def _timed_out_run(cmd: list[str], **_kwargs: object) -> None:
+    raise subprocess.TimeoutExpired(cmd, 5.0)
+
+
+@pytest.mark.parametrize(
+    ("command", "run"),
+    [
+        # Python refuses the unknown option --universal, so this real command fails with the Transcript as argument.
+        (sys.executable, subprocess.run),
+        ("/missing/omarchy-clipboard-paste-text", subprocess.run),
+        ("/fake/omarchy-clipboard-paste-text", _timed_out_run),
+    ],
+    ids=["failed", "missing", "timed-out"],
+)
+def test_failed_omarchy_paste_keeps_the_transcript_out_of_the_log(
+    command: str,
+    run: Callable[..., object],
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    transcript = "gizli dünya passphrase"
+
+    def omarchy_paster(text: str) -> str:
+        return paste_text(text, which=lambda _name: command, run=run, platform="linux")
+
+    with running_server(transcribe_fn=lambda _b: transcript, paster=omarchy_paster) as (addr, _stub, _pasted):
+        status, payload = _request(
+            addr,
+            "POST",
+            "/dictate",
+            body=b"m4a-payload",
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
+        )
+
+    assert (status, payload) == (200, {"text": transcript})
+    assert "Paste failed (still returning transcript): omarchy universal paste failed: " in caplog.text
+    logged = caplog.text + "".join(capfd.readouterr())
+    for word in transcript.split():
+        assert word not in logged
 
 
 def test_dictate_rejects_chunked_body_without_content_length() -> None:

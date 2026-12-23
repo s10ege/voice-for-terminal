@@ -45,6 +45,23 @@ class PasteError(RuntimeError):
     """Raised when pasting text into the focused window fails."""
 
 
+def _failure_reason(exc: OSError | subprocess.SubprocessError) -> str:
+    """Say why a paste failed without the command's arguments, which may hold the Transcript.
+
+    str() of a CalledProcessError or TimeoutExpired repeats the whole command. Raise the
+    PasteError `from None` as well, so that a logged traceback does not print it either.
+    """
+    if isinstance(exc, subprocess.CalledProcessError):
+        return f"{os.path.basename(exc.cmd[0])}: exit code {exc.returncode}"
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return f"{os.path.basename(exc.cmd[0])}: no answer within {exc.timeout:g} seconds"
+    if isinstance(exc, OSError):
+        # Our own OSErrors carry only a message. For a command that cannot start, filename is the program.
+        reason = exc.strerror or str(exc)
+        return f"{os.path.basename(exc.filename)}: {reason}" if exc.filename else reason
+    return type(exc).__name__
+
+
 def sanitize_for_paste(text: str) -> str:
     """Normalize whitespace and strip newlines so paste never presses Enter."""
     return re.sub(r"[\r\n]+", " ", text).strip()
@@ -129,7 +146,7 @@ def _paste_cleaned(
                 timeout=_PASTE_TIMEOUT_SECONDS,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise PasteError(f"omarchy universal paste failed: {exc}") from exc
+            raise PasteError(f"omarchy universal paste failed: {_failure_reason(exc)}") from None
         return "omarchy"
 
     if backend == "wayland":
@@ -157,7 +174,7 @@ def _paste_cleaned(
                 timeout=_PASTE_TIMEOUT_SECONDS,
             )
         except (OSError, subprocess.SubprocessError) as exc:
-            raise PasteError(f"wl-copy + wtype paste failed: {exc}") from exc
+            raise PasteError(f"wl-copy + wtype paste failed: {_failure_reason(exc)}") from None
         return "wayland"
 
     raise PasteError(
@@ -199,7 +216,7 @@ def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard
             )
         keyboard.send_cmd_v()
     except (OSError, subprocess.SubprocessError) as exc:
-        raise PasteError(f"macOS paste failed: {exc}") from exc
+        raise PasteError(f"macOS paste failed: {_failure_reason(exc)}") from None
     return "macos"
 
 
@@ -219,5 +236,5 @@ def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
         chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
         desktop.send_chord(chord)
     except OSError as exc:
-        raise PasteError(f"Windows paste failed: {exc}") from exc
+        raise PasteError(f"Windows paste failed: {_failure_reason(exc)}") from None
     return "windows"
