@@ -124,8 +124,9 @@ def test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert() ->
 
     assert backend == "wayland"
     assert len(calls) == 3
-    assert calls[0][0] == ["/usr/bin/wl-copy"]
-    assert calls[1][0] == ["/usr/bin/wl-copy", "--primary"]
+    # Without a type, wl-copy offers a text such as "Pipe to grep" as a mail, which no terminal pastes.
+    assert calls[0][0] == ["/usr/bin/wl-copy", "--type", "text/plain"]
+    assert calls[1][0] == ["/usr/bin/wl-copy", "--primary", "--type", "text/plain"]
     for _cmd, kwargs in calls[:2]:
         assert kwargs["input"] == "Türkçe + English test".encode("utf-8")
         assert kwargs["stdout"] is subprocess.DEVNULL
@@ -156,7 +157,32 @@ def test_without_wtype_the_text_is_copied_and_the_paste_still_counts_as_failed()
                    platform="linux")
 
     copied = TRANSCRIPT.encode("utf-8")
-    assert calls == [(["/usr/bin/wl-copy"], copied), (["/usr/bin/wl-copy", "--primary"], copied)]
+    text = ["--type", "text/plain"]
+    assert calls == [(["/usr/bin/wl-copy", *text], copied), (["/usr/bin/wl-copy", "--primary", *text], copied)]
+
+
+@pytest.mark.parametrize(("offered", "is_pasted"), [
+    ('wl_registry@2.global(44, "zwp_primary_selection_device_manager_v1", 1)', True),
+    ('wl_registry@2.global(25, "zwlr_data_control_manager_v1", 2)', False),
+    ("Failed to connect to a Wayland server", True),
+])
+def test_without_a_primary_selection_the_text_is_copied_and_no_key_is_pressed(offered: str, is_pasted: bool) -> None:
+    calls: list[str] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> Mock:
+        calls.append(cmd[0])
+        return Mock(stderr=offered.encode())
+
+    def paste() -> str:
+        return paste_text(TRANSCRIPT, which=lambda name: None if name == OMARCHY_PASTE_CMD else name, run=fake_run,
+                          sleep=lambda _: None, platform="linux")
+
+    if is_pasted:
+        assert paste() == "wayland"
+    else:
+        with pytest.raises(PasteError, match="primary selection is off.*The Transcript is on the clipboard"):
+            paste()
+    assert calls == ["wl-copy", "wl-copy", "wl-paste", *(["wtype"] if is_pasted else [])]
 
 
 def test_paste_raises_when_no_backend() -> None:
@@ -309,7 +335,7 @@ def test_next_paste_waits_until_the_previous_keystroke_has_settled(backend: str)
             keystrokes.append(clipboard[-1])
 
     def fake_run(cmd: list[str], **kwargs: object) -> None:
-        if cmd == ["/fake/wl-copy"]:
+        if cmd[0] == "/fake/wl-copy" and "--primary" not in cmd:
             clipboard.append(kwargs["input"].decode("utf-8"))  # type: ignore[union-attr]
         elif cmd[0] == "/fake/wtype":
             keystrokes.append(clipboard[-1])

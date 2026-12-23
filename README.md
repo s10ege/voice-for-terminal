@@ -461,7 +461,7 @@ journalctl --user -u voice-for-terminal.service -n 50 --no-pager
 ### Pasting on Linux
 
 - **Omarchy** pastes with its own `omarchy-clipboard-paste-text`.
-- **Hyprland and other desktops:** the Receiver needs `wl-copy` and `wtype`, and the desktop must accept key presses from `wtype`. GNOME and KDE Plasma [do not](https://github.com/atx/wtype/issues/34). There the Transcript is on the clipboard, and you paste it by hand. It is there too when only `wtype` is missing. The app then says "Not pasted" and keeps the Clip under **Unsent Clips** for up to an hour, because it cannot know that you pasted it yourself.
+- **Hyprland and other desktops:** the Receiver needs `wl-copy` and `wtype`, and the desktop must accept key presses from `wtype`. GNOME and KDE Plasma [do not](https://github.com/atx/wtype/issues/34). There the Transcript is on the clipboard, and you paste it by hand. It is there too when only `wtype` is missing, or when the desktop's primary selection is switched off (in Sway `primary_selection disabled`), because many terminals paste from it. The app then says "Not pasted" and keeps the Clip under **Unsent Clips** for up to an hour, because it cannot know that you pasted it yourself.
 - **Hyprland without Omarchy or `uwsm`:** the Receiver may not start after you log in, or may not paste, because systemd does not know your desktop session. Add this line to `~/.config/hypr/hyprland.conf`:
 
   ```ini

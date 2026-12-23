@@ -19,6 +19,7 @@ from voice_for_terminal.win32 import VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V, Fore
 OMARCHY_PASTE_CMD = "omarchy-clipboard-paste-text"
 _CLIPBOARD_SETTLE_SECONDS = 0.15
 _PASTE_TIMEOUT_SECONDS = 5.0
+_PRIMARY_CHECK_TIMEOUT_SECONDS = 1.0
 # C0 with tab, DEL, C1, and the Unicode line and paragraph separators. A run of them becomes one space.
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 
@@ -101,7 +102,8 @@ def paste_text(
     `omarchy-clipboard-paste-text --universal` when available (which sends Ctrl+Shift+V
     to terminals and Ctrl+V elsewhere), and falls back to copying UTF-8 text into both
     the clipboard and primary selections with `wl-copy` and triggering Shift+Insert via
-    `wtype`. Without `wtype` it copies the text and raises PasteError.
+    `wtype`. Without `wtype`, or when the desktop has no primary selection, it copies the
+    text and raises PasteError.
     """
     cleaned = sanitize_for_paste(text)
     if not cleaned:
@@ -123,6 +125,29 @@ def paste_text(
         # the lock briefly or the next paste could replace this Transcript first.
         sleep(_CLIPBOARD_SETTLE_SECONDS)
         return backend
+
+
+def _primary_selection_is_off(wl_paste_bin: str | None, run: Callable[..., object]) -> bool:
+    """True when the desktop offers programs no primary selection, which Shift+Insert reads in many terminals.
+
+    wl-copy does not fail then. WAYLAND_DEBUG makes wl-paste list what the desktop offers; not knowing means False.
+    """
+    if wl_paste_bin is None:
+        return False
+    try:
+        listed = run(
+            [wl_paste_bin, "--primary", "--list-types"],
+            env={**os.environ, "WAYLAND_DEBUG": "1"},
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=_PRIMARY_CHECK_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    offered = getattr(listed, "stderr", None) or b""
+    return b"wl_registry" in offered and b"primary_selection" not in offered
 
 
 def _paste_cleaned(
@@ -166,9 +191,10 @@ def _paste_cleaned(
         try:
             # wl-copy forks a background process holding the Wayland selection;
             # DEVNULL prevents it from inheriting open pipes and blocking.
+            # Without a type, wl-copy guesses one, and terminals ignore a text that is not offered as text.
             for selection_args in ([], ["--primary"]):
                 run(
-                    [wl_copy_bin, *selection_args],
+                    [wl_copy_bin, *selection_args, "--type", "text/plain"],
                     input=cleaned.encode("utf-8"),
                     check=True,
                     stdout=subprocess.DEVNULL,
@@ -177,6 +203,11 @@ def _paste_cleaned(
                 )
             if wtype_bin is None:
                 raise PasteError("wtype is missing. The Transcript is on the clipboard and can be pasted by hand.")
+            if _primary_selection_is_off(which("wl-paste"), run):
+                raise PasteError(
+                    "the desktop's primary selection is off, and many terminals paste from it. "
+                    "The Transcript is on the clipboard and can be pasted by hand."
+                )
             sleep(_CLIPBOARD_SETTLE_SECONDS)
             before_paste()
             run(
