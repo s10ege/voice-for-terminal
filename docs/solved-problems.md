@@ -45,7 +45,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
 ## An interrupted Windows upgrade starts the Receiver again
-- What it does now: after an error or Ctrl+C, `install.ps1` starts the installed Receiver again once and says whether the upgrade failed or was interrupted. The next run rebuilds an environment whose package step was cut off.
+- What it does now: after an error or Ctrl+C during an upgrade, `install.ps1` tries to start the installed Receiver again once and says whether the upgrade failed or was interrupted. An interruption during package replacement may leave the Receiver stopped; the installer says so, and the next run rebuilds its environment. Once the start command succeeds, waiting for readiness does not restart the Receiver.
 - Why this way: PowerShell runs only `finally` after Ctrl+C, never `catch`, and Ctrl+C can end `uv` a moment before PowerShell, so `finally` waits briefly before it decides which of the two it was.
 - Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
 - Stops it: `Install-Receiver` and `Install-ReceiverPackage` in `install.ps1`; tests `test_an_interrupted_upgrade_starts_the_receiver_again` and `test_a_run_after_an_interrupted_package_step_builds_the_environment_again`.
@@ -57,7 +57,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `Install-Uv` and `Install-ReceiverPackage` in `install.ps1`; tests `test_a_uv_that_does_not_run_is_downloaded_again` and `test_a_private_python_that_does_not_run_is_replaced`.
 
 ## The Windows installer handles only the logon task of its own account
-- What it does now: `install.ps1` compares the account of the logon task with its own by SID, and stops before any change when they differ or the account cannot be read. An uninstall goes on when Windows hides the task from a normal window.
+- What it does now: `install.ps1` compares the account of the logon task with its own by SID. Installing and uninstalling stop before any change when they differ or the account cannot be read, including when Windows hides the task from a normal window.
 - Why this way: a task name exists once per PC, and an account name can be the same for a local and a domain account.
 - Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
 - Stops it: `Assert-OwnTask` in `install.ps1`; tests `test_the_logon_task_of_another_account_is_left_alone` and `test_a_real_logon_task_of_another_account_is_left_alone`.

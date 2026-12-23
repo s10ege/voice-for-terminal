@@ -174,7 +174,8 @@ def test_the_logon_task_of_the_same_account_is_upgraded_and_removed(
     assert installer.steps() == ["unregister", "stop", "remove"]
 
 
-def test_an_install_stops_when_windows_hides_the_logon_task(installer: Installer) -> None:
+@pytest.mark.parametrize("flags", ["", "-Uninstall", "-Uninstall -Purge"])
+def test_install_and_uninstall_stop_when_windows_hides_the_logon_task(installer: Installer, flags: str) -> None:
     """A normal window does not list the task of another account, but asking for it by name is refused."""
     installer.replace(
         fake_task(MY_SID, "me")
@@ -184,14 +185,11 @@ def test_an_install_stops_when_windows_hides_the_logon_task(installer: Installer
         "New-Module -AsCustomObject { function Connect { }; function GetFolder { $global:folder } } }\n"
     )
 
-    result = installer.run()
+    result = installer.run(flags=flags)
     assert result.returncode != 0
     assert "Could not read which account" in result.stdout
+    assert "nothing was changed" in result.stdout
     assert installer.steps() == []
-
-    # An uninstall cannot reach that task, and still removes this account's own files.
-    assert installer.run(flags="-Uninstall").returncode == 0
-    assert installer.steps() == ["remove"]
 
 
 @pytest.mark.skipif(not WINDOWS, reason="needs real Windows accounts")
@@ -260,19 +258,19 @@ def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: b
         "[pscustomobject]@{ url = 'http://127.0.0.1:1'; port = 1; lan_port = 2; program = 'receiver'; ntfy_topic_url = '' }"
     )
     installer.replace(
-        f"$VenvPython = {quote(python)}\n$global:state = 'Running'\n"
-        f"function At($Name) {{ Step $Name; if ($Name -eq '{at}') {{ {action} }} }}\n"
+        f"$VenvPython = {quote(python)}\n$global:state = 'Running'\n$global:at = '{at}'\n"
+        f"function At($Name) {{ Step $Name; if ($Name -eq $global:at) {{ $global:at = ''; {action} }} }}\n"
         # A file of its own: Windows PowerShell cannot write a log that another program is reading.
         f"function Set-Reached {{ $null = New-Item -Force -ItemType File {quote(installer.reached)} }}\n"
         "function Wait-Here { Set-Reached; Start-Sleep 60 }\n"
         "function Get-ScheduledTask { [pscustomobject]@{ State = $global:state } }\n"
         "function Stop-ScheduledTask { Step 'stop'; $global:state = 'Ready' }\n"
-        "function Start-ScheduledTask { Step 'start'; $global:state = 'Running' }\n"
+        "function Start-ScheduledTask { At 'start'; $global:state = 'Running' }\n"
         "function Invoke-Program($Failure, $Program, $Arguments) { At ($Arguments[0..1] -join ' ') }\n"
         f"function Get-ReceiverFacts {{ {facts} }}\n"
         "function Read-Host { At 'question'; 'n' }\n"
         "function Get-ReceiverSource { 'laptop' }\n"
-        "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { Start-Sleep -Milliseconds 300; $true }\n"
+        "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { At 'health'; Start-Sleep -Milliseconds 300; $true }\n"
         "function Assert-Platform { }\nfunction Assert-OwnTask { }\nfunction Install-Uv { }\nfunction Initialize-Config { }\n"
         "function Remove-Tree { }\nfunction Select-StartDictationShortcut { }\nfunction Assert-PortsFree { }\n"
         "function Register-ReceiverTask { }\nfunction Test-TailscaleRoute { $false }\nfunction Show-Reachability { }\n"
@@ -299,10 +297,11 @@ def interrupt(installer: Installer) -> str:
     [
         ("pip install", "Wait-Here"),
         ("question", "Wait-Here"),
+        ("start", "Wait-Here"),
         # Ctrl+C also reaches the program that runs, which can end before PowerShell itself stops.
         ("pip install", "Set-Reached; throw 'uv ended'"),
     ],
-    ids=["packages", "question", "program-ends-first"],
+    ids=["packages", "question", "start", "program-ends-first"],
 )
 def test_an_interrupted_upgrade_starts_the_receiver_again(installer: Installer, at: str, action: str) -> None:
     fake_upgrade(installer, at, action)
@@ -310,7 +309,8 @@ def test_an_interrupted_upgrade_starts_the_receiver_again(installer: Installer, 
     output = interrupt(installer)
 
     assert installer.steps()[0] == "stop"
-    assert installer.steps()[-2:] == [at, "start"]
+    assert installer.steps()[-3:] == [at, "start", "health"]
+    assert installer.steps().count("start") == (2 if at == "start" else 1)
     assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
     assert "Run this installer again to finish the upgrade." in output
     assert "failed" not in output
@@ -326,7 +326,7 @@ def test_an_interrupted_upgrade_that_cannot_start_the_receiver_says_what_to_do(i
     assert "error below" not in output
 
 
-@pytest.mark.parametrize("at", ["pip install", "-m voice_for_terminal.tls"])
+@pytest.mark.parametrize("at", ["pip install", "-m voice_for_terminal.tls", "start"])
 def test_a_failed_upgrade_starts_the_receiver_again_once(installer: Installer, at: str) -> None:
     fake_upgrade(installer, at, "throw 'no space left'")
 
@@ -334,9 +334,30 @@ def test_a_failed_upgrade_starts_the_receiver_again_once(installer: Installer, a
 
     assert result.returncode != 0
     assert "ERROR: no space left" in result.stdout
-    assert installer.steps().count("start") == 1
+    assert installer.steps().count("start") == (2 if at == "start" else 1)
+    assert installer.steps().count("health") == 1
     assert result.stdout.count("The upgrade failed, but the installed Receiver is running again.") == 1
     assert "interrupted" not in result.stdout
+
+
+@pytest.mark.parametrize("action", ["Wait-Here", "throw 'not ready'"], ids=["interrupted", "error"])
+def test_waiting_for_readiness_does_not_restart_the_receiver(installer: Installer, action: str) -> None:
+    fake_upgrade(installer, "health", action)
+
+    if action == "Wait-Here":
+        output = interrupt(installer)
+    else:
+        result = installer.run()
+        assert result.returncode != 0
+        assert "ERROR: not ready" in result.stdout
+        output = result.stdout
+
+    assert installer.steps().count("stop") == 1
+    assert installer.steps().count("start") == 1
+    assert installer.steps().count("health") == 1
+    assert "The upgrade failed" not in output
+    assert "The upgrade was interrupted" not in output
+    assert "Trying to start the installed Receiver again" not in output
 
 
 def test_a_run_after_an_interrupted_package_step_builds_the_environment_again(installer: Installer) -> None:

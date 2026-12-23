@@ -157,8 +157,8 @@ Environment overrides:
     function Assert-OwnTask {
         $tasks = @(Get-ReceiverTask)
         $owners = @($tasks | ForEach-Object { "$(Get-TaskOwnerSid $_)" })
-        # An uninstall never reaches a hidden task, so it can still remove this account's own files.
-        if (-not $tasks -and -not $Uninstall -and (Test-HiddenTask)) {
+        # A hidden task has no readable owner.
+        if (-not $tasks -and (Test-HiddenTask)) {
             $owners = @('')
         }
         foreach ($owner in $owners) {
@@ -530,10 +530,9 @@ print(json.dumps({
         }
     }
 
-    function Start-Receiver([string]$Url, [int]$Port) {
+    function Wait-Receiver([string]$Url, [int]$Port) {
         $timeout = if ($env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT) { [int]$env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT } else { 300 }
-        Write-Info "Starting the Receiver and waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
-        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        Write-Info "Waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
         $started = Get-Date
         $lastRunning = $started
         while ($true) {
@@ -566,7 +565,8 @@ print(json.dumps({
             Stop-Receiver  # The interruption may have come before everything from the private folder had stopped.
             $facts = Get-ReceiverFacts
             Assert-PortsFree @($facts.port, $facts.lan_port)
-            Start-Receiver $facts.url $facts.port
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+            Wait-Receiver $facts.url $facts.port
             if ($Interrupted) {
                 Write-Warn "$what, but the installed Receiver is running again. Run this installer again to finish the upgrade."
                 return
@@ -673,6 +673,7 @@ except PairError:
 
             Register-ReceiverTask
             Assert-PortsFree @($facts.port, $facts.lan_port)
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
             $done = $true
         }
         catch {
@@ -694,7 +695,7 @@ except PairError:
                 }
             }
         }
-        Start-Receiver $facts.url $facts.port
+        Wait-Receiver $facts.url $facts.port
 
         Write-Info 'Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here...'
         & $VenvPython -m voice_for_terminal.speed --config $ConfigFile
