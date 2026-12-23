@@ -95,6 +95,7 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
     private(set) var lastSentState: DictationActivityAttributes.ContentState?
     var lastSentPreview: String? { lastSentState?.detail }
     private(set) var lastFailedMessage: String?
+    private(set) var alerted = false
 
     func startListening(startedAt: Date) async throws {
         startListeningCount += 1
@@ -115,9 +116,10 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
         lastSentState = state
     }
 
-    func finishFailed(startedAt: Date, message: String) async {
+    func finishFailed(startedAt: Date, message: String, alert: Bool) async {
         finishFailedCount += 1
         lastFailedMessage = message
+        alerted = alert
         if let onFinishFailed {
             await onFinishFailed()
         }
@@ -1069,7 +1071,7 @@ final class DictationCoordinatorTests: XCTestCase {
         // The Lock Screen hides the text of a sent Dictation, but shows the message of a failed one.
         XCTAssertEqual(
             fixture.liveActivity.lastFailedMessage,
-            "Not pasted. Open the app to see the text or Send Again."
+            "Not sent. Open the app to send again. Not pasted."
         )
         let clip = try XCTUnwrap(fixture.coordinator.unsentClips.first)
 
@@ -1087,7 +1089,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testLiveActivityMessageForAMissingAnswerFitsTwoLines() async throws {
+    func testMissingAnswerAlertKeepsThePossiblePasteWarning() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }
 
@@ -1096,11 +1098,23 @@ final class DictationCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(
             fixture.liveActivity.lastFailedMessage,
-            "No answer in time. The text may already be on your computer."
+            "Not sent. Open the app to send again. No answer in time. The text may already be on your computer."
         )
+        XCTAssertTrue(fixture.liveActivity.alerted)
         let message = try XCTUnwrap(fixture.coordinator.lastStatusMessage)
         XCTAssertTrue(message.contains("Send Again does not paste it twice"), message)
         XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
+    }
+
+    @MainActor
+    func testMissingClipDoesNotOfferSendAgain() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        try await fixture.coordinator.startRecording()
+        try FileManager.default.removeItem(at: fixture.recorder.nextFileURL)
+        await fixture.coordinator.stopAndUpload()
+        XCTAssertTrue(fixture.coordinator.unsentClips.isEmpty)
+        XCTAssertTrue(fixture.liveActivity.alerted)
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent. No Clip to send again.")
     }
 
     @MainActor
@@ -1114,7 +1128,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(fixture.coordinator.lastStatusMessage, "No words recognised, nothing pasted.")
         XCTAssertEqual(fixture.liveActivity.finishSentCount, 0)
-        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "No words recognised, nothing pasted.")
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent. Open the app to send again. No words recognised.")
         XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
     }
 
@@ -1287,6 +1301,7 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(fixture.idleTimer.isIdleTimerDisabled)
         XCTAssertEqual(fixture.recorder.cancelCount, 1)
         XCTAssertEqual(fixture.transport.requestCount, 0)
+        XCTAssertFalse(fixture.liveActivity.alerted)
         XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "No speech detected.")
         XCTAssertEqual(fixture.coordinator.lastStatusMessage, "No speech detected.")
     }

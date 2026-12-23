@@ -111,15 +111,21 @@ enum DictationClientError: Error, Equatable, LocalizedError {
         }
     }
 
-    /// For the Live Activity: at most two lines, and never the Transcript, which the Lock Screen would show.
-    var liveActivityMessage: String {
-        switch self {
-        case .noAnswer:
-            return "No answer in time. The text may already be on your computer."
-        case .notPasted:
-            return "Not pasted. Open the app to see the text or Send Again."
+    /// Never put a Transcript or a system error in a Lock Screen alert.
+    static func liveActivityMessage(for error: Error, kept: Bool) -> String {
+        guard kept else { return "Not sent. No Clip to send again." }
+        let retry = "Not sent. Open the app to send again."
+        switch error {
+        case DictationClientError.noAnswer:
+            return retry + " No answer in time. The text may already be on your computer."
+        case DictationClientError.uploadInterrupted:
+            return retry + " Connection lost while sending."
+        case DictationClientError.notPasted:
+            return retry + " Not pasted."
+        case DictationClientError.noWordsRecognised:
+            return retry + " No words recognised."
         default:
-            return localizedDescription
+            return retry
         }
     }
 

@@ -273,7 +273,8 @@ final class DictationCoordinator: ObservableObject {
             recorder.cancelRecording()
             await liveActivityManager.finishFailed(
                 startedAt: startedAt,
-                message: error.localizedDescription
+                message: error.localizedDescription,
+                alert: false
             )
             throw error
         }
@@ -294,7 +295,7 @@ final class DictationCoordinator: ObservableObject {
             if interrupted {
                 let message = "Interrupted. No Clip to send."
                 lastStatusMessage = message
-                await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
+                await liveActivityManager.finishFailed(startedAt: startedAt, message: message, alert: false)
             } else {
                 await liveActivityManager.endImmediately()
             }
@@ -363,7 +364,7 @@ final class DictationCoordinator: ObservableObject {
             recorder.cancelRecording()
             let message = "No speech detected."
             lastStatusMessage = message
-            await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
+            await liveActivityManager.finishFailed(startedAt: startedAt, message: message, alert: false)
             return
         }
 
@@ -384,11 +385,10 @@ final class DictationCoordinator: ObservableObject {
 
         let endpoints = settingsStore.receiverEndpoints
         guard !endpoints.isEmpty else {
-            let message = DictationClientError.invalidBaseURL.localizedDescription
-            lastStatusMessage = message
+            lastStatusMessage = DictationClientError.invalidBaseURL.localizedDescription
             pruneUnsentClips()
             if updateLiveActivity {
-                await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
+                await reportSendFailure(DictationClientError.invalidBaseURL, fileURL: fileURL, startedAt: startedAt)
             }
             return
         }
@@ -427,12 +427,18 @@ final class DictationCoordinator: ObservableObject {
             lastStatusMessage = (interrupted ? "Interrupted. " : "") + error.localizedDescription
             finishUpload()
             if updateLiveActivity {
-                await liveActivityManager.finishFailed(
-                    startedAt: startedAt,
-                    message: (error as? DictationClientError)?.liveActivityMessage ?? error.localizedDescription
-                )
+                await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
             }
         }
+    }
+
+    private func reportSendFailure(_ error: Error, fileURL: URL, startedAt: Date) async {
+        let kept = unsentClips.contains { $0.fileName == fileURL.lastPathComponent }
+        await liveActivityManager.finishFailed(
+            startedAt: startedAt,
+            message: DictationClientError.liveActivityMessage(for: error, kept: kept),
+            alert: true
+        )
     }
 
     /// Runs before the Live Activity ends: the UI never shows "Sending" next to the result, and a

@@ -112,7 +112,7 @@ private final class MockURLTestLiveActivityManager: LiveActivityManaging {
         onFinishSent?()
     }
 
-    func finishFailed(startedAt: Date, message: String) async {
+    func finishFailed(startedAt: Date, message: String, alert: Bool) async {
         failedMessages.append(message)
         onFinishFailed?()
     }

@@ -7,7 +7,7 @@ protocol LiveActivityManaging: AnyObject {
     func startListening(startedAt: Date) async throws
     func updateUploading(startedAt: Date) async
     func finishSent(_ state: DictationActivityAttributes.ContentState) async
-    func finishFailed(startedAt: Date, message: String) async
+    func finishFailed(startedAt: Date, message: String, alert: Bool) async
     func endImmediately() async
 }
 
@@ -61,7 +61,7 @@ final class LiveActivityManager: LiveActivityManaging {
         )
     }
 
-    func finishFailed(startedAt: Date, message: String) async {
+    func finishFailed(startedAt: Date, message: String, alert: Bool) async {
         guard let activity = currentActivity else { return }
         let content = ActivityContent<DictationActivityAttributes.ContentState>(
             state: .failed(startedAt: startedAt, message: message),
@@ -69,9 +69,14 @@ final class LiveActivityManager: LiveActivityManaging {
         )
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
+        if alert {
+            await activity.update(content, alertConfiguration: AlertConfiguration(
+                title: "Dictation failed", body: "\(message)", sound: .default
+            ))
+        }
         await activity.end(
             content,
-            dismissalPolicy: .after(Date().addingTimeInterval(8))
+            dismissalPolicy: .after(Date().addingTimeInterval(alert ? 15 * 60 : 15))
         )
     }
 
