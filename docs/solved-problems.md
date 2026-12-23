@@ -8,6 +8,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73) added safe closing; [#83](https://github.com/s10ege/voice-for-terminal/issues/83) replaces it by draining refused, valid HTTP bodies through Tornado up to a fixed deadline without buffering them, then sending the JSON error and closing the connection. The library rejects malformed HTTP.
 - Stops it: `VoiceForTerminalHandler.data_received` and `post` in `laptop/voice_for_terminal/server.py`; `test_rejection_reaches_a_client_that_is_still_uploading` covers all application refusals over HTTP and HTTPS.
 
+## The app sends its token only to the paired Receiver
+- What it does now: before every request with the token, the app sends a new random value to `/health` and checks the Receiver's answer, an HMAC over a label, the value and the host name with the token as key. After the first right answer in a Pairing, nothing is sent without one. Redirects are not followed.
+- Why this way: it needs no clock and no memory in the Receiver, so it works for several phones, and an older Receiver keeps working until the first right answer.
+- Stops it: `perform` and `checkReceiver` in `ios/VoiceForTerminal/Core/DictationClient.swift`, the only way to a request with the token; `ReceiverCheckTests`, and the `/health` challenge tests in `laptop/tests/test_server.py`.
+
 ## Overlapping Dictations lost a Transcript
 - Went wrong: two Dictations finishing together pasted the second Transcript twice and never the first.
 - Cause: the clipboard write and the paste keystroke of one request ran while another request wrote the clipboard.

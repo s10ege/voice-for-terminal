@@ -151,6 +151,8 @@ Error status codes on `POST /dictate`:
 
 The app sends 32 new random bytes in Base64 with `GET /health`, without the token. The answer is the Base64 HMAC-SHA256 with the token as key over these three lines, joined by a line feed: `voice-for-terminal paired receiver v1`, the value as it was sent, and the host name the phone asked for, in lower case and without the port. It is therefore good for one value, one host name and this purpose only, and needs no clock and no memory in the Receiver, so any number of phones can ask.
 
+The app asks before every Dictation, **Send Again** and **Test Connection**, on both routes, and sends the token and the Clip on the same route only after that. Once a Receiver has given the right answer, the app expects it until the next Pairing: without it, the app sends nothing, keeps the Clip as an Unsent Clip and says so. A Receiver that has never answered in this Pairing, for example an older version, works without it.
+
 #### Listeners
 
 | Listener | Address | Used for |
@@ -181,7 +183,7 @@ Example (all values are made up):
 
 Version 1 (`{"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"..."}`, Tailscale only) is still accepted by the app. Anything else, including a missing or malformed field, is rejected as a whole. The laptop tests and the iOS tests both run against the same examples in [`docs/pairing-payload-examples.json`](docs/pairing-payload-examples.json).
 
-How the app connects: it tries the same-Wi-Fi address first and rejects any certificate other than the paired one, with no fallback to plain HTTP or to system trust. If it cannot reach the laptop that way and a `ts` URL was paired, it uses Tailscale. It moves on only when the laptop cannot be reached. A laptop that answers with an error (for example `401`) is never retried elsewhere.
+How the app connects: it tries the same-Wi-Fi address first and rejects any certificate other than the paired one, with no fallback to plain HTTP or to system trust. If it cannot reach the laptop that way and a `ts` URL was paired, it uses Tailscale. It moves on only when the laptop cannot be reached. A laptop that answers with an error (for example `401`) is never retried elsewhere. The app does not follow redirects. Before it sends the token, it does the [Paired Receiver check](#paired-receiver-check).
 
 ---
 
@@ -756,6 +758,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 - **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs. The Receiver keeps the last Transcripts in memory for about an hour, so that **Send Again** does not paste twice, and never writes them to disk.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows), each only after you agree. On macOS it changes no firewall setting.
+- **The Receiver shows that it is the paired one:** before the app sends its token or a Clip, it asks the Receiver for an answer that needs the token of the Pairing. See [Paired Receiver check](#paired-receiver-check).
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a fixed title and `"Speak now"` text plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and not the Receiver's bearer token. An `ntfy_token`, if you set one, goes only to your `ntfy` server. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml`, and the certificate key lives in `~/.config/voice-for-terminal/tls/` (on Windows, `%USERPROFILE%\.config\voice-for-terminal`). On Linux and macOS both files are `chmod 600`.

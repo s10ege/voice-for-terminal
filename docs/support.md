@@ -21,6 +21,11 @@
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
 
+### "This is not your paired Receiver"
+- Your Receiver has shown before that it is the paired one, and this time that answer was missing or wrong. The app sent neither your bearer token nor the recording; it is under **Unsent Clips**.
+- Start the Receiver on your computer ([Is the Receiver running?](#is-the-receiver-running)), then tap **Send Again**. Over Tailscale, you also see this message while the Receiver is stopped.
+- If it runs, scan its Pairing QR code again. This is needed after the bearer token changed, or when you went back to an older version of the Receiver.
+
 ### The app still uses the previous computer
 - Changing the URL alone keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Wi-Fi address. Scan the new Receiver's pairing code to use **Same Wi-Fi** again.
 
