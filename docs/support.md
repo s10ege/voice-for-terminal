@@ -35,7 +35,7 @@
 
 The Receiver works on Windows 10/11, macOS 13+ and Wayland Linux. The commands to stop, start and check it, read its log and show the Pairing QR code again are in the README, for [Windows](../README.md#receiver-commands-on-windows), [macOS](../README.md#receiver-commands-on-macos) and [Linux](../README.md#receiver-commands-on-linux).
 
-If you are not sure what is wrong, run the install command again. It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code.
+If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code.
 
 ### Is the Receiver running?
 
@@ -49,17 +49,17 @@ The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDI
 
 - **Windows:** Windows Defender Firewall blocks your iPhone until an administrator approves the Receiver once. Run the install command again and answer `y`, then approve the one Windows prompt. The two rules cover only the Receiver's own program, on Private networks, for devices on your local network. Also set your Wi-Fi to **Private network** in Windows.
   - Do not click **Allow** in Windows' own firewall prompt without an administrator account: Windows then creates a rule that blocks the Receiver. Running the install command again and answering `y` removes that rule, with the same approval.
-  - If you cannot get administrator approval for the rules, the installer still finishes, but **Same Wi-Fi** does not work yet. **Anywhere (needs Tailscale)** needs no firewall rule, but setting it up on Windows needs PowerShell as administrator once; see [Receiver Setup (Windows)](../README.md#receiver-setup-windows).
+  - If you cannot get administrator approval for the rules, the installer still finishes, but **Same Wi-Fi** does not work yet. **Anywhere (needs Tailscale)** needs no firewall rule, but setting it up on Windows needs PowerShell as administrator once; see [Receiver Setup (Windows)](../README.md#receiver-setup-windows). Without any administrator approval, your iPhone cannot reach the computer.
 - **macOS:** if macOS asks whether Python may accept incoming connections, choose **Allow**. If you chose **Deny**, open **System Settings > Network > Firewall > Options** and allow incoming connections for the Receiver's Python.
-- **Linux:** run the install command again. With `ufw` it asks before it opens the port for your local network; with `firewalld` it prints the commands. With another firewall, allow TCP port 8766 from your local network yourself.
+- **Linux:** run the install command again. With `ufw` it asks before it opens the port for your local network; with `firewalld` it prints the commands. With another firewall, allow TCP port 8766 and UDP port 5353 (mDNS, the name lookup) from your local network yourself.
 
 ### The Transcript arrives but nothing is pasted
 
 The Transcript is on your clipboard, so you can paste it by hand. Then check:
 
-- **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
+- **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window.
-- **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. The log says when a paste failed.
+- **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux). The log says when a paste failed.
 
 ### A Dictation is slow, or the GPU is not used
 

@@ -20,7 +20,7 @@ _iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip
 
 ## Supported Systems
 
-One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. Then continue with [iPhone Setup](#iphone-setup).
+One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. See [iPhone Setup](#iphone-setup) for the app itself.
 
 | Your computer | Install steps | Speech runs on | First download |
 | --- | --- | --- | --- |
@@ -31,13 +31,13 @@ One command installs the Receiver on your computer, starts it now and at every l
 | Linux (Wayland) with an NVIDIA GPU | [Linux](#receiver-setup-linux--wayland--hyprland) | the graphics card, `large-v3-turbo` model | about 1.3 GB of CUDA libraries and a 1.6 GB model, plus Python packages |
 | Linux (Wayland) without one | [Linux](#receiver-setup-linux--wayland--hyprland) | the processor, `small` model | a 0.5 GB model, plus Python packages |
 
-**/voice for terminal is a personal project.** Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary. Apple Silicon Macs (MLX engine) are verified on GitHub's Apple Silicon CI runners and have not been tested on a desk Mac.
+**/voice for terminal is a personal project.** Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary. Apple Silicon Macs (MLX engine) are verified on GitHub's Apple Silicon CI runners and have not been tested on a desk Mac. A first run on a real Intel Mac, and on macOS 13, is still pending.
 
 The same on all three systems:
 
 - **Pasting is automatic and fits your keyboard layout.** There is nothing to choose. Line breaks become spaces, and the Receiver never presses Enter. The Transcript replaces what was on your clipboard and stays there, so you can paste it again by hand.
 - **Start-Dictation shortcut (optional).** The installer offers up to five keyboard shortcuts, or **Skip**. The default is `Ctrl+Alt+V` on Windows (another letter if your keyboard layout needs that one), `Cmd+Ctrl+V` on macOS and `Super+Shift+V` on Linux. Pressing it sends a "speak now" notification to your iPhone; it cannot start the microphone. It does nothing until you [set up `ntfy`](#5-optional-laptop-nudge-trigger-ntfy-chime).
-- **Changing the shortcut later.** Edit `start_dictation_shortcut` in `config.toml` (`""` means none). Then restart the Receiver on Windows and macOS, or run the install command again on Linux. To see the list of choices again, delete that line and run the install command again.
+- **Changing the shortcut later.** Open `config.toml` in a text editor. It is in `~/.config/voice-for-terminal` (on Windows, `%USERPROFILE%\.config\voice-for-terminal`). Change the letter or the keys in `start_dictation_shortcut`, for example to `"ctrl+alt+b"` on Windows, `"cmd+ctrl+b"` on macOS or `"super+shift+j"` on Linux; `""` means none. Then restart the Receiver on Windows and macOS, or run the install command again on Linux. To see the list of choices again, delete that line and run the install command again.
 
 ### Graphics Card or Processor
 
@@ -70,7 +70,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
    - **Windows:** `Ctrl+V`, or `Shift+Insert` for terminals that need it.
    - **macOS:** `Cmd+V`.
    - **Omarchy:** `omarchy-clipboard-paste-text --universal` (`Ctrl+Shift+V` in terminals, `Ctrl+V` elsewhere).
-   - **Other Wayland desktops:** `wl-copy` + `wtype` (`Shift+Insert`).
+   - **Hyprland and other Wayland desktops that accept `wtype` key presses:** `wl-copy` + `wtype` (`Shift+Insert`). On [GNOME and KDE Plasma](#pasting-on-linux) you paste by hand.
 
    It turns line breaks into spaces and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
@@ -253,7 +253,7 @@ The installer:
 - Explains the incoming-connections prompt macOS may show the first time your iPhone connects: choose **Allow**. If you chose **Deny**, open **System Settings > Network > Firewall > Options** and allow incoming connections for the Python listed there. The installer itself changes no firewall setting on a Mac.
 - Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python and your earlier choice still applies. If an upgrade has to change the Python, macOS needs your permission once more: the installer names the old and the new entry, and you switch the old one off and the new one on.
 - Offers a shortcut to start a Dictation from this Mac (up to five choices plus Skip, `Cmd+Ctrl+V` by default) and saves it as `start_dictation_shortcut` in `config.toml`; re-running keeps your choice, and a run with no terminal available uses the default (the `curl | bash` command above still asks you in Terminal). The Receiver registers it globally and pressing it sends the 'speak now' notification, so it needs `ntfy_topic_url` (the Receiver log says so when it is empty).
-- Runs the speed check to show the expected seconds per Dictation, sets up **Anywhere (needs Tailscale)** with Tailscale Serve if Tailscale is installed and signed in, and shows the Pairing QR code.
+- Runs the speed check to show the expected seconds per Dictation, sets up **Anywhere (needs Tailscale)** with Tailscale Serve if Tailscale is installed and signed in (**MagicDNS** and **HTTPS Certificates** must be on in the [Tailscale admin console](https://login.tailscale.com/admin/dns)), and shows the Pairing QR code.
 
 **Upgrade:** re-run the same command. It keeps your config, bearer token, certificate and Python. The settings in `config.toml` are the same on every system; see [Key settings](#2-configure-outside-the-repository).
 
@@ -293,7 +293,7 @@ Both also remove the LaunchAgent. [Uninstall](#uninstall) lists what each one ke
 
 ### Pasting on macOS
 
-The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand. After you switch it on, the next Dictation should paste; if not, restart the Receiver.
+The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand. If that Python is not in the list, click `+`, press `Cmd+Shift+G`, paste the full path the installer printed, and choose **Open**. After you switch it on, the next Dictation should paste; if not, restart the Receiver.
 
 ### Speech engine on macOS
 
@@ -328,7 +328,9 @@ It installs the Receiver for your Windows account, starts it now and at every lo
 - Set your Wi-Fi to **Private network** in Windows (**Settings > Network & internet**, then your Wi-Fi). The rules do not apply on a Public network.
 - Do not click **Allow** in Windows' own firewall prompt without an administrator account, because Windows then creates a rule that blocks the Receiver. If that happened, run the install command again and answer `y`: with the approval, it removes that rule too.
 
-**Anywhere (needs Tailscale):** for use away from that Wi-Fi, on a network that blocks device-to-device traffic, or when you do not want the firewall rules: Tailscale needs none. Install it on the computer and the iPhone, sign in to the same account, run `tailscale serve --bg http://127.0.0.1:8765` in PowerShell as administrator, then run the install command again. The Pairing QR code then includes the Tailscale address.
+**Anywhere (needs Tailscale):** for use away from that Wi-Fi, on a network that blocks device-to-device traffic, or when you do not want the firewall rules: Tailscale needs none. Install it on the computer and the iPhone and sign in to the same account. Turn on **MagicDNS** and **HTTPS Certificates** in the [Tailscale admin console](https://login.tailscale.com/admin/dns). Then run `tailscale serve --bg http://127.0.0.1:8765` in PowerShell as administrator, and run the install command again. The Pairing QR code then includes the Tailscale address.
+
+**Administrator rights:** the install itself needs none, but both ways to connect need an administrator to approve something once: the firewall rules for Same Wi-Fi, or `tailscale serve` for Anywhere. Without that, your iPhone cannot reach this computer.
 
 **Where pasting stops:** Windows does not let the Receiver press keys in a window that runs as administrator. The Transcript is on the clipboard, so paste it there by hand.
 
@@ -438,6 +440,16 @@ journalctl --user -u voice-for-terminal.service -n 50 --no-pager
 # Show the Pairing QR code again (add --show-token to also print the bearer token)
 ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair
 ```
+
+### Pasting on Linux
+
+- **Omarchy** pastes with its own `omarchy-clipboard-paste-text`.
+- **Hyprland and other desktops:** the Receiver needs `wl-copy` and `wtype`, and the desktop must accept key presses from `wtype`. GNOME and KDE Plasma [do not](https://github.com/atx/wtype/issues/34). There the Transcript is on the clipboard, and you paste it by hand.
+- **Hyprland without Omarchy or `uwsm`:** the Receiver may not start after you log in, or may not paste, because systemd does not know your desktop session. Add this line to `~/.config/hypr/hyprland.conf`:
+
+  ```ini
+  exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart voice-for-terminal.service
+  ```
 
 ### Uninstall
 
@@ -630,7 +642,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now voice-for-terminal.service
 ```
 
-Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add `exec-once = systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE` in Hyprland). After importing the environment into the current session, run `systemctl --user restart voice-for-terminal.service` so the running Receiver inherits it.
+Make sure your Wayland session exports `WAYLAND_DISPLAY` (and `HYPRLAND_INSTANCE_SIGNATURE` on Hyprland) to systemd user services (standard on Omarchy and `uwsm`; otherwise add the `exec-once` line from [Pasting on Linux](#pasting-on-linux) in Hyprland). After importing the environment into the current session, run `systemctl --user restart voice-for-terminal.service` so the running Receiver inherits it.
 
 ### 5. Optional Laptop Nudge Trigger (`ntfy` Chime)
 

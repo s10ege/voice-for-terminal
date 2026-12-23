@@ -40,7 +40,7 @@ The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Tr
 
 - **Plain uninstall** (`install.sh --uninstall`, `install.ps1 -Uninstall`): removes the program and its autostart. Your Pairing settings and word list stay, so installing again needs no new Pairing. The logs and speech models stay too, and on Windows the firewall rules.
 - **Full removal** (`install.sh --uninstall --purge`, `install.ps1 -Uninstall -Purge`): also removes the Pairing settings and the global word list. On Windows and macOS it also removes the Receiver's logs and its own speech models, and on Windows its firewall rules.
-- **Always left for you:** on Linux, the speech model in the shared Hugging Face cache, the journal and any `ufw` rule; on macOS, the Accessibility and Firewall entries in System Settings; and word lists inside your own projects.
+- **Always left for you:** on Linux, the speech model in the shared Hugging Face cache, the journal and any `ufw` rule; on macOS, the Accessibility and Firewall entries in System Settings; on Windows, a `tailscale serve` route you made and a model folder you chose yourself with `HF_HOME`; and word lists inside your own projects.
 
 ## Permissions
 
