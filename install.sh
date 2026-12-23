@@ -144,8 +144,28 @@ set_aside_venv() {
 
   if [[ -e "$install_dir/.venv" || -L "$install_dir/.venv" ]]; then
     mkdir -p "$install_dir/.previous-version"
-    mv "$install_dir/.venv" "$install_dir/.previous-version/.venv"
+    if [[ -e "$install_dir/.previous-version/.venv" || -L "$install_dir/.previous-version/.venv" ]]; then
+      rm -rf "$install_dir/.venv"
+    else
+      mv "$install_dir/.venv" "$install_dir/.previous-version/.venv"
+    fi
   fi
+}
+
+ensure_receiver_packages() {
+  local install_dir="$1"
+  local venv_created="$2"
+  local install_function="$3"
+
+  if "$install_dir/.venv/bin/python" -c 'import voice_for_terminal.server' </dev/null; then
+    return 0
+  fi
+  if [[ "$venv_created" -eq 1 ]]; then
+    die "The Receiver's packages could not be loaded in the new Python environment. Check the output above and re-run."
+  fi
+  info "The Receiver's packages could not be loaded; creating its Python environment anew..."
+  set_aside_venv "$install_dir"
+  "$install_function" "$install_dir"
 }
 
 # Keeps a copy of a working virtualenv, because installing packages changes it in place.
@@ -212,6 +232,7 @@ check_user() {
 # only its own modules. Relative paths from the user still count from the folder they are in.
 work_from_home_folder() {
   local name repo_url="${VOICE_FOR_TERMINAL_REPO_URL:-}"
+  local paths path separator normalized
 
   if [[ -z "${HOME:-}" ]]; then
     die "HOME is not set."
@@ -222,11 +243,36 @@ work_from_home_folder() {
     fi
   done
   # These can also hold something other than a path, such as a URL.
-  for name in UV_CONFIG_FILE UV_FIND_LINKS PIP_CONFIG_FILE PIP_FIND_LINKS PIP_CERT \
-    SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO; do
+  for name in UV_CONFIG_FILE PIP_CONFIG_FILE PIP_CERT \
+    SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO; do
     if [[ -n "${!name:-}" && "${!name}" != /* && -e "${!name}" ]]; then
       export "$name=$PWD/${!name}"
     fi
+  done
+  for name in UV_FIND_LINKS PIP_FIND_LINKS SSL_CERT_DIR; do
+    paths="${!name:-}"
+    [[ -n "$paths" ]] || continue
+    case "$name" in
+      UV_FIND_LINKS) separator=',' ;;
+      PIP_FIND_LINKS)
+        separator=' '
+        paths="${paths//$'\t'/ }"
+        paths="${paths//$'\n'/ }"
+        ;;
+      SSL_CERT_DIR) separator=':' ;;
+    esac
+    normalized=""
+    while :; do
+      path="${paths%%"$separator"*}"
+      if [[ -n "$path" && "$path" != /* && "$path" != *://* && -e "$path" ]]; then
+        path="$PWD/$path"
+      fi
+      normalized="$normalized$path"
+      [[ "$paths" == *"$separator"* ]] || break
+      normalized="$normalized$separator"
+      paths="${paths#*"$separator"}"
+    done
+    export "$name=$normalized"
   done
   # Like git, take it for a folder only when there is one (git also adds .git to the name).
   if [[ -n "$repo_url" && "$repo_url" != /* ]] && [[ -e "$repo_url" || -e "$repo_url.git" ]]; then
@@ -430,6 +476,7 @@ install_python_package() {
   local venv_python="$venv_dir/bin/python"
   local use_uv=0
   local install_spec=""
+  local venv_created=0
 
   if command -v uv >/dev/null 2>&1; then
     use_uv=1
@@ -440,6 +487,7 @@ install_python_package() {
   if ! python_is_311_plus "$venv_python" \
     || { [[ "$use_uv" -eq 0 ]] && ! "$venv_python" -m pip --version </dev/null >/dev/null 2>&1; }; then
     set_aside_venv "$install_dir"
+    venv_created=1
     info "Creating Python virtualenv in $venv_dir..."
     if [[ "$use_uv" -eq 1 ]]; then
       uv venv --python 3.12 "$venv_dir" </dev/null
@@ -465,6 +513,7 @@ install_python_package() {
   else
     "$venv_python" -m pip install -e "$install_spec" </dev/null
   fi
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package
 }
 
 ensure_config() {
@@ -951,6 +1000,7 @@ sync_source_archive() {
   if [[ -e "$install_dir" && -n "$(ls -A "$install_dir")" ]]; then
     require_macos_install_dir "$install_dir"
   fi
+  begin_update "$install_dir"
 
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/voice-for-terminal-src.XXXXXX")"
   info "Downloading /voice for terminal source..."
@@ -963,7 +1013,6 @@ sync_source_archive() {
     || die "$archive_url is not a /voice for terminal source archive."
 
   mkdir -p "$install_dir"
-  begin_update "$install_dir"
   mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
   move_source "$install_dir" "$install_dir/.previous-version/source"
   touch "$install_dir/.previous-version/source-is-out"
@@ -998,6 +1047,7 @@ install_python_package_macos() {
   local venv_dir="$install_dir/.venv"
   local venv_python="$venv_dir/bin/python"
   local uv_bin
+  local venv_created=0
 
   uv_bin="$(ensure_uv "$install_dir")"
   export UV_PYTHON_INSTALL_DIR="$install_dir/runtime/python"
@@ -1010,6 +1060,7 @@ install_python_package_macos() {
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
     set_aside_venv "$install_dir"
+    venv_created=1
     UV_PYTHON_PREFERENCE=only-managed "$uv_bin" venv --python 3.12 "$venv_dir" </dev/null
   fi
 
@@ -1018,6 +1069,7 @@ install_python_package_macos() {
   # uv still installs the Receiver itself from its folder: the option does not cover -e.
   "$uv_bin" pip install --python "$venv_python" --only-binary :all: -e "$install_dir/laptop" </dev/null \
     || die "Could not install the Receiver's packages. If uv says above that it found no solution, some package has no ready-made version for this Mac, and this installer never builds packages from source. Otherwise check your connection and re-run."
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package_macos
 }
 
 xml_escape() {

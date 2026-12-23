@@ -29,6 +29,8 @@ from test_install_script import (
     REPO_ROOT,
     SPEED_ESTIMATE,
     InstallerHarness,
+    _drop_receiver_dependency,
+    _keep_receiver_dependency_unavailable,
     _project_folder,
     _write_exec,
 )
@@ -704,7 +706,8 @@ fi
     assert not (h.install_dir / ".previous-version").exists()
 
 
-def test_macos_update_after_a_killed_one_still_knows_the_version_from_before(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", ["packages", "download", "extraction"])
+def test_macos_pending_update_recovers_before_installation(tmp_path: Path, failure: str) -> None:
     h = _mac(tmp_path)
     assert h.run().returncode == 0
     before = _source_tree(h)
@@ -712,13 +715,66 @@ def test_macos_update_after_a_killed_one_still_knows_the_version_from_before(tmp
     h.make_archive(version="2", extra="new_module.py")
     h.package_step.write_text("kill", encoding="utf-8")
     assert h.run().returncode != 0
-    h.package_step.write_text("fail", encoding="utf-8")
+    if failure == "packages":
+        h.package_step.write_text("fail", encoding="utf-8")
+    elif failure == "download":
+        h.package_step.unlink()
+        _write_exec(h.bin_dir / "curl", "#!/usr/bin/env bash\nexit 22\n")
+    else:
+        h.package_step.unlink()
+        h.archive.write_text("not an archive\n", encoding="utf-8")
 
     res = h.run()
 
     assert res.returncode != 0
     assert _source_tree(h) == before
     assert (h.install_dir / ".venv" / "old-package").exists()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_macos_receiver_dependencies_are_usable_after_environment_repair(tmp_path: Path, available: bool) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h)
+    runtime = h.install_dir / "runtime" / "python"
+    runtime.mkdir(exist_ok=True)
+    marker = runtime / "interpreter"
+    marker.write_text("private runtime\n", encoding="utf-8")
+    if not available:
+        _keep_receiver_dependency_unavailable(h)
+    h.make_archive(version="2")
+    before = _source_tree(h)
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert (res.returncode == 0) is available, res.stderr
+    assert (h.install_dir / ".venv" / "old-environment").exists() is (not available)
+    assert marker.read_text(encoding="utf-8") == "private runtime\n"
+    assert not (h.install_dir / ".venv" / ".venv").exists()
+    assert not (h.install_dir / ".previous-version").exists()
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == 1
+    if available:
+        assert (h.install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+        python = h.install_dir / ".venv" / "bin" / "python"
+        assert subprocess.run([str(python), "-c", "import voice_for_terminal.server"], capture_output=True).returncode == 0
+    else:
+        assert _source_tree(h) == before
+        assert "could not be loaded in the new Python environment" in res.stderr
+        assert not any(c.startswith("launchctl bootout ") for c in h.calls())
+
+
+def test_macos_first_install_checks_dependencies_once(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    _keep_receiver_dependency_unavailable(h)
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "could not be loaded in the new Python environment" in res.stderr
+    assert "was put back" not in res.stderr
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == 1
 
 
 def test_macos_second_interrupt_does_not_stop_putting_the_old_version_back(tmp_path: Path) -> None:

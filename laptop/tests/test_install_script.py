@@ -318,7 +318,7 @@ SPEED
   chmod +x "$bin_dir/voice-for-terminal-speed"
   exit 0
 fi
-PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
+PYTHONPATH="{self.python_dir}:{laptop_dir}" exec "{sys.executable}" "$@"
 INNER
   chmod +x "$venv_dir/bin/python"
   exit 0
@@ -1719,6 +1719,114 @@ def _venv(h: InstallerHarness) -> Path:
     return h.home / ".local" / "share" / "voice-for-terminal" / ".venv"
 
 
+def _drop_receiver_dependency(h: InstallerHarness) -> None:
+    packages = _venv(h) / "packages"
+    metadata = packages / "tornado-6.6.2.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text("Name: tornado\nVersion: 6.6.2\n", encoding="utf-8")
+    python = _venv(h) / "bin" / "python"
+    python.rename(python.with_name("python-with-packages"))
+    _write_exec(
+        python,
+        f'''#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
+  exec "$0-with-packages" "$@"
+fi
+PYTHONPATH="{packages}:{REPO_ROOT / 'laptop'}" exec "{sys.executable}" -S "$@"
+''',
+    )
+    (_venv(h) / "old-environment").touch()
+
+
+def _keep_receiver_dependency_unavailable(h: InstallerHarness) -> None:
+    with (h.python_dir / "sitecustomize.py").open("a", encoding="utf-8") as custom:
+        custom.write(
+            "original_import = builtins.__import__\n"
+            "def import_without_tornado(name, *args, **kwargs):\n"
+            "    if name == 'tornado' or name.startswith('tornado.'):\n"
+            "        raise ModuleNotFoundError(\"No module named 'tornado'\")\n"
+            "    return original_import(name, *args, **kwargs)\n"
+            "builtins.__import__ = import_without_tornado\n"
+        )
+
+
+@pytest.mark.parametrize("uv", [True, False])
+@pytest.mark.parametrize("available", [True, False])
+def test_receiver_dependencies_are_usable_after_environment_repair(
+    tmp_path: Path, uv: bool, available: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h)
+    python = _venv(h) / "bin" / "python"
+    metadata = subprocess.run(
+        [str(python), "-c", "from importlib.metadata import version; print(version('tornado'))"],
+        capture_output=True, text=True, check=True,
+    )
+    assert metadata.stdout.strip() == "6.6.2"
+    assert subprocess.run([str(python), "-c", "import tornado.httpserver"], capture_output=True).returncode != 0
+    if not available:
+        _keep_receiver_dependency_unavailable(h)
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("Receiver version")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert (res.returncode == 0) is available, res.stderr
+    assert (_venv(h) / "old-environment").exists() is (not available)
+    assert not (_venv(h) / ".venv").exists()
+    assert not (_venv(h).parent / ".previous-version").exists()
+    assert (_venv(h).parent / "VERSION").read_text(encoding="utf-8") == ("2\n" if available else "1\n")
+    creations = [c for c in h.calls() if c.startswith(("uv venv ", "python3 -m venv "))]
+    assert len(creations) == 1
+    if available:
+        assert subprocess.run([str(python), "-c", "import voice_for_terminal.server"], capture_output=True).returncode == 0
+    else:
+        assert "could not be loaded in the new Python environment" in res.stderr
+        assert not any(c.startswith("systemctl --user restart ") for c in h.calls())
+
+
+@pytest.mark.parametrize("uv", [True, False])
+def test_first_install_checks_dependencies_once(tmp_path: Path, uv: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    _keep_receiver_dependency_unavailable(h)
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "could not be loaded in the new Python environment" in res.stderr
+    assert "was put back" not in res.stderr
+    assert len([c for c in h.calls() if c.startswith(("uv venv ", "python3 -m venv "))]) == 1
+
+
+def test_ordinary_package_install_keeps_a_usable_environment(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h)
+    uv = h.bin_dir / "uv"
+    uv.rename(h.bin_dir / "uv-install")
+    python = _venv(h) / "bin" / "python"
+    _write_exec(
+        uv,
+        f'''#!/usr/bin/env bash
+"{h.bin_dir / 'uv-install'}" "$@" || exit
+if [[ "$1" == pip ]]; then
+  cp "{python.with_name('python-with-packages')}" "{python}"
+fi
+''',
+    )
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (_venv(h) / "old-environment").exists()
+    assert not any(c.startswith("uv venv ") for c in h.calls())
+
+
 PYTHON_WITHOUT_PIP = f"""#!/usr/bin/env bash
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
   echo "$0: No module named pip" >&2
@@ -1892,6 +2000,52 @@ def test_relative_package_folder_is_read_from_the_folder_the_installer_starts_in
 
     assert res.returncode == 0, res.stderr
     assert seen.read_text(encoding="utf-8") == str(tmp_path / "wheels")
+
+
+@pytest.mark.parametrize(
+    ("name", "separator", "uv"),
+    [("UV_FIND_LINKS", ",", True), ("PIP_FIND_LINKS", " ", False),
+     ("SSL_CERT_DIR", ":", True), ("SSL_CERT_DIR", ":", False)],
+)
+def test_relative_path_lists_keep_the_callers_folders(
+    tmp_path: Path, name: str, separator: str, uv: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    relative = ["first-folder", "second-folder"]
+    if name != "PIP_FIND_LINKS":
+        relative[0] = "first folder"
+    absolute = tmp_path / "absolute-folder"
+    for path in [*(tmp_path / entry for entry in relative), absolute]:
+        path.mkdir()
+    entries = [*relative, str(absolute)]
+    expected = [*(str(tmp_path / entry) for entry in relative), str(absolute)]
+    if name == "SSL_CERT_DIR":
+        entries = ["", *entries, ""]
+        expected = ["", *expected, ""]
+    else:
+        entries.append("https://example.invalid/wheels")
+        expected.append("https://example.invalid/wheels")
+    value = separator.join(entries)
+    if name == "PIP_FIND_LINKS":
+        value = "\t".join(entries[:2]) + "\n" + " ".join(entries[2:])
+    seen = h.state_dir / "path-list"
+    command = h.bin_dir / ("uv" if uv else "python3")
+    base = command.with_name(command.name + "-install")
+    command.rename(base)
+    _write_exec(
+        command,
+        f'''#!/usr/bin/env bash
+printf '%s' "${{{name}}}" > "{seen}"
+exec "{base}" "$@"
+''',
+    )
+
+    res = h.run(cwd=tmp_path, extra_env={name: value})
+
+    assert res.returncode == 0, res.stderr
+    result = seen.read_text(encoding="utf-8")
+    assert (result.split() if name == "PIP_FIND_LINKS" else result.split(separator)) == expected
 
 
 def test_relative_model_cache_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
