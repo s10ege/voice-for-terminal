@@ -1299,9 +1299,9 @@ guide_accessibility() {
   else
     info "Pasting needs Accessibility: macOS only lets a program press Cmd+V for you after you allow it."
   fi
-  info "macOS calls it python3 or python3.12. This is /voice for terminal: a private copy that only it uses. Switch it on once."
   info "Open System Settings > Privacy & Security > Accessibility and switch on this Python (add it with + if it is not listed):"
   info "  $target"
+  info "macOS calls it python3 or python3.12. This is /voice for terminal: a private copy that only it uses. Switch it on once."
   info "Pasting works as soon as it is on; nothing else changes."
   printf '%s\n' "$target" >"$marker"
   if [[ -t 1 ]]; then

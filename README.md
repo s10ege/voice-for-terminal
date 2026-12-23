@@ -312,7 +312,7 @@ On Apple Silicon with macOS 14 or newer, the Receiver uses MLX Whisper with the 
 
 Intel Macs and Apple Silicon Macs with macOS 13 use `faster-whisper` on the processor with the smaller multilingual `small` model, a download of about 0.5 GB. Mixed Turkish and English may be less accurate on the smaller model. Both engines accept `tr` and `en` for a single Dictation. For mixed speech, leave `language = ""` and omit the language header.
 
-No speed has been measured on a real Intel Mac. The installer prints the expected seconds per Dictation. To measure again, or to compare the `base` model from a repository checkout, use native Python 3.12:
+This README has no speed figures for a real Intel Mac. The installer prints the expected seconds per Dictation. To measure again, or to compare the `base` model from a repository checkout, use native Python 3.12:
 
 ```bash
 python3.12 -m venv laptop/.venv
