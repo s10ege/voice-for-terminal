@@ -335,6 +335,9 @@ final class OfflineMicTestController: ObservableObject {
             let url = recorder.stopRecording()
             recordedClipURL = url
             statusMessage = url != nil ? "Auto-stopped after silence. Tap Play to listen." : nil
+        case .interrupted:
+            recordedClipURL = recorder.stopRecording()
+            statusMessage = "Mic test interrupted."
         case .maxDurationReached:
             let url = recorder.stopRecording()
             recordedClipURL = url

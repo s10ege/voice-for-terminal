@@ -166,7 +166,9 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     }
 
     private func pollMeter() {
-        guard let recorder, recorder.isRecording else {
+        guard let recorder else { return }
+        guard recorder.isRecording else {
+            autoStop(.interrupted)
             return
         }
         recorder.updateMeters()
@@ -175,13 +177,17 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
         onMeter?(power, timestamp)
 
         if case .stop(let reason) = silenceDetector.processSample(powerDB: power, at: timestamp) {
-            meterTimer?.invalidate()
-            meterTimer = nil
-            onMeter = nil
-            let callback = onAutoStop
-            onAutoStop = nil
-            callback?(reason)
+            autoStop(reason)
         }
+    }
+
+    private func autoStop(_ reason: SilenceDetector.StopReason) {
+        meterTimer?.invalidate()
+        meterTimer = nil
+        onMeter = nil
+        let callback = onAutoStop
+        onAutoStop = nil
+        callback?(reason)
     }
 
     private func deactivateSession() {

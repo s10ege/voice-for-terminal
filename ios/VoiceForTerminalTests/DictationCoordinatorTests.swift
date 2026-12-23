@@ -1185,6 +1185,19 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testRecorderStoppingOnItsOwnKeepsTheClipWhenSendingFails() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.transport.setDefaultHandler { _ in throw URLError(.notConnectedToInternet) }
+        try await fixture.coordinator.startRecording()
+        fixture.recorder.emitAutoStop(.interrupted)
+        await waitUntil { fixture.liveActivity.finishFailedCount == 1 }
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+        XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
+        XCTAssertTrue(fixture.coordinator.lastStatusMessage?.hasPrefix("Interrupted. ") == true)
+        XCTAssertFalse(fixture.coordinator.isRecording)
+    }
+
+    @MainActor
     func testMediaServicesResetSendsThePartialClipOnce() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         try await fixture.coordinator.startRecording()

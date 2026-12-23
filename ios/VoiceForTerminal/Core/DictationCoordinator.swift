@@ -87,6 +87,7 @@ final class DictationCoordinator: ObservableObject {
     private var savedIdleTimerDisabled: Bool?
     private var uploadTask: Task<String, Error>?
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var resetObserver: NSObjectProtocol?
 
     init(
         settingsStore: SettingsStore = .shared,
@@ -129,9 +130,14 @@ final class DictationCoordinator: ObservableObject {
                 else {
                     return
                 }
-                Task { @MainActor [weak self] in
-                    await self?.stopAndUpload(interrupted: true)
-                }
+                MainActor.assumeIsolated { self?.scheduleInterruptedStop() }
+            }
+            resetObserver = notificationCenter.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleInterruptedStop() }
             }
         }
     }
@@ -139,6 +145,17 @@ final class DictationCoordinator: ObservableObject {
     deinit {
         if let interruptionObserver {
             notificationCenter.removeObserver(interruptionObserver)
+        }
+        if let resetObserver {
+            notificationCenter.removeObserver(resetObserver)
+        }
+    }
+
+    private func scheduleInterruptedStop() {
+        guard let startedAt = currentStartedAt else { return }
+        Task { @MainActor [weak self] in
+            guard self?.currentStartedAt == startedAt else { return }
+            await self?.stopAndUpload(interrupted: true)
         }
     }
 
@@ -243,6 +260,7 @@ final class DictationCoordinator: ObservableObject {
         do {
             _ = try recorder.startRecording { [weak self] reason in
                 Task { @MainActor [weak self] in
+                    guard self?.currentStartedAt == startedAt else { return }
                     await self?.handleAutoStop(reason: reason)
                 }
             }
@@ -273,7 +291,13 @@ final class DictationCoordinator: ObservableObject {
         defer { backgroundTask.end() }
 
         guard let fileURL = recorder.stopRecording() else {
-            await liveActivityManager.endImmediately()
+            if interrupted {
+                let message = "Interrupted. No Clip to send."
+                lastStatusMessage = message
+                await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
+            } else {
+                await liveActivityManager.endImmediately()
+            }
             return
         }
 
@@ -343,7 +367,7 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
-        await stopAndUpload()
+        await stopAndUpload(interrupted: reason == .interrupted)
     }
 
     private func uploadFile(
