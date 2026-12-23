@@ -392,18 +392,18 @@ def test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released
 def test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released(
     identity: tls.TlsIdentity, secure: bool,
 ) -> None:
-    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=0.5) as server:
+    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=2) as server:
         conn = http.client.HTTPConnection("127.0.0.1")
+        started = time.monotonic()
         conn.sock = _socket(identity, server, secure)
         conn.auto_open = 0
-        started = time.monotonic()
         try:
             with pytest.raises((http.client.HTTPException, OSError)):
-                while time.monotonic() - started < 5:
+                while time.monotonic() - started < 8:
                     conn.request("GET", "/health")
                     assert json.loads(conn.getresponse().read()) == {"ok": True}
                     time.sleep(0.05)
-            assert time.monotonic() - started >= 0.4
+            assert time.monotonic() - started >= 1.9
         finally:
             conn.close()
         _wait_for_health(server, identity if secure else None)
@@ -413,10 +413,10 @@ def test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released(
 def test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline(identity: tls.TlsIdentity, secure: bool) -> None:
     class SlowTranscriber(StubTranscriber):
         def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
-            time.sleep(1.2)
+            time.sleep(2.2)
             return super().transcribe(audio_bytes)
 
-    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=1,
+    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=2,
                            transcriber=SlowTranscriber()) as server:
         conn = http.client.HTTPConnection("127.0.0.1")
         conn.sock = _socket(identity, server, secure)
@@ -429,7 +429,7 @@ def test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline(
             conn.putheader("Content-Length", "6")
             conn.endheaders()
             for _ in range(6):
-                time.sleep(0.2)
+                time.sleep(0.4)
                 conn.send(b"a")
             response = conn.getresponse()
             assert (response.status, json.loads(response.read())) == (200, {"text": "merhaba Claude Code"})

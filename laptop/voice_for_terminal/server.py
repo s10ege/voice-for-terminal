@@ -9,6 +9,7 @@ import contextlib
 import hmac
 import logging
 import os
+import re
 import signal
 import socket
 import ssl
@@ -67,8 +68,12 @@ class _LogHandler(logging.StreamHandler):
         # A log that cannot be shortened must not stop the Receiver.
         with contextlib.suppress(AttributeError, OSError, ValueError):
             log_fd = self.stream.fileno()
-            if os.fstat(log_fd).st_size > MAX_LOG_BYTES:
-                self._start_over(log_fd)
+            log = os.fstat(log_fd)
+            if log.st_size > MAX_LOG_BYTES:
+                if log.st_nlink == 0:  # Deleted while in use: there is no file to keep a part of.
+                    os.ftruncate(log_fd, 0)
+                else:
+                    self._start_over(log_fd)
 
     def _start_over(self, log_fd: int) -> None:
         path = self.stream.name
@@ -96,8 +101,11 @@ def _log_request(handler: RequestHandler) -> None:
 
 
 def _shorten(record: logging.LogRecord) -> bool:
-    """Tornado quotes a request it cannot read, so keep only the start of its messages."""
-    record.msg, record.args = record.getMessage()[:200], None
+    """Keep Tornado's reason for refusing a request, not the part of the request it quotes after that."""
+    message = record.getMessage()
+    if message.startswith("Malformed HTTP"):
+        message = re.split("['\"]", message, maxsplit=1)[0].rstrip(": ")
+    record.msg, record.args = message[:200], None
     return True
 
 

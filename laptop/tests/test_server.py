@@ -8,6 +8,7 @@ import http.client
 import io
 import json
 import logging
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -122,10 +123,15 @@ def test_request_log_lines_hold_the_method_status_and_a_short_path(caplog: pytes
             conn.sendall(b"GET /health HTTP/1.1\r\nHost: " + b"\xff" * 60_000 + b"\r\n\r\n")
             assert conn.recv(4096).startswith(b"HTTP/1.1 400")
 
+        with socket.create_connection(addr, timeout=5) as conn:
+            conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer se\x01cret\r\n\r\n")
+            assert conn.recv(4096).startswith(b"HTTP/1.1 400")
+
     lines = [record.getMessage() for record in caplog.records if record.name != "asyncio"]
     assert lines[:4] == ["200 GET /health", "200 GET /health", "404 GET /" + "x" * 99, "401 POST /dictate"]
     assert lines[4:6] == ["404 GET /\\x9b\\xff", "405 xxxxxxxxxxxxxxxx /health"]
-    assert lines[6].startswith("Malformed HTTP message from 127.0.0.1: Invalid Host header")
+    assert lines[6:] == ["Malformed HTTP message from 127.0.0.1: Invalid Host header",
+                         "Malformed HTTP message from 127.0.0.1: Invalid header value"]
     assert max(map(len, lines)) <= 300
 
 
@@ -146,6 +152,19 @@ def test_the_log_file_stays_small_while_the_receiver_runs(
             assert older.stat().st_size <= 2000
     kept = (older.read_text(encoding="utf-8") + log_file.read_text(encoding="utf-8")).splitlines()
     assert kept[-150:] == [f"line {number}" for number in range(350, 500)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows does not delete an open file")
+def test_a_deleted_log_file_stays_small_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "MAX_LOG_BYTES", 2000)
+    log_file = tmp_path / "receiver.log"
+    with open(log_file, "a", encoding="utf-8", buffering=1) as stream:
+        log_file.unlink()
+        handler = server_module._LogHandler(stream)
+        for number in range(500):
+            handler.handle(logging.makeLogRecord({"msg": f"line {number}"}))
+        assert os.fstat(stream.fileno()).st_size <= 2000
+    assert not (tmp_path / "receiver.log.1").exists()
 
 
 @pytest.mark.parametrize("stream", [None, io.StringIO()], ids=["no-stream", "not-a-file"])
