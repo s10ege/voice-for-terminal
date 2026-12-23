@@ -212,6 +212,8 @@ final class SettingsStore: @unchecked Sendable {
             value: token,
             wasAnswered: !token.isEmpty && userDefaults.bool(forKey: Keys.receiverAnswered)
         ) { [self] in
+            // A new Pairing can be saved while the answer is on its way.
+            guard loadToken() == token else { return }
             userDefaults.set(true, forKey: Keys.receiverAnswered)
         }
     }
@@ -219,6 +221,7 @@ final class SettingsStore: @unchecked Sendable {
     /// A saved token is a new Pairing: its Receiver has not answered yet.
     func saveToken(_ token: String) throws {
         try tokenStore.saveToken(token)
+        userDefaults.removeObject(forKey: Keys.receiverAnswered)
     }
 
     /// A scanned code supplies its own route. A manual edit must invalidate the old one.
