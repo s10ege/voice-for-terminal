@@ -12,8 +12,41 @@ final class SetupFlowUITests: XCTestCase {
         add(attachment)
     }
 
+    private func checkTailscaleShare(in app: XCUIApplication) {
+        let sheet = app.otherElements["ActivityListView"]
+        // The first share sheet on a cold Simulator can stall the app for longer than 5 seconds.
+        XCTAssertTrue(sheet.waitForExistence(timeout: 30), "Tailscale Share did not open")
+        let caption = sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: 5), "Tailscale Share caption did not appear")
+        XCTAssertEqual(
+            caption.label,
+            "tailscale serve --bg http://127.0.0.1:8765"
+        )
+        let copyAction = sheet.cells["Copy"]
+        XCTAssertTrue(copyAction.waitForExistence(timeout: 5), "Tailscale Share Copy action did not appear")
+        copyAction.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), "Tailscale Share did not dismiss")
+    }
+
+    // A row peeking past a screen edge is already hittable, but tapping that sliver can hit the
+    // home indicator or navigation bar instead, so both helpers scroll until the row is clear of them.
+    private func scrollUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
+        let homeIndicatorHeight: CGFloat = 34
+        let bottom = app.frame.maxY - homeIndicatorHeight
+        for _ in 0..<maxSwipes where !(element.isHittable && element.frame.maxY <= bottom) {
+            app.swipeUp()
+        }
+    }
+
+    private func scrollUpUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
+        let top = app.navigationBars.firstMatch.frame.maxY
+        for _ in 0..<maxSwipes where !(element.isHittable && element.frame.minY >= top) {
+            app.swipeDown()
+        }
+    }
+
     @MainActor
-    func testUnpairedLaunchShowsInstallCommandThenPairingAndSkipReachesSettings() throws {
+    func testUnpairedLaunchWalksThroughInstallAndBothConnectionChoicesThenSkipReachesSettings() throws {
         let app = XCUIApplication()
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
         app.launch()
@@ -21,12 +54,11 @@ final class SetupFlowUITests: XCTestCase {
         let command = app.staticTexts["installCommandText"]
         XCTAssertTrue(command.waitForExistence(timeout: 15), "Install command step did not open at launch")
         XCTAssertTrue(command.label.contains("install.sh"), "Expected the macOS command first, got: \(command.label)")
-        attachScreenshot("1-install-macos")
+        attachScreenshot("1-setup-step1-install-macos")
 
         let systems = app.segmentedControls["computerSystemPicker"]
         systems.buttons["Windows"].tap()
         XCTAssertTrue(command.label.contains("install.ps1"), "Expected the Windows command, got: \(command.label)")
-        attachScreenshot("2-install-windows")
 
         systems.buttons["Linux"].tap()
         XCTAssertTrue(command.label.contains("install.sh"), "Expected the Linux command, got: \(command.label)")
@@ -34,22 +66,75 @@ final class SetupFlowUITests: XCTestCase {
 
         app.buttons["copyInstallCommandButton"].tap()
         XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: 5), "Copy did not confirm")
-        attachScreenshot("3-install-linux-copied")
 
         app.buttons["setupFlowNextButton"].tap()
-        XCTAssertTrue(app.buttons["setupFlowScanButton"].waitForExistence(timeout: 5), "Pairing step did not open")
-        attachScreenshot("4-pairing-step")
+
+        let sameWiFiButton = app.buttons["connectionModeSameWiFiButton"]
+        let anywhereButton = app.buttons["connectionModeAnywhereButton"]
+        XCTAssertTrue(sameWiFiButton.waitForExistence(timeout: 5), "Same Wi-Fi choice did not appear")
+        XCTAssertTrue(anywhereButton.exists, "Anywhere (needs Tailscale) choice did not appear")
+        XCTAssertTrue(sameWiFiButton.isSelected, "Same Wi-Fi should be preselected")
+        XCTAssertFalse(anywhereButton.isSelected, "Anywhere should not be preselected")
+        XCTAssertTrue(app.staticTexts["sameWiFiStep1"].waitForExistence(timeout: 5), "Same Wi-Fi steps did not appear")
+        XCTAssertFalse(app.staticTexts["tailscaleStep1"].exists, "Tailscale steps should stay hidden for Same Wi-Fi")
+        let scanButton = app.buttons["setupFlowScanButton"]
+        scrollUntilVisible(scanButton, in: app, maxSwipes: 3)
+        XCTAssertTrue(scanButton.exists, "Scan Pairing Code button did not appear")
+        scrollUpUntilVisible(sameWiFiButton, in: app, maxSwipes: 3)
+        attachScreenshot("2-setup-step2-same-wifi")
+
+        anywhereButton.tap()
+        let tailscaleStep1 = app.staticTexts["tailscaleStep1"]
+        XCTAssertTrue(tailscaleStep1.waitForExistence(timeout: 5), "Tailscale walkthrough did not appear")
+        XCTAssertTrue(anywhereButton.isSelected, "Anywhere choice did not become selected")
+        XCTAssertFalse(app.staticTexts["sameWiFiStep1"].exists, "Same Wi-Fi steps should be replaced by Tailscale walkthrough")
+        attachScreenshot("3-setup-step2-anywhere-linux-top")
+
+        let tailscaleStep3 = app.staticTexts["tailscaleStep3"]
+        scrollUntilVisible(tailscaleStep3, in: app, maxSwipes: 4)
+        XCTAssertTrue(tailscaleStep3.exists, "Tailscale step 3 did not appear")
+        XCTAssertTrue(tailscaleStep3.label.contains("install command"), "Expected installer rerun step, got: \(tailscaleStep3.label)")
+        let tailscaleStep4 = app.staticTexts["tailscaleStep4"]
+        scrollUntilVisible(tailscaleStep4, in: app, maxSwipes: 4)
+        XCTAssertTrue(tailscaleStep4.exists, "Tailscale step 4 did not appear")
+        scrollUntilVisible(scanButton, in: app, maxSwipes: 4)
+        XCTAssertTrue(scanButton.exists, "Scan Pairing Code button missing under Tailscale walkthrough")
+        attachScreenshot("4-setup-step2-anywhere-linux-bottom")
+
+        let backButton = app.buttons["setupFlowBackButton"]
+        scrollUntilVisible(backButton, in: app, maxSwipes: 4)
+        backButton.tap()
+        XCTAssertTrue(systems.waitForExistence(timeout: 5), "Did not return to Step 1")
+        systems.buttons["Windows"].tap()
+        app.buttons["setupFlowNextButton"].tap()
+        scrollUntilVisible(tailscaleStep3, in: app, maxSwipes: 4)
+        let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
+        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 4)
+        XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
+        let copyTailscaleCommand = app.buttons["copyTailscaleCommandButton"]
+        scrollUntilVisible(copyTailscaleCommand, in: app)
+        copyTailscaleCommand.tap()
+        XCTAssertTrue(copyTailscaleCommand.label.contains("Copied"), "Tailscale Copy did not confirm")
+        let shareTailscaleCommand = app.buttons["shareTailscaleCommandButton"]
+        scrollUntilVisible(shareTailscaleCommand, in: app)
+        XCTAssertTrue(shareTailscaleCommand.isHittable, "Tailscale Share button is missing")
+        XCTAssertFalse(
+            tailscaleStep3.label.localizedCaseInsensitiveContains("administrator"),
+            "Windows proxy target does not require administrator, got: \(tailscaleStep3.label)"
+        )
+        attachScreenshot("5-setup-step2-anywhere-windows-copy-share")
+        shareTailscaleCommand.tap()
+        checkTailscaleShare(in: app)
 
         app.buttons["setupFlowSkipButton"].tap()
         XCTAssertTrue(
             app.buttons["scanPairingCodeButton"].waitForExistence(timeout: 5),
             "Skip did not reach Settings"
         )
-        attachScreenshot("5-settings-after-skip")
     }
 
     @MainActor
-    func testSetupGuideShowsInstallCommandBeforePairing() throws {
+    func testSetupGuideShowsBothConnectionChoicesAndTailscaleWalkthrough() throws {
         let app = XCUIApplication()
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
         app.launch()
@@ -58,13 +143,53 @@ final class SetupFlowUITests: XCTestCase {
         app.buttons["setupFlowSkipButton"].tap()
 
         let link = app.descendants(matching: .any)["setupGuideLink"]
-        for _ in 0..<8 where !link.isHittable {
-            app.swipeUp()
-        }
+        scrollUntilVisible(link, in: app)
         XCTAssertTrue(link.waitForExistence(timeout: 5), "Setup Guide link not found")
         link.tap()
 
         XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 5))
-        attachScreenshot("6-setup-guide")
+        let sameWiFiButton = app.buttons["connectionModeSameWiFiButton"]
+        scrollUntilVisible(sameWiFiButton, in: app)
+        XCTAssertTrue(sameWiFiButton.isSelected, "Setup Guide should preselect Same Wi-Fi")
+        let sameWiFiStep1 = app.staticTexts["sameWiFiStep1"]
+        scrollUntilVisible(sameWiFiStep1, in: app)
+        XCTAssertTrue(sameWiFiStep1.exists, "Setup Guide should show Same Wi-Fi steps by default")
+        XCTAssertFalse(app.staticTexts["tailscaleStep1"].exists, "Tailscale steps should be hidden until Anywhere is chosen")
+        attachScreenshot("6-setup-guide-same-wifi")
+
+        let anywhereButton = app.buttons["connectionModeAnywhereButton"]
+        scrollUpUntilVisible(anywhereButton, in: app)
+        anywhereButton.tap()
+        let tailscaleStep1 = app.staticTexts["tailscaleStep1"]
+        scrollUntilVisible(tailscaleStep1, in: app)
+        XCTAssertTrue(tailscaleStep1.waitForExistence(timeout: 5), "Setup Guide did not show Tailscale walkthrough")
+        attachScreenshot("7-setup-guide-anywhere")
+
+        let systems = app.segmentedControls["computerSystemPicker"]
+        scrollUpUntilVisible(systems, in: app)
+        systems.buttons["Windows"].tap()
+        let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
+        scrollUntilVisible(tailscaleCommand, in: app)
+        XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
+        let copyTailscaleCommand = app.buttons["copyTailscaleCommandButton"]
+        scrollUntilVisible(copyTailscaleCommand, in: app)
+        copyTailscaleCommand.tap()
+        XCTAssertTrue(copyTailscaleCommand.label.contains("Copied"), "Setup Guide Tailscale Copy did not confirm")
+        let shareTailscaleCommand = app.buttons["shareTailscaleCommandButton"]
+        scrollUntilVisible(shareTailscaleCommand, in: app)
+        XCTAssertTrue(shareTailscaleCommand.isHittable, "Setup Guide Tailscale Share button is missing")
+        attachScreenshot("8-setup-guide-anywhere-windows-copy-share")
+        shareTailscaleCommand.tap()
+        checkTailscaleShare(in: app)
+
+        scrollUpUntilVisible(systems, in: app)
+        systems.buttons["macOS"].tap()
+        scrollUntilVisible(app.staticTexts["tailscaleStep3"], in: app)
+        XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "macOS should use the installer rerun step")
+        scrollUpUntilVisible(systems, in: app)
+        systems.buttons["Windows"].tap()
+        scrollUntilVisible(sameWiFiButton, in: app)
+        sameWiFiButton.tap()
+        XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "Same Wi-Fi should hide the Tailscale command")
     }
 }
