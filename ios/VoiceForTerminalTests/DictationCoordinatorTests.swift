@@ -1305,18 +1305,39 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testBackgroundRefusalExplainsInAppFallbackWithoutShowingSystemText() async {
+    func testBackgroundRefusalPointsToTheAppOnlyWhenTheStartCameFromOutsideIt() async {
+        for code in [AVAudioSession.ErrorCode.cannotInterruptOthers, .cannotStartRecording] {
+            for fromIntent in [true, false] {
+                let fixture = makeFixture(initialIdleTimerDisabled: false)
+                fixture.recorder.startError = NSError(domain: NSOSStatusErrorDomain, code: Int(code.rawValue))
+                if fromIntent {
+                    try? await fixture.coordinator.toggleDictation()
+                } else {
+                    await fixture.coordinator.startDictationFromApp()
+                }
+                XCTAssertEqual(
+                    fixture.coordinator.dictationErrorMessage,
+                    fromIntent
+                        ? "iOS did not allow the microphone from the Lock Screen. Open the app and start there."
+                        : "Unable to start microphone recording."
+                )
+                XCTAssertEqual(
+                    fixture.coordinator.microphoneStartErrorCode.map { "\($0)" },
+                    "AVAudioSession \(code.rawValue)"
+                )
+                XCTAssertEqual(fixture.liveActivity.lastFailedMessage, fixture.coordinator.dictationErrorMessage)
+                XCTAssertEqual(fixture.liveActivity.finishFailedCount, 1)
+            }
+        }
+    }
+
+    @MainActor
+    func testARecorderThatDoesNotStartAlsoHasACode() async {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
-        fixture.recorder.startError = NSError(
-            domain: NSOSStatusErrorDomain,
-            code: Int(AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue)
-        )
+        fixture.recorder.startError = AudioRecorderError.failedToStart
         await fixture.coordinator.startDictationFromApp()
-        XCTAssertEqual(fixture.coordinator.dictationErrorMessage,
-                       "iOS did not allow the microphone from the Lock Screen. Open the app and start there.")
-        XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode, 560557684)
-        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, fixture.coordinator.dictationErrorMessage)
-        XCTAssertEqual(fixture.liveActivity.finishFailedCount, 1)
+        XCTAssertEqual(fixture.coordinator.dictationErrorMessage, "Unable to start microphone recording.")
+        XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode.map { "\($0)" }, "AVAudioRecorder")
     }
 
     @MainActor
@@ -1361,10 +1382,10 @@ final class DictationCoordinatorTests: XCTestCase {
             }
             XCTAssertEqual(session.categories, [caller == "intent" ? .playAndRecord : .record], caller)
             XCTAssertEqual(session.modes, [.default], caller)
-            XCTAssertEqual(session.categoryOptions, [caller == "intent" ? .mixWithOthers : []], caller)
+            XCTAssertEqual(session.categoryOptions, [caller == "intent" ? [.mixWithOthers, .allowBluetoothA2DP] : []], caller)
             XCTAssertEqual(session.activations, [true], caller)
             XCTAssertEqual(session.activationOptions, [[]], caller)
-            XCTAssertEqual(session.inputRequests, caller == "intent" ? 1 : 0, caller)
+            XCTAssertEqual(session.inputRequests, 0, caller)
             XCTAssertEqual(capture.startCount, 1, caller)
             XCTAssertTrue(capture.isMeteringEnabled, caller)
             XCTAssertEqual(settings as NSDictionary, AudioRecorder.recordingSettings as NSDictionary, caller)
@@ -1377,9 +1398,9 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testIntentInputSelectionFailureDeactivatesBeforeReportingAndDoesNotRetry() async {
+    func testRefusedIntentStartDeactivatesBeforeReportingAndDoesNotRetry() async {
         let session = RecordingTestSession()
-        session.failure = .input
+        session.failure = .activation
         let capture = RecordingTestCapture()
         let recorder = AudioRecorder(recordingsDirectory: tempDir, session: session, makeRecorder: { _, _ in capture })
         defer { recorder.cancelRecording() }
@@ -1397,15 +1418,15 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         do {
             try await coordinator.toggleDictation()
-            XCTFail("Expected input selection to fail")
+            XCTFail("Expected the activation to fail")
         } catch {
             XCTAssertEqual(error.localizedDescription,
                            "iOS did not allow the microphone from the Lock Screen. Open the app and start there.")
         }
         XCTAssertFalse(coordinator.isRecording)
-        XCTAssertEqual(session.inputRequests, 1)
+        XCTAssertEqual(session.activations.filter { $0 }.count, 1)
         XCTAssertEqual(capture.startCount, 0)
-        XCTAssertEqual(coordinator.microphoneStartErrorCode, 560557684)
+        XCTAssertEqual(coordinator.microphoneStartErrorCode.map { "\($0)" }, "AVAudioSession 560557684")
         XCTAssertFalse(activity.lastFailedMessage?.contains("560557684") ?? true)
     }
 
@@ -1425,7 +1446,7 @@ final class DictationCoordinatorTests: XCTestCase {
                 } else {
                     await fixture.coordinator.startDictationFromApp()
                 }
-                XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode, Int(code.rawValue))
+                XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode.map { "\($0)" }, "AVAudioSession \(code.rawValue)")
                 XCTAssertFalse(fixture.liveActivity.lastFailedMessage?.contains("Code:") ?? true)
                 XCTAssertFalse(fixture.liveActivity.lastFailedMessage?.contains(String(code.rawValue)) ?? true)
                 XCTAssertEqual(fixture.recorder.startCount, 1)
