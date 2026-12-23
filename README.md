@@ -193,11 +193,11 @@ On Apple Silicon with macOS 14 or newer, the Receiver automatically loads MLX Wh
 
 Intel Macs and Apple Silicon Macs running macOS 13 use `faster-whisper` on the CPU with the smaller multilingual `small` model. Mixed Turkish and English may be less accurate on the smaller model. Both engines accept `tr` and `en` for a single Dictation. For mixed speech, leave `language = ""` and omit the language header.
 
-This is a personal project. Testing on older and Intel Macs is limited to the maintainer's own hardware, and speed may vary. Python 3.12 wheels resolve for Intel macOS 13. A native Intel run is still pending. Run the check from the repository root with native Python 3.12.
+This is a personal project. Testing on older and Intel Macs is limited to the maintainer's own hardware, and speed may vary. On macOS, the installer only picks package versions that come ready-made and never builds one from source, so Intel Macs and macOS 13 may get older versions of some packages. A complete set exists for both (checked with uv's resolver in December 2026). A run on a real Intel Mac is still pending. Run the check from the repository root with native Python 3.12.
 
 ```bash
 python3.12 -m venv laptop/.venv
-laptop/.venv/bin/python -m pip install ./laptop
+laptop/.venv/bin/python -m pip install --only-binary :all: ./laptop
 laptop/.venv/bin/voice-for-terminal-speed --config /dev/null
 ```
 
