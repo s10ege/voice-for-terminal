@@ -841,11 +841,20 @@ print(verdict)
     # Settings for the programs started below, put back afterwards because the session may be the user's own.
     $settings = @{
         PYTHONUTF8                 = '1'  # Lets the QR code print when the output goes to a file.
+        PYTHONSAFEPATH             = '1'  # Python loads only installed modules, so any folder works the same.
         UV_PYTHON_INSTALL_DIR      = $PythonDir
         UV_PYTHON_INSTALL_REGISTRY = '0'
         UV_CACHE_DIR               = Join-Path $AppDir 'uv-cache'
         UV_NO_CONFIG               = '1'
     }
+    # The programs run in the user's own folder, so relative paths from the caller's folder become full ones.
+    foreach ($name in 'HF_HOME', 'SSL_CERT_FILE', 'SSL_CERT_DIR') {
+        $path = [Environment]::GetEnvironmentVariable($name)
+        if ($path -and -not [IO.Path]::IsPathRooted($path)) {
+            $settings[$name] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+        }
+    }
+    Push-Location -LiteralPath $env:USERPROFILE
     $previous = @{}
     foreach ($name in $settings.Keys) {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -862,5 +871,6 @@ print(verdict)
         foreach ($name in $previous.Keys) {
             [Environment]::SetEnvironmentVariable($name, $previous[$name])
         }
+        Pop-Location -ErrorAction SilentlyContinue  # An uninstall may have removed the caller's folder.
     }
 }

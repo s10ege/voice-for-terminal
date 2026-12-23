@@ -207,3 +207,41 @@ def test_every_way_windows_names_the_current_account_counts_as_the_same(installe
     installer.run()
 
     assert installer.steps() == ["download"]
+
+
+# --- The folder of the caller's window ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("flags", ["", "-Uninstall"])
+@pytest.mark.parametrize("ending", ["", "throw 'end of the test'"], ids=["success", "error"])
+def test_the_installer_works_the_same_from_any_folder(installer: Installer, flags: str, ending: str) -> None:
+    folder = installer.folder / "some project"
+    folder.mkdir()
+    report = installer.folder / "python.txt"
+    code = (
+        "import os, sys; lines = [os.getcwd(), os.environ['HF_HOME'], *sys.path]; "
+        "open(sys.argv[1], 'w', encoding='utf-8').write('\\n'.join(lines))"
+    )
+    installer.env.pop("PYTHONSAFEPATH", None)
+    installer.env["HF_HOME"] = "my models"
+    installer.replace(
+        f"function Test-Python {{ & {quote(sys.executable)} -c {quote(code)} {quote(report)}; {ending} }}\n"
+        "function Install-Receiver { Test-Python }\nfunction Uninstall-Receiver { Test-Python }"
+    )
+
+    result = installer.run(
+        f"try {{ & {quote(installer.script)} {flags} }} catch {{ Write-Host \"failed: $_\" }}; "
+        "Write-Host \"after: $PWD [$env:PYTHONSAFEPATH] [$env:HF_HOME]\"",
+        cwd=folder,
+    )
+
+    working_folder, models, *search_path = report.read_text(encoding="utf-8").split("\n")
+    assert Path(working_folder).samefile(installer.profile)
+    assert Path(models).is_absolute() and Path(models).parent.samefile(folder)
+    assert "" not in search_path
+    assert not any(Path(entry).samefile(folder) for entry in search_path if Path(entry).exists())
+    assert ("failed: end of the test" in result.stdout) == bool(ending)
+    (after,) = (line for line in result.stdout.splitlines() if line.startswith("after: "))
+    place, settings = after.removeprefix("after: ").split(" [", 1)
+    assert Path(place).samefile(folder)
+    assert settings == "] [my models]"
