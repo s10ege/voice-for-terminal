@@ -38,6 +38,11 @@ enum ComputerSystem: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Shown wherever the app asks for the pairing code. The installer puts voice-qr on every computer system.
+enum PairingCodeHint {
+    static let showAgain = "To show the code again, type voice-qr on your computer."
+}
+
 /// One numbered instruction shown in the setup flow and Setup Guide.
 struct SetupStepItem: Equatable, Identifiable, Sendable {
     let number: Int

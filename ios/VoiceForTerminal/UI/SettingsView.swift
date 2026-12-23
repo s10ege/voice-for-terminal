@@ -115,7 +115,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Receiver")
                 } footer: {
-                    Text("Scan the pairing code your Receiver shows while your iPhone and computer are on the same Wi-Fi. Tailscale is optional: enter your Tailscale HTTPS URL from `tailscale serve` to also dictate away from that Wi-Fi. The token is stored in the iOS Keychain so dictation works while locked.")
+                    Text("Scan the pairing code your Receiver shows while your iPhone and computer are on the same Wi-Fi. \(PairingCodeHint.showAgain) Tailscale is optional: enter your Tailscale HTTPS URL from `tailscale serve` to also dictate away from that Wi-Fi. The token is stored in the iOS Keychain so dictation works while locked.")
                 }
 
                 Section {

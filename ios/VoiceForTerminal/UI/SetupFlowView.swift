@@ -29,7 +29,7 @@ struct InstallCommandSection: View {
         } header: {
             Label("Install the Receiver on Your Computer", systemImage: "desktopcomputer")
         } footer: {
-            Text("\(system.installHint) When it finishes, it shows the Pairing QR code. Run it again anytime to show the code again.")
+            Text("\(system.installHint) When it finishes, it shows the Pairing QR code. \(PairingCodeHint.showAgain)")
         }
     }
 }
@@ -252,7 +252,7 @@ struct SetupFlowView: View {
 
             ConnectionStatusLabel(status: pairingStatus, identifier: "setupFlowPairingStatus")
         } footer: {
-            Text("Closed the QR code? Run the install command on your computer again to show it.")
+            Text(PairingCodeHint.showAgain)
         }
 
         Section {
