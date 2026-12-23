@@ -176,4 +176,21 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertEqual(state.connectionMode, .anywhere)
         XCTAssertEqual(state.computerSystem, .windows)
     }
+
+    func testComputerSystemIsSharedByInstallCommandAndTailscaleSteps() {
+        var state = SetupFlowState()
+        state.computerSystem = .linux
+        state.connectionMode = .anywhere
+        state.advanceToPair()
+        XCTAssertEqual(state.computerSystem, .linux)
+
+        state.computerSystem = .windows
+        XCTAssertEqual(
+            state.connectionMode.steps(for: state.computerSystem).compactMap(\.command),
+            ["tailscale serve --bg http://127.0.0.1:8765"]
+        )
+
+        state.returnToInstall()
+        XCTAssertTrue(state.computerSystem.installCommand.contains("install.ps1"))
+    }
 }

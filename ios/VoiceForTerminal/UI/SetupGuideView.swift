@@ -12,7 +12,7 @@ struct SetupGuideView: View {
 
             ConnectionWalkthroughSection(
                 mode: connectionMode,
-                system: computerSystem
+                system: $computerSystem
             )
 
             Section {

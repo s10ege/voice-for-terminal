@@ -61,6 +61,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#94](https://github.com/s10ege/voice-for-terminal/pull/94). The scroll helpers continue until the row is clear of the home indicator or navigation bar, and the share sheet gets 30 seconds to open.
 - Stops it: `scrollUntilVisible`, `scrollUpUntilVisible` and `checkTailscaleShare` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`.
 
+## iOS UI tests scrolled past a row
+- Went wrong: the Setup Guide UI test passed on some CI runs and failed on others because it could not find a row, such as the computer choice above the Tailscale steps.
+- Cause: a default `swipeUp()` moves the list almost a full screen, so a small row can jump from below the screen to above its visible part, and scrolling on only moves it further away.
+- Fix: [#95](https://github.com/s10ege/voice-for-terminal/issues/95). The scroll helpers swipe with `.slow`, which moves the list by clearly less than a screen.
+- Stops it: `scrollUntilVisible` and `scrollUpUntilVisible` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`.
+
 ## macOS installer prompt tests stalled at process exit
 - Went wrong: the macOS CI job ran into its 30-minute limit on a test that answers the `install.sh` shortcut prompt.
 - Cause: the test pseudo-terminal echoed the typed input and nobody read it; [macOS waits for that output to drain](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_exit.c) when a session leader exits, even after SIGKILL.

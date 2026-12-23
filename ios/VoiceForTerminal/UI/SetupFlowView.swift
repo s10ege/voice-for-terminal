@@ -1,18 +1,28 @@
 import SwiftUI
 
+/// Chooses the computer system the install command and Tailscale steps are for.
+struct ComputerSystemPicker: View {
+    @Binding var system: ComputerSystem
+    let identifier: String
+
+    var body: some View {
+        Picker("Computer", selection: $system) {
+            ForEach(ComputerSystem.allCases) { system in
+                Text(system.displayName).tag(system)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 /// Shows the one-line install command for the chosen computer system, with Copy and Share.
 struct InstallCommandSection: View {
     @Binding var system: ComputerSystem
 
     var body: some View {
         Section {
-            Picker("Computer", selection: $system) {
-                ForEach(ComputerSystem.allCases) { system in
-                    Text(system.displayName).tag(system)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("computerSystemPicker")
+            ComputerSystemPicker(system: $system, identifier: "computerSystemPicker")
 
             SetupCommandRows(command: system.installCommand, identifierPrefix: "install")
                 .id(system)
@@ -94,12 +104,17 @@ struct ConnectionModeSection: View {
 }
 
 /// Displays the numbered Pairing or Tailscale steps for the selected connection mode and computer system.
+/// Only the Tailscale steps depend on the computer system, so only they show its picker.
 struct ConnectionWalkthroughSection: View {
     let mode: SetupConnectionMode
-    let system: ComputerSystem
+    @Binding var system: ComputerSystem
 
     var body: some View {
         Section {
+            if mode == .anywhere {
+                ComputerSystemPicker(system: $system, identifier: "tailscaleComputerSystemPicker")
+            }
+
             ForEach(mode.steps(for: system)) { item in
                 GuideStepRow(
                     number: item.number,
@@ -210,7 +225,7 @@ struct SetupFlowView: View {
 
         ConnectionWalkthroughSection(
             mode: flowState.connectionMode,
-            system: flowState.computerSystem
+            system: $flowState.computerSystem
         )
 
         Section {
