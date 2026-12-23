@@ -479,7 +479,10 @@ sync_repository() {
 
   info "Cloning /voice for terminal into $install_dir..."
   mkdir -p "$(dirname "$install_dir")"
-  git clone "$repo_url" "$install_dir" </dev/null
+  # It gets its name only when it is complete, so what a killed run left is never taken for an install.
+  rm -rf "$install_dir.download"
+  git clone "$repo_url" "$install_dir.download" </dev/null
+  mv "$install_dir.download" "$install_dir"
 }
 
 install_python_package() {
@@ -489,6 +492,7 @@ install_python_package() {
   local use_uv=0
   local install_spec=""
   local venv_created=0
+  local failure="Could not install the Receiver's packages. Check the output above and re-run."
 
   if command -v uv >/dev/null 2>&1; then
     use_uv=1
@@ -502,7 +506,8 @@ install_python_package() {
     venv_created=1
     info "Creating Python virtualenv in $venv_dir..."
     if [[ "$use_uv" -eq 1 ]]; then
-      uv venv --python 3.12 "$venv_dir" </dev/null
+      # Some systems, such as Fedora, tell uv not to download a Python by itself.
+      UV_PYTHON_DOWNLOADS="${UV_PYTHON_DOWNLOADS:-automatic}" uv venv --python 3.12 "$venv_dir" </dev/null
     else
       if ! python3 -m venv "$venv_dir" </dev/null; then
         die "Failed to create virtualenv with python3 -m venv. Install your distro's python3-venv package or install uv (https://docs.astral.sh/uv/)."
@@ -524,10 +529,9 @@ install_python_package() {
     set -- uv pip install --python "$venv_python" -e "$install_spec"
   else
     set -- "$venv_python" -m pip install -e "$install_spec"
+    failure="Could not install the Receiver's packages. If pip says above that it found no matching version, some package is not ready for this computer's $("$venv_python" --version </dev/null) yet: install uv (https://docs.astral.sh/uv/), which gets Python 3.12 for the Receiver, and re-run. Otherwise check your connection and re-run."
   fi
-  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package \
-    "Could not install the Receiver's packages. Check the output above and re-run." \
-    "$@"
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package "$failure" "$@"
 }
 
 ensure_config() {
@@ -1849,6 +1853,7 @@ run_uninstall() {
   remove_tailscale_serve_route "$install_dir" "$config_file"
 
   remove_or_keep_dir 1 "$install_dir" "the Receiver, its private Python and its virtualenv"
+  rm -rf "$install_dir.download"
   remove_or_keep_dir "$purge" "$config_dir" "config, certificate and bearer token"
   if [[ "$os_name" == "Darwin" ]]; then
     remove_or_keep_dir "$purge" "$HOME/Library/Caches/voice-for-terminal" "the Receiver's own speech model cache"

@@ -1618,6 +1618,50 @@ def test_update_after_a_killed_one_still_knows_the_version_from_before(tmp_path:
     assert (install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
 
 
+@pytest.mark.parametrize("git_writes_files", [False, True])
+def test_install_after_a_first_one_killed_while_git_downloads(tmp_path: Path, git_writes_files: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    kill = _write_exec(h.state_dir / "kill", "#!/usr/bin/env bash\nkill -KILL 0\n")
+    # Git runs the first one before it has a version, and the second one for each file it writes.
+    settings = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.sshCommand", "GIT_CONFIG_VALUE_0": str(kill),
+                "VOICE_FOR_TERMINAL_REPO_URL": "ssh://example-host/repo"}
+    if git_writes_files:
+        (h.origin / ".gitattributes").write_text("VERSION filter=slow\n", encoding="utf-8")
+        h.commit_to_origin("attributes")
+        settings = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "filter.slow.smudge", "GIT_CONFIG_VALUE_0": str(kill)}
+    assert h.run(extra_env=settings).returncode == -signal.SIGKILL
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    assert list(install_dir.parent.iterdir()) != []
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "1\n"
+    assert list(install_dir.parent.iterdir()) == [install_dir]
+
+
+def test_uv_may_download_python_when_the_system_settings_forbid_it(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    uv = h.bin_dir / "uv"
+    uv.write_text(uv.read_text(encoding="utf-8").replace(
+        "  venv)\n", '  venv)\n    [[ "${UV_PYTHON_DOWNLOADS:-manual}" == automatic ]] || exit 2\n', 1), encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+
+
+def test_without_uv_failed_packages_name_the_python_and_the_way_out(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert f"not ready for this computer's Python {sys.version.split()[0]} yet: install uv" in res.stderr
+
+
 def test_update_interrupted_while_git_writes_files_leaves_no_mix(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     (h.origin / ".gitattributes").write_text("VERSION filter=slow\n", encoding="utf-8")
