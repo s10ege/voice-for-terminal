@@ -6,7 +6,7 @@ Dictate from a locked iPhone directly into the focused window on your computer, 
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
 A Dictation started in the app keeps the screen awake while you speak and restores the previous Auto-Lock behavior when it ends. If you lock the iPhone or switch apps mid-Dictation, it continues in the background.
 
@@ -61,12 +61,12 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 - Background APNs pushes cannot activate a recording `AVAudioSession` (`cannotStartRecording` / `cannotInterruptOthers`).
 - Push notifications never auto-expand into a text input box or trigger Shortcuts automatically.
-- Interactive buttons on Lock Screen Live Activities are disabled until Face ID / passcode unlock.
+- Buttons in Live Activities and Lock Screen widgets [work only after Face ID or the passcode](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities).
 
 /voice for terminal works *within* iOS's documented lock-screen capabilities instead of fighting them:
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
-2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
+2. **One-press flow with silence auto-stop:** Recording stops automatically after ~10 seconds of silence, without a tap (or on a second press or **Stop** in the Live Activity, for which iOS may ask for Face ID or the passcode; up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
 3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the Receiver's global shortcut on macOS and Windows can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local Whisper + automatic paste:** The Receiver makes the Transcript on your computer with Whisper (`large-v3-turbo` on an NVIDIA GPU or on Apple Silicon with macOS 14+, `small` on the processor) and pastes it as UTF-8 text:
    - **Windows:** `Ctrl+V`, or `Shift+Insert` for terminals that need it.

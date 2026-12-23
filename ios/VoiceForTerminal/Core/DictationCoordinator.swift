@@ -69,7 +69,10 @@ final class DictationCoordinator: ObservableObject {
                 client: DictationClient(
                     dictateTimeout: debugConfig.requestTimeout
                 ),
-                recorder: SampleClipAudioRecorder(clipURL: debugConfig.sampleClipURL)
+                recorder: SampleClipAudioRecorder(
+                    clipURL: debugConfig.sampleClipURL,
+                    autoStopDelay: debugConfig.autoStopDelay
+                )
             )
         }
         #endif

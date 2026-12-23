@@ -1538,6 +1538,61 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertNil(LiveActivityManager.content(for: sent).staleDate)
     }
 
+    func testStopButtonShowsOnlyWhileRecording() {
+        let now = Date()
+        let recording = DictationActivityAttributes.ContentState.listening(startedAt: now)
+        XCTAssertTrue(recording.showsStopButton)
+        XCTAssertFalse(recording.displayed(isStale: true).showsStopButton)
+        for state in [
+            DictationActivityAttributes.ContentState.uploading(startedAt: now),
+            .sent(startedAt: now, preview: "hello"),
+            .failed(startedAt: now, message: "Not sent."),
+            .init(phase: .interrupted, startedAt: now, detail: nil),
+        ] {
+            XCTAssertFalse(state.showsStopButton, state.phase.rawValue)
+        }
+    }
+
+    @MainActor
+    func testStopIntentStopsAndSendsOnceAndNeverStartsADictation() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        let gate = UploadGate()
+        let response = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            return (Data(#"{"text":"hello world"}"#.utf8), response)
+        }
+
+        // Nothing is recording, as after the app was closed.
+        await StopDictationIntent().stop(coordinator)
+        XCTAssertEqual(fixture.recorder.startCount, 0)
+        XCTAssertEqual(fixture.recorder.stopCount, 0)
+        XCTAssertEqual(fixture.liveActivity.startListeningCount, 0)
+
+        try await coordinator.toggleDictation()
+        let taps = (0..<2).map { _ in
+            Task { @MainActor in await StopDictationIntent().stop(coordinator) }
+        }
+        await waitUntil { fixture.transport.requestCount == 1 }
+        XCTAssertTrue(coordinator.isUploading)
+
+        // A tap during sending changes nothing.
+        await StopDictationIntent().stop(coordinator)
+        XCTAssertTrue(coordinator.isUploading)
+        XCTAssertNil(fixture.liveActivity.uploadMessage)
+        XCTAssertNil(coordinator.dictationErrorMessage)
+
+        gate.open()
+        for tap in taps { await tap.value }
+        await StopDictationIntent().stop(coordinator)
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+        XCTAssertEqual(fixture.recorder.stopCount, 1)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+        XCTAssertEqual(fixture.liveActivity.finishSentCount, 1)
+    }
+
     @MainActor
     func testInterruptedResultStaysVisibleAfterACall() {
         XCTAssertEqual(LiveActivityManager.visibleTime(for: .interrupted), 15 * 60)

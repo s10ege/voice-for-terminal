@@ -12,6 +12,10 @@ _Avoid_: Recording, session, request
 The audio of one **Dictation**.
 _Avoid_: Recording, audio file, upload
 
+**Recording**:
+The phase of a **Dictation** in which the phone listens, before it sends the **Clip**.
+_Avoid_: Listening
+
 **Transcript**:
 The text made from a **Clip**, which is pasted where the cursor is. If it is a saved snippet's trigger phrase, the snippet's text is pasted instead.
 _Avoid_: Transcription, result, output

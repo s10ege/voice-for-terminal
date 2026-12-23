@@ -38,7 +38,8 @@
 - **No speech detected** appears on the Lock Screen and under **Last Dictation** after eight seconds without speech. The app discards the Clip.
 - **Interrupted, sent what was recorded** means a call, Siri, an alarm or the microphone cut the Dictation short. Check the Transcript before continuing.
 - **Stopped after 5 minutes, sent what was recorded** means that the Dictation reached the 5-minute limit. Anything you said after that was not recorded. Start a new Dictation for the rest.
-- **Interrupted** without a timer can mean that the app closed while listening or sending. Open it to clear the old activity. Check the computer and **Unsent Clips** before trying again.
+- **Interrupted** without a timer can mean that the app closed while recording or sending. Open it to clear the old activity. Check the computer and **Unsent Clips** before trying again.
+- If iOS asks for Face ID or your passcode when you press the control again or tap **Stop** in the Live Activity, unlock to stop at once, or pause for about 10 seconds: that stops and sends without a tap.
 - **Still sending the last Clip** also applies during **Send Again**. Wait for it to finish, then press again. No new Dictation is queued.
 
 ### Upload failed or timed out

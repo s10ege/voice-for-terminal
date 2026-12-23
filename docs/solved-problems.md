@@ -97,7 +97,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `_LogHandler`, `_log_request` and `_shorten` in `laptop/voice_for_terminal/server.py`; tests `test_request_log_lines_hold_the_method_status_and_a_short_path`, `test_the_log_stays_small_while_the_receiver_runs`, `test_the_log_stays_small_when_launchd_opened_it`.
 
 ## A Live Activity kept timing a Dictation after the app closed
-- Went wrong: the Lock Screen could keep showing Listening or Sending after the app stopped.
+- Went wrong: the Lock Screen could keep showing Recording or Sending after the app stopped.
 - Cause: neither phase had a stale date and cleanup waited until the next Dictation.
 - Fix: [#109](https://github.com/s10ege/voice-for-terminal/issues/109). Take the list of leftover activities before scheduling cleanup so a Trigger that launches the app cannot lose its new activity. Give each running phase its own deadline.
 - Stops it: `LiveActivityManager.init` captures the list synchronously and `testStaleActivityReplacesOnlyRunningPhasesWithInterrupted` checks deadlines and the state used by both widget views.
