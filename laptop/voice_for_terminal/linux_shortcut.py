@@ -63,12 +63,16 @@ def _localectl_layout() -> tuple[str, str]:
     return ("", "") if layout in ("(unset)", "n/a") else (layout, fields.get("X11 Variant", ""))
 
 
+def _xkb_env_layout() -> tuple[str, str]:
+    return os.environ.get("XKB_DEFAULT_LAYOUT", ""), os.environ.get("XKB_DEFAULT_VARIANT", "")
+
+
 def detect_layout() -> tuple[str, str]:
     """The first active layout and its variant; both empty when unknown."""
     for source in (
         _hyprland_layout,
+        _xkb_env_layout,
         _localectl_layout,
-        lambda: (os.environ.get("XKB_DEFAULT_LAYOUT", ""), os.environ.get("XKB_DEFAULT_VARIANT", "")),
     ):
         layout, variant = source()
         # Compositors match binds against the first layout of a list such as "us,ru".

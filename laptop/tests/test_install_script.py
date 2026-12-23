@@ -1465,10 +1465,11 @@ def _set_hyprctl(h: InstallerHarness, layout: str, variant: str = "") -> None:
     _write_exec(h.bin_dir / "hyprctl", f"#!/usr/bin/env bash\nprintf '%s' '{json.dumps(devices)}'\n")
 
 
-def _set_localectl(h: InstallerHarness, layout: str) -> None:
+def _set_localectl(h: InstallerHarness, layout: str, variant: str = "") -> None:
+    variant_line = f"      X11 Variant: {variant}\\n" if variant else ""
     _write_exec(
         h.bin_dir / "localectl",
-        f"#!/usr/bin/env bash\nprintf '   System Locale: LANG=C\\n       X11 Layout: {layout}\\n'\n",
+        f"#!/usr/bin/env bash\nprintf '   System Locale: LANG=C\\n       X11 Layout: {layout}\\n{variant_line}'\n",
     )
 
 
@@ -1590,7 +1591,9 @@ def test_a_keybind_the_user_wrote_is_not_duplicated(tmp_path: Path) -> None:
     [
         ("us", "ru", "ru", "V"),
         ("ru,us", None, None, "code:55"),
-        (None, "gr", "us", "code:55"),
+        (None, "gr", "us", "V"),
+        (None, "us", "ru", "code:55"),
+        (None, "gr", None, "code:55"),
         (None, "(unset)", "il", "code:55"),
         (None, None, "de", "V"),
         (None, None, None, "V"),
@@ -1613,6 +1616,34 @@ def test_keybind_follows_the_detected_layout(
 
     assert res.returncode == 0, res.stderr
     assert f"bind = SUPER SHIFT, {key}, exec, {NOTIFY}\n" in conf.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("xkb_variant", "expected_layout", "expected_key"),
+    [
+        ("", "ru", "code:55"),
+        ("latin", "ru latin", "V"),
+    ],
+)
+def test_session_xkb_overrides_localectl_for_displayed_layout_and_binding(
+    tmp_path: Path, xkb_variant: str, expected_layout: str, expected_key: str
+) -> None:
+    h = InstallerHarness(tmp_path)
+    _set_localectl(h, "us", "dvorak")
+    env = {
+        "HYPRLAND_INSTANCE_SIGNATURE": "",
+        "XDG_CURRENT_DESKTOP": "sway",
+        "XKB_DEFAULT_LAYOUT": "ru",
+    }
+    if xkb_variant:
+        env["XKB_DEFAULT_VARIANT"] = xkb_variant
+
+    res = h.run_with_terminal("\n", extra_env=env)
+
+    assert res.returncode == 0, res.stderr
+    assert f"Keyboard layout: {expected_layout}." in res.stdout
+    assert "Keyboard layout: us" not in res.stdout
+    assert f"bind SUPER + SHIFT + {expected_key} in your compositor config" in res.stdout
 
 
 def test_uninstall_keeps_and_purge_removes_the_managed_keybind(tmp_path: Path) -> None:
