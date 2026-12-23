@@ -1719,11 +1719,12 @@ def _venv(h: InstallerHarness) -> Path:
     return h.home / ".local" / "share" / "voice-for-terminal" / ".venv"
 
 
-def _drop_receiver_dependency(h: InstallerHarness) -> None:
+def _drop_receiver_dependency(h: InstallerHarness, name: str = "tornado", version: str = "6.6.2") -> None:
     packages = _venv(h) / "packages"
-    metadata = packages / "tornado-6.6.2.dist-info"
+    metadata = packages / f"{name}-{version}.dist-info"
     metadata.mkdir(parents=True)
-    (metadata / "METADATA").write_text("Name: tornado\nVersion: 6.6.2\n", encoding="utf-8")
+    (metadata / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
+    (packages / "sitecustomize.py").write_text(f"import sys\nsys.modules[{name!r}] = None\n", encoding="utf-8")
     python = _venv(h) / "bin" / "python"
     python.rename(python.with_name("python-with-packages"))
     _write_exec(
@@ -1732,7 +1733,7 @@ def _drop_receiver_dependency(h: InstallerHarness) -> None:
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
   exec "$0-with-packages" "$@"
 fi
-PYTHONPATH="{packages}:{REPO_ROOT / 'laptop'}" exec "{sys.executable}" -S "$@"
+PYTHONPATH="{packages}:{REPO_ROOT / 'laptop'}" exec "{sys.executable}" "$@"
 ''',
     )
     (_venv(h) / "old-environment").touch()
@@ -1786,6 +1787,28 @@ def test_receiver_dependencies_are_usable_after_environment_repair(
     else:
         assert "could not be loaded in the new Python environment" in res.stderr
         assert not any(c.startswith("systemctl --user restart ") for c in h.calls())
+
+
+def test_pairing_dependency_is_usable_after_environment_repair(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h, "segno", "1.6.6")
+    python = _venv(h) / "bin" / "python"
+    metadata = subprocess.run(
+        [str(python), "-c", "from importlib.metadata import version; print(version('segno'))"],
+        capture_output=True, text=True, check=True,
+    )
+    assert metadata.stdout.strip() == "1.6.6"
+    assert subprocess.run([str(python), "-c", "import voice_for_terminal.server"], capture_output=True).returncode == 0
+    assert subprocess.run([str(python), "-c", "import segno"], capture_output=True).returncode != 0
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert not (_venv(h) / "old-environment").exists()
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == 1
+    assert subprocess.run([str(python), "-c", "import voice_for_terminal.pair"], capture_output=True).returncode == 0
 
 
 @pytest.mark.parametrize("uv", [True, False])

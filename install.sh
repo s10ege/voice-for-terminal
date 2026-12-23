@@ -157,7 +157,8 @@ ensure_receiver_packages() {
   local venv_created="$2"
   local install_function="$3"
 
-  if "$install_dir/.venv/bin/python" -c 'import voice_for_terminal.server' </dev/null; then
+  # MLX is not in this list: without it the Receiver uses the CPU engine.
+  if "$install_dir/.venv/bin/python" -c 'import voice_for_terminal.server, voice_for_terminal.pair, faster_whisper, onnxruntime' </dev/null; then
     return 0
   fi
   if [[ "$venv_created" -eq 1 ]]; then
