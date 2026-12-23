@@ -134,16 +134,31 @@ is_tailscale_https_error() {
 }
 
 grant_tailscale_operator() {
-  local current_user
+  local current_user answer=""
   current_user="${USER:-$(id -un)}"
 
   info "Tailscale requires operator permission for '$current_user' to manage 'tailscale serve' without root."
-  info "Running sudo only for: sudo tailscale set --operator=$current_user"
 
   if ! command -v sudo >/dev/null 2>&1; then
     warn "sudo is not installed. Run as root: tailscale set --operator=$current_user"
     return 1
   fi
+
+  info "With it, '$current_user' may from then on manage Tailscale on this computer without sudo. You can take it back with: sudo tailscale set --operator=\"\""
+  find_terminal
+  if [[ -n "$TTY_INPUT" ]]; then
+    printf 'Allow this account to manage Tailscale without sudo? [y/N]: '
+    IFS= read -r answer <"$TTY_INPUT" || answer=""
+  else
+    info "There is no terminal to ask on, so nothing was changed."
+  fi
+  case "$answer" in
+    y|Y|yes|Yes|YES) ;;
+    *)
+      info "To allow it yourself, run: sudo tailscale set --operator=$current_user"
+      return 1
+      ;;
+  esac
 
   if ( exec </dev/null; sudo -n true >/dev/null 2>&1 ); then
     ( exec </dev/null; sudo tailscale set --operator="$current_user" )
@@ -395,7 +410,8 @@ PY
 
 receiver_answers() {
   local health_body
-  health_body="$(curl -fsS --max-time 2 "$1" </dev/null 2>/dev/null || true)"
+  # The Receiver is on this computer, so never ask a proxy for it.
+  health_body="$(curl -fsS --noproxy '*' --max-time 2 "$1" </dev/null 2>/dev/null || true)"
   grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"
 }
 
@@ -981,6 +997,7 @@ wait_for_health_macos() {
   local timeout_sec="$2"
   local interval_sec="$3"
   local log_file="$4"
+  local pair_bin="$5"
   local health_url="${local_url}/health"
   local port="${local_url##*:}"
   local domain deadline agent_info state pid last_exit listeners
@@ -1021,7 +1038,7 @@ wait_for_health_macos() {
     fi
 
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
-      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: tail -f $log_file"
+      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: tail -f $log_file. When the receiver is up, pair your iPhone with: $pair_bin"
     fi
 
     sleep "$interval_sec"
@@ -1350,9 +1367,9 @@ run_install_macos() {
 
   guide_accessibility "$venv_python" "$install_dir/runtime"
 
-  wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file"
-
   local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
+  wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file" "$pair_bin"
+
   local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
   show_expected_speed "$speed_bin" "$config_file" "HF_HOME=\"$HF_HOME\" HF_HUB_CACHE=\"$HF_HUB_CACHE\" $speed_bin"
 
@@ -1395,17 +1412,31 @@ print_uninstall_commands() {
 }
 
 # Removes the directory when the first argument is 1, otherwise reports that it was kept.
+# Nothing behind a link is deleted, so the message names what a link pointed to.
 remove_or_keep_dir() {
   local remove="$1"
   local dir="$2"
   local contents="$3"
+  local target entry linked=""
 
   if [[ ! -e "$dir" ]]; then
     return 0
   fi
-  if [[ "$remove" -eq 1 ]]; then
+  if [[ "$remove" -eq 1 && -L "$dir" ]]; then
+    target="$(cd -P "$dir" && pwd)"
+    rm -f "$dir"
+    warn "Removed only the link $dir. The folder behind it, $target, was kept. It still holds: $contents. Delete that folder yourself if you no longer need it."
+  elif [[ "$remove" -eq 1 ]]; then
+    for entry in "$dir"/* "$dir"/.[!.]*; do
+      if [[ -L "$entry" && -e "$entry" ]]; then
+        linked+="$entry was a link. What it points to was kept: $(readlink "$entry")"$'\n'
+      fi
+    done
     rm -rf "$dir"
     info "Removed $dir ($contents)."
+    while IFS= read -r entry; do
+      [[ -z "$entry" ]] || warn "$entry"
+    done <<<"$linked"
   else
     info "Kept $dir ($contents)."
   fi

@@ -46,6 +46,7 @@ CORE_BINARIES = (
     "mkdir",
     "mktemp",
     "mv",
+    "readlink",
     "rm",
     "rmdir",
     "sed",
@@ -932,20 +933,64 @@ def test_existing_config_with_empty_token_fails_without_modifying_file(tmp_path:
     assert config_file.read_text(encoding="utf-8") == original
 
 
-def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path) -> None:
+TAILSCALE_QUESTION = "Allow this account to manage Tailscale without sudo? [y/N]:"
+
+
+@pytest.mark.parametrize("piped", [False, True])
+def test_tailscale_operator_permission_is_granted_after_a_yes(tmp_path: Path, piped: bool) -> None:
     h = InstallerHarness(tmp_path)
     h.set_tailscale(serve_mode="needs-operator")
 
-    res = h.run()
-    assert res.returncode == 0, res.stderr
+    # The first line answers the shortcut question.
+    res = h.run_piped_on_terminal("\ny\n") if piped else h.run_with_terminal("\ny\n")
+    assert res.returncode == 0, res.stdout + res.stderr
 
-    assert "operator permission" in res.stdout.lower()
-    assert "sudo tailscale set --operator=testuser" in res.stdout
+    assert TAILSCALE_QUESTION in res.stdout
+    before_question = res.stdout[: res.stdout.index(TAILSCALE_QUESTION)]
+    assert "manage Tailscale on this computer without sudo" in before_question
+    assert 'take it back with: sudo tailscale set --operator=""' in before_question
     calls = h.calls()
     assert "sudo tailscale set --operator=testuser" in calls
     assert "tailscale set --operator=testuser" in calls
     assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
     assert calls.count("tailscale serve status --json") == 4
+    assert "Tailscale is set up too" in res.stdout
+
+
+@pytest.mark.parametrize("typed", ["\n\n", "\nn\n", "\nwhat\n", None])
+@pytest.mark.parametrize("piped", [False, True])
+def test_tailscale_operator_permission_is_not_granted_without_a_yes(
+    tmp_path: Path, typed: str | None, piped: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="needs-operator")
+
+    if typed is None:
+        res = h.run(piped=piped)
+    else:
+        res = h.run_piped_on_terminal(typed) if piped else h.run_with_terminal(typed)
+
+    output = res.stdout + res.stderr
+    assert res.returncode == 0, output
+    assert (TAILSCALE_QUESTION in output) is (typed is not None)
+    assert not any("--operator" in c for c in h.calls())
+    assert "run: sudo tailscale set --operator=testuser" in output
+    assert "Receiver on this Wi-Fi:" in res.stdout
+    assert "Receiver over Tailscale" not in res.stdout
+    assert "Tailscale: not set up" in res.stdout
+    assert "Tailscale is set up too" not in res.stdout
+    assert "/voice for terminal laptop receiver is ready." in res.stdout
+
+
+def test_tailscale_that_already_may_serve_asks_nothing(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+
+    res = h.run_with_terminal("\n")
+
+    assert res.returncode == 0, res.stderr
+    assert TAILSCALE_QUESTION not in res.stdout
+    assert not any(c.startswith("sudo ") for c in h.calls())
+    assert "Tailscale is set up too" in res.stdout
 
 
 @pytest.mark.parametrize(
@@ -1085,7 +1130,7 @@ def test_tailscale_rechecks_root_after_operator_grant(tmp_path: Path, matching: 
     }
     h.set_tailscale(serve_mode="needs-operator", operator_serve_config=config)
 
-    res = h.run()
+    res = h.run_with_terminal("\ny\n")
 
     assert res.returncode == 0, res.stderr
     assert ("Receiver over Tailscale" in res.stdout) is matching
@@ -1146,7 +1191,7 @@ def test_tailscale_operator_permission_noninteractive_without_sudo_prints_fix(tm
 
     res = h.run()
     assert res.returncode == 0, res.stderr
-    assert "sudo tailscale set --operator=testuser" in res.stderr
+    assert "run: sudo tailscale set --operator=testuser" in res.stdout
     assert "Receiver on this Wi-Fi:" in res.stdout
     assert "Tailscale: not set up" in res.stdout
 
@@ -1485,7 +1530,8 @@ def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> N
     assert config_file.read_text(encoding="utf-8") == saved_config
 
 
-def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
+@pytest.mark.parametrize("proxy_variable", [None, "http_proxy", "all_proxy"])
+def test_real_curl_against_local_health_endpoint(tmp_path: Path, proxy_variable: str | None) -> None:
     h = InstallerHarness(tmp_path)
 
     class _HealthHandler(BaseHTTPRequestHandler):
@@ -1518,7 +1564,8 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
             encoding="utf-8",
         )
 
-        res = h.run()
+        # Nothing listens on port 9, so a request that goes to the proxy fails.
+        res = h.run(extra_env={proxy_variable: "http://127.0.0.1:9"} if proxy_variable else None)
         assert res.returncode == 0, res.stderr
         assert "Receiver on this Wi-Fi: https://vft-" in res.stdout
         assert any(ch in res.stdout for ch in ("▀", "▄", "█"))

@@ -612,7 +612,7 @@ def test_launch_agent_that_cannot_be_loaded_is_an_error(tmp_path: Path) -> None:
     assert "launchctl could not load" in res.stderr
 
 
-def test_health_timeout_names_the_log(tmp_path: Path) -> None:
+def test_health_timeout_names_the_log_and_the_pairing_command(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     h.set_curl(ok_after=0)
 
@@ -621,6 +621,9 @@ def test_health_timeout_names_the_log(tmp_path: Path) -> None:
     assert res.returncode != 0
     assert "Timed out after 1s" in res.stderr
     assert "tail -f " in res.stderr
+    pair_bin = h.install_dir / ".venv" / "bin" / "voice-for-terminal-pair"
+    assert f"pair your iPhone with: {pair_bin}" in res.stderr
+    assert pair_bin.is_file()
 
 
 def test_tailscale_not_signed_in_leaves_pairing_on_wifi_only(tmp_path: Path) -> None:
@@ -811,6 +814,51 @@ def test_uninstall_purge_removes_everything_the_receiver_owns(
     assert "tailscale serve --https=443 --set-path=/ off" in h.calls()
     if not isinstance(h, MacHarness):
         assert "sudo ufw status numbered" in res.stdout + res.stderr
+
+
+def test_purge_names_the_folders_behind_links_and_keeps_them(
+    installed: tuple[InstallerHarness, dict[Path, str]],
+) -> None:
+    h, _unrelated = installed
+    config_dir = h.home / ".config" / "voice-for-terminal"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    real_config = h.home / "dotfiles" / "voice"
+    real_install = h.home / "big-disk" / "voice"
+    for link, real in ((config_dir, real_config), (install_dir, real_install)):
+        real.parent.mkdir()
+        link.rename(real)
+        link.symlink_to(real)
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode == 0, res.stderr
+    assert not config_dir.is_symlink() and not install_dir.is_symlink()
+    assert (real_config / "config.toml").is_file()
+    assert (real_install / "laptop").is_dir()
+    assert f"Removed {config_dir} (" not in res.stdout
+    assert f"Removed {install_dir} (" not in res.stdout
+    output = res.stdout + res.stderr
+    assert f"Removed only the link {config_dir}. The folder behind it, {real_config}, was kept" in output
+    assert "It still holds: config, certificate and bearer token." in output
+    assert f"Removed only the link {install_dir}. The folder behind it, {real_install}, was kept" in output
+
+
+def test_purge_names_linked_files_inside_the_config_folder(
+    installed: tuple[InstallerHarness, dict[Path, str]],
+) -> None:
+    h, _unrelated = installed
+    config_dir = h.home / ".config" / "voice-for-terminal"
+    real_file = h.home / "dotfiles" / "config.toml"
+    real_file.parent.mkdir()
+    (config_dir / "config.toml").rename(real_file)
+    (config_dir / "config.toml").symlink_to(real_file)
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode == 0, res.stderr
+    assert not config_dir.exists()
+    assert load_config(real_file).token
+    assert f"{config_dir / 'config.toml'} was a link. What it points to was kept: {real_file}" in res.stdout + res.stderr
 
 
 @pytest.mark.parametrize("flavor", ["macos", "linux"])
