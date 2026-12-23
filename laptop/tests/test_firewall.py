@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import io
+import os
+from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -11,6 +14,15 @@ from voice_for_terminal import firewall
 
 
 UFW_RULE_FOR_PORT = "8766/tcp                   ALLOW       192.168.0.0/16"
+
+
+@pytest.fixture(autouse=True)
+def ufw_conf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The ufw settings file these tests read instead of the computer's own; ufw is on in it."""
+    path = tmp_path / "ufw.conf"
+    path.write_text("# comment\n\nENABLED=yes\nLOGLEVEL=low\n", encoding="utf-8")
+    monkeypatch.setattr(firewall, "UFW_CONF", str(path), raising=False)
+    return path
 
 
 def make_run(
@@ -46,7 +58,7 @@ def test_no_plan_off_linux() -> None:
 
 
 def test_active_ufw_gets_a_plan_for_local_ranges_only() -> None:
-    run, _calls = make_run(active=("ufw",))
+    run, _calls = make_run(active=("ufw",), ufw_status="Status: active\n")
 
     plan = firewall.detect(8766, run=run, platform="linux")
 
@@ -72,6 +84,39 @@ def test_ufw_status_for_another_port_does_not_count() -> None:
     assert firewall.detect(8766, run=run, platform="linux") is not None
 
 
+def test_ufw_that_is_installed_but_off_needs_no_change(ufw_conf: Path) -> None:
+    ufw_conf.write_text("ENABLED=no\nLOGLEVEL=low\n", encoding="utf-8")
+    run, _calls = make_run(active=("ufw",))
+    assert firewall.detect(8766, run=run, platform="linux") is None
+
+
+def test_ufw_that_is_off_does_not_hide_firewalld(ufw_conf: Path) -> None:
+    ufw_conf.write_text("ENABLED=no\n", encoding="utf-8")
+    run, _calls = make_run(active=("ufw", "firewalld"))
+    plan = firewall.detect(8766, run=run, platform="linux")
+    assert plan is not None and plan.name == "firewalld"
+
+
+@pytest.mark.parametrize("content", [None, "LOGLEVEL=low\n"])
+def test_ufw_without_a_readable_on_or_off_setting_goes_by_its_service(ufw_conf: Path, content: str | None) -> None:
+    ufw_conf.unlink()
+    if content is not None:
+        ufw_conf.write_text(content, encoding="utf-8")
+    run, _calls = make_run(active=("ufw",))
+    plan = firewall.detect(8766, run=run, platform="linux")
+    assert plan is not None and plan.name == "ufw"
+
+
+def test_ufw_whose_rules_cannot_be_read_only_may_block() -> None:
+    run, _calls = make_run(active=("ufw",), ufw_status=None)
+
+    plan = firewall.detect(8766, run=run, platform="linux")
+
+    assert plan is not None
+    assert "may block" in plan.reason
+    assert "blocks incoming" not in plan.reason
+
+
 def test_firewalld_only_gets_instructions() -> None:
     run, _calls = make_run(active=("firewalld",))
 
@@ -85,7 +130,7 @@ def test_firewalld_only_gets_instructions() -> None:
 
 @pytest.fixture
 def ufw_plan() -> firewall.FirewallPlan:
-    run, _calls = make_run(active=("ufw",))
+    run, _calls = make_run(active=("ufw",), ufw_status="Status: active\n")
     plan = firewall.detect(8766, run=run, platform="linux")
     assert plan is not None
     return plan
@@ -156,3 +201,50 @@ def test_open_port_never_asks_for_instruction_only_plans() -> None:
         raise AssertionError("must not ask")
 
     assert firewall.open_port(plan, out=io.StringIO(), ask=ask) is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/tty")
+@pytest.mark.parametrize(("typed", "answer"), [("y\n", True), ("YES\n", True), ("\n", False), ("n\n", False)])
+def test_question_is_asked_and_answered_on_a_real_terminal(typed: str, answer: bool) -> None:
+    import pty
+    import termios
+
+    # The child makes the pseudo-terminal its controlling terminal, which is what /dev/tty opens.
+    child = (
+        "import fcntl, sys, termios\n"
+        "fcntl.ioctl(int(sys.argv[1]), termios.TIOCSCTTY, 0)\n"
+        "from voice_for_terminal.firewall import _ask_on_terminal\n"
+        "print(_ask_on_terminal('Open the port?'), flush=True)\n"
+    )
+    master, slave = pty.openpty()
+    with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb", buffering=0) as controlling:
+        attrs = termios.tcgetattr(controlling)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(controlling, termios.TCSANOW, attrs)
+        terminal.write(typed.encode())
+        with subprocess.Popen(
+            [sys.executable, "-c", child, str(controlling.fileno())],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+            pass_fds=(controlling.fileno(),),
+            start_new_session=True,
+        ) as proc:
+            assert proc.stdout is not None
+            # Written before the answer is read, so the question is already there.
+            assert proc.stdout.readline() == f"{answer}\n"
+            assert terminal.read(100) == b"Open the port? [y/N] "
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no /dev/tty")
+def test_question_without_a_terminal_has_no_answer() -> None:
+    child = "from voice_for_terminal.firewall import _ask_on_terminal; print(_ask_on_terminal('Open the port?'))"
+    result = subprocess.run(
+        [sys.executable, "-c", child],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        start_new_session=True,
+        timeout=30,
+    )
+    assert result.stdout == "None\n", result.stderr

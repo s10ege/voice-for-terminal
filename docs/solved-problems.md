@@ -85,6 +85,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#63](https://github.com/s10ege/voice-for-terminal/issues/63). `windows_choices` probes every installed layout with `ToUnicodeEx` (with `Ctrl+Alt` held and the keep-state flag) and skips any letter that produces a character or dead key, picking from a long enough candidate list to still offer five safe choices on Turkish F.
 - Stops it: `WinHotkeys.types_with_altgr` in `laptop/voice_for_terminal/win32.py`, `windows_choices` in `laptop/voice_for_terminal/hotkey.py`, and tests `test_five_choices_that_type_nothing_with_altgr`, `test_choices_avoid_altgr_characters_of_every_installed_layout`, and `test_real_layouts_keep_paste_keys_and_offer_five_choices` in `laptop/tests/test_hotkey_windows.py`.
 
+## A question on the terminal was never asked
+- Went wrong: with `ufw` on, the Linux installer always said that there was no terminal to ask on.
+- Cause: Python refuses to open `/dev/tty` as text with `"r+"` (`io.UnsupportedOperation`, "not seekable"), and that error is an `OSError`, the same as for a missing terminal. The tests used a stand-in for the question.
+- Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). `/dev/tty` is opened once for writing and once for reading.
+- Stops it: `test_question_is_asked_and_answered_on_a_real_terminal` in `laptop/tests/test_firewall.py` and `test_piped_install_asks_before_it_opens_the_ufw_port` in `laptop/tests/test_install_script.py`, both with a real pseudo-terminal.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
 

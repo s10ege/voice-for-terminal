@@ -19,6 +19,7 @@ from voice_for_terminal.config import ConfigError, load_config
 
 # Private address ranges used by home and office networks. Nothing outside them gets access.
 LAN_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+UFW_CONF = "/etc/ufw/ufw.conf"
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -49,14 +50,27 @@ def _service_active(name: str, run: Run) -> bool:
         return False
 
 
-def _ufw_already_allows(port: int, run: Run) -> bool:
-    """Only answerable when sudo works without a prompt; otherwise assume it does not."""
+def _ufw_is_off() -> bool:
+    """True when ufw's own settings say so: its systemd service counts as active even then."""
+    try:
+        with open(UFW_CONF, encoding="utf-8") as conf:
+            for line in conf:
+                key, _, value = line.partition("=")
+                if key.strip() == "ENABLED":
+                    return value.strip().strip("\"'").lower() != "yes"
+    except (OSError, UnicodeDecodeError):
+        pass
+    return False
+
+
+def _ufw_allows(port: int, run: Run) -> bool | None:
+    """Whether a ufw rule allows the port; None when sudo needs a prompt to read the rules."""
     try:
         result = run(["sudo", "-n", "ufw", "status"])
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
     if result.returncode != 0:
-        return False
+        return None
     return any(
         line.startswith(f"{port}/tcp") and "ALLOW" in line for line in result.stdout.splitlines()
     )
@@ -72,9 +86,21 @@ def detect(
     if not platform.startswith("linux"):
         return None
 
-    if _service_active("ufw", run):
-        if _ufw_already_allows(port, run):
+    if not _ufw_is_off() and _service_active("ufw", run):
+        allows = _ufw_allows(port, run)
+        if allows:
             return None
+        if allows is None:
+            reason = (
+                f"The ufw firewall is active and may block your iPhone from reaching the receiver on "
+                f"TCP port {port}. Its rules cannot be read without your sudo password, so the port "
+                f"may already be open."
+            )
+        else:
+            reason = (
+                f"The ufw firewall is active and blocks incoming connections by default, so your "
+                f"iPhone could not reach the receiver on TCP port {port}."
+            )
         commands = tuple(
             ("ufw", "allow", "from", cidr, "to", "any", "port", str(port), "proto", "tcp",
              "comment", "voice-for-terminal")
@@ -82,10 +108,7 @@ def detect(
         )
         return FirewallPlan(
             name="ufw",
-            reason=(
-                f"The ufw firewall is active and blocks incoming connections by default, so your "
-                f"iPhone could not reach the receiver on TCP port {port}."
-            ),
+            reason=reason,
             commands=commands,
             manual="\n".join("  sudo " + " ".join(command) for command in commands),
         )
@@ -116,10 +139,11 @@ def detect(
 def _ask_on_terminal(question: str) -> bool | None:
     """Ask yes/no on the controlling terminal; None when there is no terminal to ask on."""
     try:
-        with open("/dev/tty", "r+", encoding="utf-8") as tty:
+        # Two files, because Python cannot open a terminal for reading and writing as one text file.
+        with open("/dev/tty", "w", encoding="utf-8") as tty, open("/dev/tty", encoding="utf-8") as typed:
             tty.write(f"{question} [y/N] ")
             tty.flush()
-            return tty.readline().strip().lower() in {"y", "yes"}
+            return typed.readline().strip().lower() in {"y", "yes"}
     except OSError:
         return None
 

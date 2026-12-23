@@ -124,6 +124,20 @@ class InstallerHarness:
             if real:
                 (self.bin_dir / name).symlink_to(real)
 
+        # The Receiver's Python reads these ufw settings instead of the computer's own.
+        self.python_dir = tmp_path / "python"
+        self.python_dir.mkdir()
+        self.ufw_conf = self.state_dir / "ufw.conf"
+        self.ufw_conf.write_text("ENABLED=yes\n", encoding="utf-8")
+        (self.python_dir / "sitecustomize.py").write_text(
+            "import builtins\n"
+            "real_open = builtins.open\n"
+            "def open_with_own_ufw_conf(file, *args, **kwargs):\n"
+            f"    return real_open({str(self.ufw_conf)!r} if file == '/etc/ufw/ufw.conf' else file, *args, **kwargs)\n"
+            "builtins.open = open_with_own_ufw_conf\n",
+            encoding="utf-8",
+        )
+
         # Default stubs for a healthy CPU-only Wayland + uv + Tailscale machine.
         self.set_paste_tool("omarchy")
         self.set_nvidia(present=False)
@@ -184,7 +198,7 @@ case "${{1:-}}" in
     cat > "$venv_dir/bin/python" <<'VENVPY'
 #!/usr/bin/env bash
 echo "venv-python $*" >> "{self.log_file}"
-PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
+PYTHONPATH="{self.python_dir}:{laptop_dir}" exec "{sys.executable}" "$@"
 VENVPY
     chmod +x "$venv_dir/bin/python"
     ;;
@@ -683,6 +697,58 @@ exit 7
                     # Close before Popen waits so an exit drain cannot block on an open master.
                     terminal.close()
         return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
+    def run_piped_on_terminal(
+        self,
+        typed: str,
+        *,
+        timeout: float = 60,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run `curl ... | bash` in a terminal window: the script is on stdin, and both the
+        output and /dev/tty are the terminal. `typed` is what the person types."""
+        on_terminal = (
+            "import fcntl, os, sys, termios\n"
+            "fcntl.ioctl(1, termios.TIOCSCTTY, 0)\n"
+            "os.execv(sys.argv[1], sys.argv[1:])\n"
+        )
+        command = [sys.executable, "-c", on_terminal, str(self.bin_dir / "bash")]
+        master, slave = pty.openpty()
+        attrs = termios.tcgetattr(slave)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        os.write(master, typed.encode())
+        output = bytearray()
+
+        def read_terminal() -> None:
+            # Linux reports EIO, and macOS end of file, once nothing has the terminal open.
+            try:
+                while chunk := os.read(master, 65536):
+                    output.extend(chunk)
+            except OSError:
+                pass
+
+        with INSTALL_SCRIPT.open("rb") as script, subprocess.Popen(
+            command,
+            stdin=script,
+            stdout=slave,
+            stderr=slave,
+            env=self.env(extra_env),
+            start_new_session=True,
+        ) as proc:
+            os.close(slave)
+            reader = threading.Thread(target=read_terminal, daemon=True)
+            reader.start()
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                raise
+            finally:
+                reader.join(timeout=10)
+                os.close(master)
+        text = output.decode("utf-8").replace("\r\n", "\n")
+        return subprocess.CompletedProcess(command, proc.returncode, text, "")
 
     def calls(self) -> list[str]:
         if not self.log_file.exists():
@@ -1315,6 +1381,34 @@ def test_install_explains_an_active_ufw_and_prints_exact_commands_without_a_term
     # With no terminal to ask on, nothing is changed.
     assert not any(c.startswith(("sudo ufw", "ufw ")) for c in h.calls())
     assert "Receiver on this Wi-Fi:" in res.stdout
+
+
+@pytest.mark.parametrize("answer", ["y", ""])
+def test_piped_install_asks_before_it_opens_the_ufw_port(tmp_path: Path, answer: str) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("ufw",))
+    _write_exec(h.bin_dir / "ufw", "#!/usr/bin/env bash\nexit 0\n")
+
+    # The first line answers the shortcut question.
+    res = h.run_piped_on_terminal(f"\n{answer}\n")
+
+    assert res.returncode == 0, res.stdout
+    assert "Open the port now with sudo? [y/N]" in res.stdout
+    opened = [c for c in h.calls() if c.startswith("sudo ufw allow from ")]
+    assert len(opened) == (3 if answer == "y" else 0)
+    assert ("Port opened for your local network." in res.stdout) is (answer == "y")
+    assert ("To open it yourself, run:" in res.stdout) is (answer != "y")
+
+
+def test_install_says_nothing_about_ufw_that_is_installed_but_off(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("ufw",))
+    h.ufw_conf.write_text("ENABLED=no\n", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "firewall" not in (res.stdout + res.stderr).lower()
 
 
 def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
