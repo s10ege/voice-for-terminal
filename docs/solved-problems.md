@@ -5,8 +5,8 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
 - Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.
-- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73) added safe closing; [#83](https://github.com/s10ege/voice-for-terminal/issues/83) replaces it by draining refused, valid HTTP bodies through Tornado up to a fixed deadline without buffering them, then sending the JSON error. The library rejects malformed HTTP.
-- Stops it: `VoiceForTerminalHandler.data_received` in `laptop/voice_for_terminal/server.py`; `test_rejection_reaches_a_client_that_is_still_uploading` covers all application refusals over HTTP and HTTPS.
+- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73) added safe closing; [#83](https://github.com/s10ege/voice-for-terminal/issues/83) replaces it by draining refused, valid HTTP bodies through Tornado up to a fixed deadline without buffering them, then sending the JSON error and closing the connection. The library rejects malformed HTTP.
+- Stops it: `VoiceForTerminalHandler.data_received` and `post` in `laptop/voice_for_terminal/server.py`; `test_rejection_reaches_a_client_that_is_still_uploading` covers all application refusals over HTTP and HTTPS.
 
 ## Overlapping Dictations lost a Transcript
 - Went wrong: two Dictations finishing together pasted the second Transcript twice and never the first.
