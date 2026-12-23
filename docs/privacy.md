@@ -26,14 +26,14 @@ The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Tr
 
 - **Clipboard:** each Transcript replaces what was on your computer's clipboard and stays there until you copy something else. If you use a clipboard history or clipboard sync, that program can keep or send it.
 - **Log:** the log holds times, the length and detected language of a Clip, the number of characters, the local addresses of devices that connect, and the paths of project word lists it used. It never holds a Clip or the Receiver's bearer token. It does not hold the Transcript, with one exception: when you say a snippet's trigger phrase, the log names that phrase. When a paste fails, the log names the tool and the reason, never the text.
-- **Window title:** to find your project's word list, the Receiver reads the title of the focused window and, on Hyprland, the folders of the programs in it. This stays on your computer.
+- **Window title:** to find your project's word list, the Receiver reads the title of the focused window, the names of running programs and, on Hyprland, the folders of the programs in that window. This stays on your computer.
 
 ### What Leaves Your Computer
 
-- **The Transcript** goes back to your iPhone, over the same encrypted connection the Clip came in on.
+- **The Transcript**, or the snippet text pasted in its place, goes back to your iPhone, over the same encrypted connection the Clip came in on.
 - **On your local network**, the Receiver announces a generated name, its address, its port and its certificate fingerprint, so your iPhone can find it.
 - **Downloads:** the installer gets the program and its packages from GitHub, PyPI and Astral (`uv`). The speech model comes from Hugging Face, which the Receiver may also contact when it loads the model. These services see your internet address, never a Clip or a Transcript.
-- **Optional `ntfy` notification:** the text "Speak now", the tap link and, if you set one, your `ntfy_token` go to the `ntfy` server you chose.
+- **Optional `ntfy` notification:** a fixed title and "Speak now" text, the tap link and, if you set one, your `ntfy_token` go to the `ntfy` server you chose.
 - **Anywhere (needs Tailscale), optional:** Clips and Transcripts travel encrypted through your own Tailscale network.
 
 ### What Uninstalling Keeps

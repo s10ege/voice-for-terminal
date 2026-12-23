@@ -33,7 +33,7 @@ For your first Dictation, click into your terminal, tap **Start Dictation** in t
 | Linux (Wayland) with an NVIDIA GPU | [Linux](#receiver-setup-linux--wayland--hyprland) | the graphics card, `large-v3-turbo` model | about 1.3 GB of CUDA libraries and a 1.6 GB model, plus Python packages |
 | Linux (Wayland) without one | [Linux](#receiver-setup-linux--wayland--hyprland) | the processor, `small` model | a 0.5 GB model, plus Python packages |
 
-**/voice for terminal is a personal project.** Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary. Apple Silicon Macs (MLX engine) are verified on GitHub's Apple Silicon CI runners and have not been tested on a desk Mac. A first run on a real Intel Mac, and on macOS 13, is still pending.
+**/voice for terminal is a personal project.** Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary; the first run on a real Intel Mac, and on macOS 13, is still pending. Apple Silicon Macs (MLX engine) are verified on GitHub's Apple Silicon CI runners and have not been tested on a desk Mac.
 
 The same on all three systems:
 
@@ -376,7 +376,7 @@ Get-Content -Tail 50 "$env:LOCALAPPDATA\voice-for-terminal\logs\receiver.log"
 
 Neither touches your GPU driver, other Python installs or shared caches.
 
-Both also remove the Receiver's Tailscale route, but only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator. If you use Anywhere, run the `tailscale serve` command again after a reinstall.
+Both also remove the Receiver's Tailscale route, but only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator. If Tailscale is stopped or signed out, its routes are left alone, so start it before you uninstall. If you use Anywhere, run the `tailscale serve` command again after a reinstall.
 
 ### Files on Windows
 
@@ -406,7 +406,7 @@ The installer automates the manual steps below:
 - Creates the laptop's own TLS certificate once (EC P-256, valid 10 years) in `~/.config/voice-for-terminal/tls/`. The key is `chmod 600` in a `chmod 700` directory. Re-running the installer reuses the certificate, so already paired phones keep working.
 - Saves a Start-Dictation shortcut once as `start_dictation_shortcut` in `config.toml` and, in an Omarchy or Hyprland session, offers to add a managed keybind; see [Optional Laptop Nudge Trigger](#5-optional-laptop-nudge-trigger-ntfy-chime).
 - Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits until that service itself is running and `/health` answers. If the service stops or crashes, or a stale Receiver still holds the port, the installer exits with an error instead of reporting ready.
-- If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never changes firewall rules without asking. When it cannot ask (no terminal) or the firewall is not `ufw`, it prints the exact commands instead.
+- If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never changes firewall rules without asking. When it cannot ask (no terminal), or with `firewalld`, it prints the exact commands for you to run instead. It does not detect other firewalls; see [Firewall](docs/support.md#firewall).
 - Runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, then runs `voice-for-terminal-pair` to show the Pairing QR code in the terminal.
 - **Anywhere (needs Tailscale), optional:** only when Tailscale is installed and signed in, it also fronts the configured Receiver host and port with `tailscale serve --bg` (`http://127.0.0.1:8765` by default, prompting with `sudo` only if Tailscale needs operator permission) and puts the resulting HTTPS URL in the Pairing QR code. If Tailscale is missing or the step fails, the installer says so and Pairing covers your Wi-Fi only. To add Tailscale later, run the install command again and scan the new Pairing QR code.
 - Keeps an existing matching Tailscale root route and refuses to replace another application's root route on HTTPS port 443, printing the command you can run to replace it yourself. Other paths and ports are preserved.
@@ -474,9 +474,9 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 ```
 
 - `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On Linux it also keeps any Start-Dictation keybind this installer added; on macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
-- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and any Start-Dictation keybind this installer added, and reminds you of the `ufw` rule to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
+- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and any Start-Dictation keybind this installer added, and reminds you of the `ufw` rules to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
 
-The installer removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
+The installer removes the Tailscale route only when Tailscale is running and signed in, and the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
 
 `--purge` also deletes your global word list with its snippets (`~/.config/voice-for-terminal/dictionary.txt`). Copy it elsewhere first if you want to keep it. Word lists in your projects are never touched.
 
@@ -492,7 +492,7 @@ tailscale serve --https=443 --set-path=/ off   # skip if you never used Tailscal
 rm -rf ~/.local/share/voice-for-terminal
 ```
 
-If the installer opened a `ufw` rule for the Wi-Fi port, list it with `sudo ufw status numbered` and remove the rule commented `voice-for-terminal` (`sudo ufw delete <number>`).
+If the installer opened the Wi-Fi port in `ufw`, there are three rules commented `voice-for-terminal`. Remove them one at a time: `sudo ufw status numbered`, then `sudo ufw delete <number>`. The numbers change after each one.
 
 If the installer added a Start-Dictation keybind, delete the block marked `voice-for-terminal Start-Dictation shortcut` from `~/.config/hypr/bindings.lua` (Omarchy) or `~/.config/hypr/hyprland.conf`. The uninstall does not remove what you added yourself, such as the `exec-once` line or `firewalld` rules.
 
@@ -707,7 +707,7 @@ Try a full Dictation directly on a Linux laptop without an iPhone app installed 
    ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-demo
    ```
 
-   You can also invoke it as `~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print Transcripts without pasting into the focused window). To smoke-test without a microphone, pass `--wav ~/.local/share/voice-for-terminal/laptop/voice_for_terminal/samples/sample_dictation.wav --no-paste`.
+   You can also invoke it as `~/.local/share/voice-for-terminal/.venv/bin/python -m voice_for_terminal.demo`, and pass `--config /path/to/config.toml` or `--no-paste` (to print Transcripts without pasting into the focused window). `--no-paste` works only when the demo starts the Receiver itself, so stop a running one first (`systemctl --user stop voice-for-terminal.service`). To smoke-test without a microphone, pass `--wav ~/.local/share/voice-for-terminal/laptop/voice_for_terminal/samples/sample_dictation.wav --no-paste`.
 
 4. **What to expect:**
    - If the Receiver is not already healthy on `GET /health`, `voice-for-terminal-demo` starts `voice_for_terminal.server` for you and waits for Whisper to finish loading (if a Receiver is already running, it reuses it).
@@ -742,7 +742,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows), each only after you agree. On macOS it changes no firewall setting.
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
-- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a static `"Speak now"` cue plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and not the Receiver's bearer token. An `ntfy_token`, if you set one, goes only to your `ntfy` server. The tap link is published to your `ntfy` server, so keep secrets out of it.
+- **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a fixed title and `"Speak now"` text plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and not the Receiver's bearer token. An `ntfy_token`, if you set one, goes only to your `ntfy` server. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml`, and the certificate key lives in `~/.config/voice-for-terminal/tls/` (on Windows, `%USERPROFILE%\.config\voice-for-terminal`). On Linux and macOS both files are `chmod 600`.
 - **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
 

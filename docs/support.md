@@ -51,26 +51,26 @@ The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDI
   - Do not click **Allow** in Windows' own firewall prompt without an administrator account: Windows then creates a rule that blocks the Receiver. Running the install command again and answering `y` removes that rule, with the same approval.
   - If you cannot get administrator approval for the rules, the installer still finishes, but **Same Wi-Fi** does not work yet. **Anywhere (needs Tailscale)** needs no firewall rule, but setting it up on Windows needs PowerShell as administrator once; see [Receiver Setup (Windows)](../README.md#receiver-setup-windows). Without any administrator approval, your iPhone cannot reach the computer.
 - **macOS:** if macOS asks whether Python may accept incoming connections, choose **Allow**. If you chose **Deny**, open **System Settings > Network > Firewall > Options** and allow incoming connections for the Receiver's Python.
-- **Linux:** run the install command again. With `ufw` it asks before it opens the port for your local network; with `firewalld` it prints the commands. With another firewall, allow TCP port 8766 and UDP port 5353 (mDNS, the name lookup) from your local network yourself.
+- **Linux:** run the install command again. With `ufw` it asks before it opens TCP port 8766 for your local network; with `firewalld` it prints the commands for that port, and you run them. If your iPhone still does not find the computer with `firewalld`, also allow the name lookup: `sudo firewall-cmd --permanent --add-service=mdns`, then `sudo firewall-cmd --reload`. With another firewall, allow TCP port 8766 and UDP port 5353 (mDNS, the name lookup) from your local network yourself.
 
 ### The Transcript arrives but nothing is pasted
 
-The Transcript is on your clipboard, so you can paste it by hand. Then check:
+The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
-- **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux). The log says when a paste failed.
+- **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux).
 
 ### A Dictation is slow, or the GPU is not used
 
-The log line `Speech engine:` names the engine, model and device. With `device = "auto"`, Windows and Linux use an NVIDIA GPU if there is one, else the processor. If the GPU runs out of memory, the Receiver switches to the processor until it restarts. On Windows it also does that for any other CUDA failure; on Linux another CUDA failure is reported as an error. If you added an NVIDIA GPU or driver after installing, run the install command again. See [Graphics Card or Processor](../README.md#graphics-card-or-processor).
+The log line `Speech engine:` names the engine, model and device chosen at the start. A later line with `CUDA failed` means the Receiver switched to the processor. With `device = "auto"`, Windows and Linux use an NVIDIA GPU if there is one, else the processor. If the GPU runs out of memory, the Receiver switches to the processor until it restarts. On Windows it also does that for any other CUDA failure; on Linux another CUDA failure is reported as an error. If you added an NVIDIA GPU or driver after installing, run the install command again. See [Graphics Card or Processor](../README.md#graphics-card-or-processor).
 
-/voice for terminal is a personal project. Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary.
+/voice for terminal is a personal project. Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary; the first run on a real Intel Mac, and on macOS 13, is still pending.
 
 ### The Start-Dictation shortcut does nothing
 
 - Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime).
-- On Linux the shortcut is a keybind in your desktop's own settings. On Omarchy and Hyprland, run the install command again and answer `y` when it offers to add the keybind. On other desktops, bind the keys to the command the installer prints.
+- On Linux the shortcut is a keybind in your desktop's own settings. On Omarchy and Hyprland, run the install command again and answer `y` when it offers to add the keybind. If you chose Skip before, first delete the `start_dictation_shortcut` line in `config.toml`. On other desktops, bind the keys to the command the installer prints.
 - On Windows and macOS another program may already use the same keys. The log then says that the shortcut is not active. Choose another one in `start_dictation_shortcut` and restart the Receiver.
 
 ### Uninstall
