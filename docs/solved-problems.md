@@ -44,6 +44,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Such calls pass `-ErrorAction Stop` themselves when a failure must stop the installer.
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
+## The Windows installer judges a program by its exit code
+- What it does now: `install.ps1` continues when a program writes to its error output and exits with 0, in every PowerShell host.
+- Why this way: `uv` writes its progress there, and Windows PowerShell 5.1 turns it into errors when the host collects it, which `$ErrorActionPreference = 'Stop'` makes fatal.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: `Invoke-Native` in `install.ps1`, which runs the programs; test `test_the_exit_code_of_a_program_decides_whether_it_failed`.
+
 ## An interrupted Windows upgrade starts the Receiver again
 - What it does now: after an error or Ctrl+C during an upgrade, `install.ps1` tries to start the installed Receiver again once and says whether the upgrade failed or was interrupted. An interruption during package replacement may leave the Receiver stopped; the installer says so, and the next run rebuilds its environment. Once the start command succeeds, waiting for readiness does not restart the Receiver.
 - Why this way: PowerShell runs only `finally` after Ctrl+C, never `catch`, and Ctrl+C can end `uv` a moment before PowerShell, so `finally` waits briefly before it decides which of the two it was.

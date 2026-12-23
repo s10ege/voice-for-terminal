@@ -74,9 +74,16 @@ Environment overrides:
 "@
     }
 
+    # Runs a program, whose exit code alone says whether it failed. Windows PowerShell can turn its error
+    # output, such as the progress of uv, into errors. Only a program that does not start is an error here.
+    function Invoke-Native([string]$Program, [string[]]$Arguments) {
+        $ErrorActionPreference = 'Continue'
+        try { & $Program @Arguments } catch { throw }
+    }
+
     # Runs a program and stops the installer when it fails.
     function Invoke-Program([string]$FailureMessage, [string]$Program, [string[]]$Arguments) {
-        & $Program @Arguments
+        Invoke-Native $Program $Arguments
         if ($LASTEXITCODE -ne 0) {
             throw $FailureMessage
         }
@@ -194,7 +201,7 @@ Environment overrides:
             # rmdir removes links without following them, and \\?\ allows paths over 260 characters.
             $env:VFT_REMOVE_PATH = "\\?\$Path"
             try {
-                & "$env:SystemRoot\System32\cmd.exe" /d /v:on /c rmdir /s /q '"!VFT_REMOVE_PATH!"'
+                Invoke-Native "$env:SystemRoot\System32\cmd.exe" @('/d', '/v:on', '/c', 'rmdir', '/s', '/q', '"!VFT_REMOVE_PATH!"')
             }
             finally {
                 $env:VFT_REMOVE_PATH = $null
@@ -207,7 +214,7 @@ Environment overrides:
 
     function Install-Uv {
         # A damaged file does not start, which counts like a missing one.
-        $found = try { if (Test-Path $Uv) { & $Uv --version } } catch { }
+        $found = try { if (Test-Path $Uv) { Invoke-Native $Uv @('--version') } } catch { }
         if ("$found" -like "uv $UvVersion*") {
             return
         }
@@ -244,7 +251,7 @@ Environment overrides:
         # A package step that was cut off can leave half a package that looks installed, so start afresh.
         $unfinished = Test-Path -LiteralPath $UnfinishedMark
         $null = New-Item -ItemType File -Force -Path $UnfinishedMark
-        $found = try { if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' } } catch { }
+        $found = try { if (Test-Path $VenvPython) { Invoke-Native $VenvPython @('-c', 'import platform; print(platform.python_version())') } } catch { }
         if ($unfinished -or $found -ne $PythonVersion) {
             Write-Info "Creating a private Python $PythonVersion environment in $VenvDir..."
             if (-not $found) {
@@ -307,7 +314,7 @@ print(json.dumps({
     'program': os.path.realpath(os.path.join(sys.base_prefix, 'pythonw.exe')),
 }))
 '@
-        $json = & $VenvPython -c $code $ConfigFile
+        $json = Invoke-Native $VenvPython @('-c', $code, $ConfigFile)
         if ($LASTEXITCODE -ne 0) {
             throw "The Receiver cannot use $ConfigFile. Fix the problem above and run the installer again."
         }
@@ -433,7 +440,7 @@ print(json.dumps({
             Write-Info "Start-Dictation shortcut: keeping the choice saved in $ConfigFile."
             return
         }
-        $choices = @(& $VenvPython -m voice_for_terminal.hotkey choices)
+        $choices = @(Invoke-Native $VenvPython @('-m', 'voice_for_terminal.hotkey', 'choices'))
         if ($LASTEXITCODE -ne 0 -or -not $choices) {
             Write-Warn "Could not list Start-Dictation shortcuts, so none is set. Set start_dictation_shortcut in $ConfigFile to add one."
             return
@@ -595,7 +602,7 @@ try:
 except PairError:
     sys.exit(1)
 '@
-        & $VenvPython -c $code $ConfigFile
+        Invoke-Native $VenvPython @('-c', $code, $ConfigFile)
         return $LASTEXITCODE -eq 0
     }
 
@@ -698,7 +705,7 @@ except PairError:
         Wait-Receiver $facts.url $facts.port
 
         Write-Info 'Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here...'
-        & $VenvPython -m voice_for_terminal.speed --config $ConfigFile
+        Invoke-Native $VenvPython @('-m', 'voice_for_terminal.speed', '--config', $ConfigFile)
         if ($LASTEXITCODE -ne 0) {
             Write-Warn 'Could not measure the expected speed. Run this installer again to retry.'
         }

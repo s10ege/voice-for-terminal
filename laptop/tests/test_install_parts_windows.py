@@ -278,6 +278,40 @@ def test_windows_environment_paths_keep_their_location(installer: Installer, fla
     assert f"after: {value}|{value}|{value}" in result.stdout
 
 
+# --- Programs that write to their error output ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("program", "expected"),
+    [
+        ((sys.executable, 0), "done"),
+        ((sys.executable, 3), "stopped: it failed"),
+        ((None, 0), "stopped: "),
+    ],
+    ids=["success", "failure", "does-not-start"],
+)
+def test_the_exit_code_of_a_program_decides_whether_it_failed(
+    installer: Installer, program: tuple[str | None, int], expected: str
+) -> None:
+    """In a hosted PowerShell, Windows PowerShell 5.1 turns the error output of a program into errors."""
+    path, exit_code = program
+    code = f"import sys; print('progress', file=sys.stderr); sys.exit({exit_code})"
+    installer.replace(
+        "function Install-Receiver { $global:LASTEXITCODE = 0; "
+        f"Invoke-Program 'it failed' {quote(path or installer.folder / 'missing.exe')} @('-c', {quote(code)}); "
+        "Write-Host 'done' }"
+    )
+    script = f"try {{ & {quote(installer.script)} }} catch {{ Write-Host \"stopped: $_\" }}"
+
+    result = installer.run(
+        f"$shell = [powershell]::Create(); $null = $shell.AddScript({quote(script)}); $null = $shell.Invoke(); "
+        "$shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }"
+    )
+
+    assert result.stdout.startswith(expected)
+    assert ("it failed" in result.stdout) == (exit_code != 0)
+
+
 # --- Interrupted and failed upgrades ------------------------------------------------------------
 
 
