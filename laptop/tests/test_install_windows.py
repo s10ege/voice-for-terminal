@@ -279,9 +279,8 @@ def test_uninstall_removes_only_the_receivers_own_tailscale_route(
         ({"serve": {"Foreground": {"session": root_route()}}}, "runs in the foreground"),
         ({"serve": root_route(), "backend": "Stopped"}, "Tailscale is not running or signed in"),
         ({"serve": root_route(), "backend": "NeedsLogin"}, "Tailscale is not running or signed in"),
-        ({"serve": root_route(), "fail": "status --json"}, "Tailscale is not running or signed in"),
     ],
-    ids=["other-application", "no-routes", "foreground", "stopped", "signed-out", "no-service"],
+    ids=["other-application", "no-routes", "foreground", "stopped", "signed-out"],
 )
 def test_uninstall_leaves_other_tailscale_routes_alone(
     installed: InstalledReceiver, state: dict, message: str
@@ -306,6 +305,7 @@ def test_uninstall_without_tailscale_says_nothing_about_it(installed: InstalledR
 @pytest.mark.parametrize(
     ("call", "failure"),
     [
+        ("status --json", "fail"),
         ("status --json", "hang"),
         ("serve status --json", "fail"),
         ("serve status --json", "hang"),
@@ -348,9 +348,24 @@ def test_uninstall_shows_the_command_when_the_receiver_is_broken(installed: Inst
     output = installed.uninstall("-Uninstall -Purge")
 
     assert f"  tailscale {REMOVE_ROUTE}" in output.splitlines()
-    assert "cannot be checked" in output or "Could not check" in output
+    assert ("was not checked" if broken == "no-python" else "Could not check") in output
+    assert ("Its Tailscale Serve route may be left" in output) == (broken != "no-python")
     assert REMOVE_ROUTE not in tailscale.calls()
     assert tailscale.serve() == root_route()
+
+
+@windows_only
+def test_purge_after_a_plain_uninstall_does_not_say_the_route_may_be_left(installed: InstalledReceiver) -> None:
+    tailscale = FakeTailscale(installed.stubs, serve=root_route())
+    assert "Removed the Tailscale Serve route to this Receiver" in installed.uninstall()
+    calls = tailscale.calls()
+
+    output = installed.uninstall("-Uninstall -Purge")
+
+    assert "The Receiver's Python is already gone, so its Tailscale Serve route was not checked" in output
+    assert f"  tailscale {REMOVE_ROUTE}" in output.splitlines()
+    assert "Its Tailscale Serve route may be left" not in output
+    assert tailscale.calls() == calls
 
 
 # --- The whole lifecycle on a throwaway machine -------------------------------------------------

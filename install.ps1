@@ -624,7 +624,7 @@ except PairError:
     }
 
     # Removes only a background Tailscale Serve root handler that still proxies to this Receiver, by the
-    # rules of remove_tailscale_serve_route in install.sh. Returns $true when the route may be left. Never fatal.
+    # rules of remove_tailscale_serve_route in install.sh. Returns $true when a check or removal failed. Never fatal.
     function Remove-TailscaleRoute {
         $tailscale = Get-Command tailscale -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $tailscale) {
@@ -646,13 +646,6 @@ def tailscale(*arguments):
             raise RuntimeError(err.read().decode('utf-8', 'replace').strip() or f'tailscale failed (exit {code})')
         return out.read()
 
-def is_running():
-    try:
-        status = tailscale('status', '--json')
-    except RuntimeError:
-        return False
-    return json.loads(status).get('BackendState') == 'Running'
-
 def has_root_to_receiver(scope):
     return any(
         host_port.endswith(':443') and web.get('Handlers', {}).get('/', {}).get('Proxy') == target
@@ -661,7 +654,7 @@ def has_root_to_receiver(scope):
 
 verdict = 'unchecked'
 try:
-    if not is_running():
+    if json.loads(tailscale('status', '--json')).get('BackendState') != 'Running':
         verdict = 'stopped'
     else:
         config = load_config(sys.argv[1])
@@ -682,7 +675,6 @@ print(verdict)
         # Windows PowerShell can turn a program's error output into errors, which must not stop the uninstall.
         $ErrorActionPreference = 'Continue'
         $verdict = ''
-        $problem = 'Could not check the Tailscale Serve route, so it was left alone.'
         if (Test-Path -LiteralPath $VenvPython) {
             try {
                 $verdict = & $VenvPython -c $code $ConfigFile $tailscale.Source
@@ -692,7 +684,7 @@ print(verdict)
             }
         }
         else {
-            $problem = "The Receiver's Python is already gone, so its Tailscale Serve route cannot be checked."
+            $verdict = 'no-python'
         }
 
         switch ("$verdict") {
@@ -715,14 +707,17 @@ print(verdict)
             'failed' {
                 Write-Warn 'Could not remove the Tailscale Serve route. To remove it, run this line in PowerShell as administrator:'
             }
+            'no-python' {
+                Write-Info "The Receiver's Python is already gone, so its Tailscale Serve route was not checked. If tailscale serve status still shows a / route on port 443 to this Receiver, run this line in PowerShell as administrator:"
+            }
             default {
-                Write-Warn "$problem If tailscale serve status shows a / route on port 443 to this Receiver, run this line in PowerShell as administrator:"
+                Write-Warn 'Could not check the Tailscale Serve route, so it was left alone. If tailscale serve status shows a / route on port 443 to this Receiver, run this line in PowerShell as administrator:'
             }
         }
         Write-Host ''
         Write-Host '  tailscale serve --https=443 --set-path=/ off'
         Write-Host ''
-        return $true
+        return "$verdict" -ne 'no-python'
     }
 
     function Uninstall-Receiver {
