@@ -461,6 +461,8 @@ journalctl --user -u voice-for-terminal.service -n 50 --no-pager
 
   It takes effect at your next login. For the current session, run the part after `exec-once =` once in a terminal.
 
+  Hyprland ignores `hyprland.conf` when `~/.config/hypr/hyprland.lua` exists, so run the same command from the autostart of that Lua config instead.
+
 ### Uninstall
 
 The installer removes the Receiver on Linux and macOS. Run one of these from any directory:
