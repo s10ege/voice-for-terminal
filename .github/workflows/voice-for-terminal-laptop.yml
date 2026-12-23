@@ -113,6 +113,31 @@ jobs:
           wait_for_health
           agent_is_running
 
+          "$install_dir/.venv/bin/python" -c 'from importlib.metadata import distribution; import shutil; shutil.rmtree(distribution("segno").locate_file("segno"))'
+          HOME="$install_home" /bin/bash install.sh </dev/null >/dev/null 2>&1
+          agent_is_running
+          wait_for_health
+          echo "Environment repair and Receiver health passed"
+
+          mkdir "$RUNNER_TEMP/failed-source"
+          tar -xzf "$RUNNER_TEMP/source.tar.gz" -C "$RUNNER_TEMP/failed-source"
+          python - "$RUNNER_TEMP/failed-source/voice-for-terminal-main/laptop/pyproject.toml" <<'PY'
+          from pathlib import Path
+          import sys
+          project = Path(sys.argv[1])
+          project.write_text(project.read_text().replace('dependencies = [', 'dependencies = [\n    "vft-installer-test-unavailable-package==0.0.0",', 1))
+          PY
+          tar -czf "$RUNNER_TEMP/failed-source.tar.gz" -C "$RUNNER_TEMP/failed-source" voice-for-terminal-main
+          if HOME="$install_home" VOICE_FOR_TERMINAL_ARCHIVE_URL="file://$RUNNER_TEMP/failed-source.tar.gz" /bin/bash install.sh </dev/null >/dev/null 2>&1; then
+            echo "The update with an unavailable dependency must fail" >&2
+            exit 1
+          fi
+          cmp laptop/pyproject.toml "$install_dir/laptop/pyproject.toml"
+          launchctl kickstart -k "$agent"
+          agent_is_running
+          wait_for_health
+          echo "Update recovery and fresh Receiver health passed"
+
           HOME="$install_home" /bin/bash install.sh </dev/null
           agent_is_running
           wait_for_health
