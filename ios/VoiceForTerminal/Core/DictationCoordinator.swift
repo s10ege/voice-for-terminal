@@ -458,7 +458,7 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
-        let token = settingsStore.loadToken()
+        let token = settingsStore.pairedToken
         isUploading = true
         uploadingClipID = fileURL.lastPathComponent
 

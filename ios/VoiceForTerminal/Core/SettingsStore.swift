@@ -47,15 +47,16 @@ struct UnsentClip: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Persists the Tailscale base URL, the paired same-Wi-Fi receiver, language choice, and
-/// the Unsent Clips (file name, language, save time) in UserDefaults and the bearer token in Keychain
-/// (accessible after first unlock).
+/// Persists the Tailscale base URL, the paired same-Wi-Fi receiver, whether the Receiver of this Pairing
+/// has shown that it is the paired one, language choice, and the Unsent Clips (file name, language, save
+/// time) in UserDefaults and the bearer token in Keychain (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voice-for-terminal.baseURL"
         static let localHost = "voice-for-terminal.localHost"
         static let localPort = "voice-for-terminal.localPort"
         static let localFingerprint = "voice-for-terminal.localFingerprint"
+        static let receiverAnswered = "voice-for-terminal.receiverAnswered"
         static let unsentClips = "voice-for-terminal.unsentClips"
         static let pendingRecordingFileName = "voice-for-terminal.pendingRecordingFileName"
         static let language = "voice-for-terminal.language"
@@ -204,6 +205,18 @@ final class SettingsStore: @unchecked Sendable {
         (try? tokenStore.loadToken()) ?? ""
     }
 
+    /// The token, and what the app remembers about the Receiver of this Pairing.
+    var pairedToken: PairedToken {
+        let token = loadToken()
+        return PairedToken(
+            value: token,
+            wasAnswered: !token.isEmpty && userDefaults.bool(forKey: Keys.receiverAnswered)
+        ) { [self] in
+            userDefaults.set(true, forKey: Keys.receiverAnswered)
+        }
+    }
+
+    /// A saved token is a new Pairing: its Receiver has not answered yet.
     func saveToken(_ token: String) throws {
         try tokenStore.saveToken(token)
     }
@@ -213,7 +226,7 @@ final class SettingsStore: @unchecked Sendable {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let previous = try tokenStore.loadToken() ?? ""
         guard previous != trimmed else { return false }
-        try tokenStore.saveToken(trimmed)
+        try saveToken(trimmed)
         guard localReceiver != nil else { return false }
         localReceiver = nil
         return true

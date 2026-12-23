@@ -49,7 +49,12 @@ private final class TLSReceiver: @unchecked Sendable {
     private func receive(on connection: NWConnection, clip: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, isComplete, error in
             guard let data, !isComplete, error == nil else { return connection.cancel() }
-            let received = clip + data
+            var received = clip + data
+            if received.starts(with: Data("GET /health".utf8)), received.range(of: Data("\r\n\r\n".utf8)) != nil {
+                let health = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}"
+                connection.send(content: Data(health.utf8), completion: .idempotent)
+                received = Data()
+            }
             if let answer, received.range(of: PinnedTransportTests.clip) != nil {
                 connection.send(content: answer, completion: .idempotent)
             }

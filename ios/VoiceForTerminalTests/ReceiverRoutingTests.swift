@@ -243,7 +243,7 @@ final class ReceiverRoutingTests: XCTestCase {
         } catch let error as DictationClientError {
             XCTAssertEqual(error, .noAnswer)
         }
-        XCTAssertEqual(tailscale.recordedPaths, ["/dictate"])
+        XCTAssertEqual(tailscale.recordedPaths, ["/health", "/dictate"])
     }
 
     func testWhenNeitherWiFiNorTailscaleWorksTheErrorSaysSo() async throws {
@@ -287,11 +287,11 @@ final class ReceiverRoutingTests: XCTestCase {
     func testHealthCheckReportsWhichPathWorked() async throws {
         let wifiClient = makeClient(local: .healthy(), tailscale: .healthy())
         let both = ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL)
-        let wifiPath = try await wifiClient.checkHealth(endpoints: both)
+        let wifiPath = try await wifiClient.checkHealth(endpoints: both, token: "tok")
         XCTAssertEqual(wifiPath, .localNetwork)
 
         let fallbackClient = makeClient(local: .unreachable(), tailscale: .healthy())
-        let fallbackPath = try await fallbackClient.checkHealth(endpoints: both)
+        let fallbackPath = try await fallbackClient.checkHealth(endpoints: both, token: "tok")
         XCTAssertEqual(fallbackPath, .tailscale)
     }
 
@@ -299,8 +299,8 @@ final class ReceiverRoutingTests: XCTestCase {
         let wifi = RoutingTransport.healthy()
         let client = makeClient(local: wifi, tailscale: .healthy())
 
-        _ = try await client.checkHealth(endpoints: ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL))
-        _ = try await client.checkHealth(endpoints: ReceiverEndpoints(local: local))
+        _ = try await client.checkHealth(endpoints: ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL), token: "tok")
+        _ = try await client.checkHealth(endpoints: ReceiverEndpoints(local: local), token: "tok")
 
         let requests = wifi.recordedRequests
         XCTAssertEqual(requests.map { $0.url?.scheme }, ["https", "https"])

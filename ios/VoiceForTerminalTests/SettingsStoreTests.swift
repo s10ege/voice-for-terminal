@@ -145,6 +145,38 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNotNil(store.localReceiver)
     }
 
+    @MainActor
+    func testARightAnswerIsRememberedUntilTheTokenIsSavedAgain() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        let first = UUID().uuidString
+        try store.saveToken(first)
+        XCTAssertEqual(store.pairedToken.value, first)
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+
+        store.pairedToken.rememberAnswer()
+        XCTAssertTrue(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).pairedToken.wasAnswered)
+        XCTAssertFalse(try store.saveManualToken(" \(first) "))
+        XCTAssertTrue(store.pairedToken.wasAnswered)
+
+        try store.saveToken(first)
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+        store.pairedToken.rememberAnswer()
+        _ = try store.saveManualToken(UUID().uuidString)
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+    }
+
+    @MainActor
+    func testAnAnswerForAnEarlierPairingIsNotRemembered() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        try store.saveToken(UUID().uuidString)
+        let earlier = store.pairedToken
+        try store.saveToken(UUID().uuidString)
+
+        earlier.rememberAnswer()
+
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+    }
+
     func testUnsentClipsSurviveDataContainerMove() {
         let oldRecordings = URL(fileURLWithPath: "/containers/OLD-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)
         let newRecordings = URL(fileURLWithPath: "/containers/NEW-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)

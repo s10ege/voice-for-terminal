@@ -586,7 +586,7 @@ struct SettingsView: View {
         }
         connectionStatus = .testing
         do {
-            let path = try await client.checkHealth(endpoints: endpoints)
+            let path = try await client.checkHealth(endpoints: endpoints, token: settingsStore.pairedToken)
             guard endpoints == settingsStore.receiverEndpoints else { return }
             connectionStatus = .connected(path)
         } catch {

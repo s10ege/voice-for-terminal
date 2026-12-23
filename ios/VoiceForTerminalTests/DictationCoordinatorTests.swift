@@ -31,7 +31,10 @@ private final class CoordinatorMockHTTPTransport: HTTPTransport, @unchecked Send
     private let lock = NSLock()
     private var handlers: [Handler]
     private var defaultHandler: Handler?
+    /// Every request but `/health`.
     private(set) var recordedRequests: [URLRequest] = []
+    /// The reply to `/health`, by default the one of an older Receiver.
+    var healthReply: @Sendable (URLRequest) -> Data = { _ in Data(#"{"ok":true}"#.utf8) }
 
     var requestCount: Int {
         lock.withLock { recordedRequests.count }
@@ -54,6 +57,10 @@ private final class CoordinatorMockHTTPTransport: HTTPTransport, @unchecked Send
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if let url = request.url, url.path() == "/health" {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (healthReply(request), response)
+        }
         let handler: Handler = lock.withLock {
             recordedRequests.append(request)
             if !handlers.isEmpty {
@@ -1150,7 +1157,40 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent.")
     }
 
+    @MainActor
+    func testTheClipIsKeptUntilThePairedReceiverAnswersAgain() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        let olderReply = fixture.transport.healthReply
+        let rightReply: @Sendable (URLRequest) -> Data = { healthReply(to: $0, token: "test-token") }
+        fixture.transport.healthReply = rightReply
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+
+        fixture.transport.healthReply = olderReply
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        XCTAssertEqual(coordinator.unsentClips.count, 1)
+        XCTAssertEqual(coordinator.lastStatusMessage, DictationClientError.notPairedReceiver.localizedDescription)
+        XCTAssertEqual(
+            fixture.liveActivity.lastFailedMessage,
+            "This is not your paired Receiver. Nothing was sent."
+        )
+
+        await coordinator.retryUnsentClip(try XCTUnwrap(coordinator.unsentClips.first))
+        XCTAssertEqual(coordinator.unsentClips.count, 1)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+
+        fixture.transport.healthReply = rightReply
+        await coordinator.retryUnsentClip(try XCTUnwrap(coordinator.unsentClips.first))
+        XCTAssertTrue(coordinator.unsentClips.isEmpty)
+        XCTAssertEqual(fixture.transport.requestCount, 2)
+    }
+
     func testLockScreenFailureSaysWhatHappenedToTheClip() {
+        let notPaired = "This is not your paired Receiver. Nothing was sent."
         let notSent = ("Not sent. Open the app to send again.", "Not sent.")
         let pairAgain = ("Not sent. Pair again in the app, then send again.", "Not sent. Pair again in the app.")
         let tooLarge = "Not sent. The Clip is too large."
@@ -1163,6 +1203,7 @@ final class DictationCoordinatorTests: XCTestCase {
             (URLError(.notConnectedToInternet), notSent),
             (DictationClientError.unauthorized, pairAgain),
             (DictationClientError.certificateMismatch, pairAgain),
+            (DictationClientError.notPairedReceiver, (notPaired, notPaired)),
             (DictationClientError.recordingTooLarge(byteCount: 30_000_000), (tooLarge, tooLarge)),
             (DictationClientError.transcriptionFailed,
              ("No Transcript made. Open the app to send again.", "No Transcript made.")),

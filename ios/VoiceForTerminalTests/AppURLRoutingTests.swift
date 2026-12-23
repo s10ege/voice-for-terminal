@@ -29,7 +29,11 @@ private final class MockURLTestHTTPTransport: HTTPTransport, @unchecked Sendable
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try handler(request)
+        if let url = request.url, url.path() == "/health" {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"ok":true}"#.utf8), response)
+        }
+        return try handler(request)
     }
 }
 
