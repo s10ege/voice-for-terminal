@@ -16,21 +16,40 @@ protocol LiveActivityManaging: AnyObject {
 final class LiveActivityManager: LiveActivityManaging {
     private var currentActivity: Activity<DictationActivityAttributes>?
 
+    init() {
+        // A Lock Screen press may start a new activity before this task runs.
+        let leftovers = Activity<DictationActivityAttributes>.activities
+        Task {
+            for activity in leftovers {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }
+
+    static func content(
+        for state: DictationActivityAttributes.ContentState,
+        now: Date = Date()
+    ) -> ActivityContent<DictationActivityAttributes.ContentState> {
+        let staleDate: Date?
+        switch state.phase {
+        case .listening:
+            staleDate = now.addingTimeInterval(SilenceDetector.defaultMaxDuration + 15)
+        case .uploading:
+            // Allow both connection checks and time to finish the request.
+            staleDate = now.addingTimeInterval(DictationClient.maxDictateTimeout + 30)
+        default:
+            staleDate = nil
+        }
+        return ActivityContent(state: state, staleDate: staleDate)
+    }
+
     var areActivitiesEnabled: Bool {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
     func startListening(startedAt: Date) async throws {
-        for stale in Activity<DictationActivityAttributes>.activities {
-            await stale.end(nil, dismissalPolicy: .immediate)
-        }
-        currentActivity = nil
-
         let attributes = DictationActivityAttributes(sessionID: UUID().uuidString)
-        let content = ActivityContent<DictationActivityAttributes.ContentState>(
-            state: .listening(startedAt: startedAt),
-            staleDate: nil
-        )
+        let content = Self.content(for: .listening(startedAt: startedAt))
         currentActivity = try Activity<DictationActivityAttributes>.request(
             attributes: attributes,
             content: content,
@@ -40,19 +59,13 @@ final class LiveActivityManager: LiveActivityManaging {
 
     func updateUploading(startedAt: Date) async {
         guard let activity = currentActivity else { return }
-        let content = ActivityContent<DictationActivityAttributes.ContentState>(
-            state: .uploading(startedAt: startedAt),
-            staleDate: nil
-        )
+        let content = Self.content(for: .uploading(startedAt: startedAt))
         await activity.update(content)
     }
 
     func finishSent(_ state: DictationActivityAttributes.ContentState) async {
         guard let activity = currentActivity else { return }
-        let content = ActivityContent<DictationActivityAttributes.ContentState>(
-            state: state,
-            staleDate: nil
-        )
+        let content = Self.content(for: state)
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
         await activity.end(
@@ -63,10 +76,7 @@ final class LiveActivityManager: LiveActivityManaging {
 
     func finishFailed(startedAt: Date, message: String, alert: Bool) async {
         guard let activity = currentActivity else { return }
-        let content = ActivityContent<DictationActivityAttributes.ContentState>(
-            state: .failed(startedAt: startedAt, message: message),
-            staleDate: nil
-        )
+        let content = Self.content(for: .failed(startedAt: startedAt, message: message))
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
         if alert {
@@ -82,7 +92,7 @@ final class LiveActivityManager: LiveActivityManaging {
 
     func endImmediately() async {
         guard let activity = currentActivity else { return }
-        await activity.end(nil, dismissalPolicy: .immediate)
         currentActivity = nil
+        await activity.end(nil, dismissalPolicy: .immediate)
     }
 }

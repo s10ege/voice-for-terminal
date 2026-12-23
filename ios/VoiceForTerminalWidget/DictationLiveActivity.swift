@@ -5,51 +5,55 @@ import WidgetKit
 struct DictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DictationActivityAttributes.self) { context in
-            LockScreenBannerView(state: context.state)
+            LockScreenBannerView(state: context.state.displayed(isStale: context.isStale))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .activityBackgroundTint(Color.black.opacity(0.85))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let state = context.state.displayed(isStale: context.isStale)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(title(for: context.state.phase), systemImage: iconName(for: context.state.phase))
+                    Label(title(for: state.phase), systemImage: iconName(for: state.phase))
                         .font(.headline)
-                        .foregroundStyle(tint(for: context.state.phase))
+                        .foregroundStyle(tint(for: state.phase))
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if context.state.phase == .listening {
-                        Text(context.state.startedAt, style: .timer)
+                    if state.phase == .listening {
+                        Text(state.startedAt, style: .timer)
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.trailing)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(subtitle(for: context.state))
+                    Text(subtitle(for: state))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .privacySensitive(context.state.isDetailPrivacySensitive)
+                        .privacySensitive(state.isDetailPrivacySensitive)
                 }
             } compactLeading: {
-                Image(systemName: iconName(for: context.state.phase))
-                    .foregroundStyle(tint(for: context.state.phase))
+                Image(systemName: iconName(for: state.phase))
+                    .accessibilityLabel(title(for: state.phase))
+                    .foregroundStyle(tint(for: state.phase))
             } compactTrailing: {
-                if context.state.phase == .listening {
-                    Text(context.state.startedAt, style: .timer)
+                if state.phase == .listening {
+                    Text(state.startedAt, style: .timer)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.white)
                         .frame(width: 44, alignment: .trailing)
                 } else {
-                    Text(shortStatus(for: context.state.phase))
+                    Text(shortStatus(for: state.phase))
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(tint(for: context.state.phase))
+                        .foregroundStyle(tint(for: state.phase))
                 }
             } minimal: {
-                Image(systemName: iconName(for: context.state.phase))
-                    .foregroundStyle(tint(for: context.state.phase))
+                Image(systemName: iconName(for: state.phase))
+                    .accessibilityLabel(title(for: state.phase))
+                    .foregroundStyle(tint(for: state.phase))
             }
         }
     }
@@ -104,7 +108,7 @@ struct DictationLiveActivity: Widget {
         case .sent:
             return "Transcript sent"
         case .interrupted:
-            return "Interrupted"
+            return "Open the app to check the last Dictation."
         case .failed:
             return "Sending failed"
         }
@@ -120,6 +124,7 @@ private struct LockScreenBannerView: View {
                 .font(.title2)
                 .foregroundStyle(tintColor)
                 .frame(width: 32)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
@@ -137,7 +142,8 @@ private struct LockScreenBannerView: View {
                     Text(detail)
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.8))
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
                         .privacySensitive(state.isDetailPrivacySensitive)
                 }
             }

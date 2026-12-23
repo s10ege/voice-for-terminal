@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import SwiftUI
 import UIKit
@@ -1222,6 +1223,24 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Interrupted, sent what was recorded. hello world")
         XCTAssertEqual(fixture.liveActivity.lastSentState?.phase, .interrupted)
         XCTAssertEqual(fixture.liveActivity.lastSentPreview, "Sent what was recorded.")
+    }
+
+    @MainActor
+    func testStaleActivityReplacesOnlyRunningPhasesWithInterrupted() throws {
+        let start = Date()
+        let upload = start.addingTimeInterval(300)
+        let listening = LiveActivityManager.content(for: .listening(startedAt: start), now: start)
+        let sending = LiveActivityManager.content(for: .uploading(startedAt: start), now: upload)
+        XCTAssertGreaterThan(try XCTUnwrap(listening.staleDate), start.addingTimeInterval(300))
+        XCTAssertGreaterThan(try XCTUnwrap(sending.staleDate), upload.addingTimeInterval(614))
+        for state in [listening.state, sending.state] {
+            XCTAssertEqual(state.displayed(isStale: false), state)
+            XCTAssertEqual(state.displayed(isStale: true).phase, .interrupted)
+            XCTAssertNil(state.displayed(isStale: true).detail)
+        }
+        let sent = DictationActivityAttributes.ContentState.sent(startedAt: start, preview: "hello")
+        XCTAssertEqual(sent.displayed(isStale: true), sent)
+        XCTAssertNil(LiveActivityManager.content(for: sent).staleDate)
     }
 
     // MARK: - Idle timer & recording lifecycle

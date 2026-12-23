@@ -19,6 +19,11 @@ struct DictationActivityAttributes: ActivityAttributes, Sendable {
             phase == .sent
         }
 
+        func displayed(isStale: Bool) -> ContentState {
+            guard isStale, phase == .listening || phase == .uploading else { return self }
+            return ContentState(phase: .interrupted, startedAt: startedAt, detail: nil)
+        }
+
         static func listening(startedAt: Date = Date()) -> ContentState {
             ContentState(phase: .listening, startedAt: startedAt, detail: nil)
         }
