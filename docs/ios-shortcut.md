@@ -58,7 +58,7 @@ Add these five actions in order:
 
 1. Run **/voice for terminal** once from the Shortcuts app.
 2. When iOS prompts for **Microphone** access and permission to connect to `https://<laptop>.<tailnet>.ts.net`, tap **Allow** / **Always Allow**.
-3. Speak a sentence, then tap the screen to finish recording.
+3. Speak a sentence, then tap the screen to finish recording. Keep each recording under 5 minutes; the Receiver refuses longer ones.
 4. Your laptop transcribes the audio locally and pastes the text into the focused window without pressing Enter. The iPhone shows the server's reply, for example `{"text": "your sentence"}`.
 
 ## Ways to Start the Shortcut
@@ -97,6 +97,7 @@ If you use `voice-for-terminal-notify` from a laptop keybind to cue your phone, 
 - **`{"error": "unauthorized"}`:** Verify the `Authorization` header value starts with `Bearer ` (one space) followed by the exact `token` from `~/.config/voice-for-terminal/config.toml`.
 - **`{"error": "not found"}`:** Check that **Method** is `POST` and that the URL ends in exactly `/dictate`, all lowercase, with no typo and no `/` after it (`/dictate/` fails).
 - **`{"error": "undecodable audio"}`, `{"error": "empty body"}`, or another `Content-Length` error:** Confirm **Request Body** in **Get Contents of URL** is set to **File** and points to **Recorded Audio** (not `JSON` or `Form`).
+- **`{"error": "audio is longer than 5 minutes"}`:** Record again and tap to finish before 5 minutes, or split a long dictation into several.
 - **`{"error": "transcription failed"}`:** The laptop could not transcribe the recording; check the receiver log with `journalctl --user -u voice-for-terminal.service` on Linux, `tail -n 50 ~/Library/Logs/voice-for-terminal/receiver.log` on macOS or `Get-Content -Tail 50 $env:LOCALAPPDATA\voice-for-terminal\logs\receiver.log` in PowerShell on Windows.
 - **Connection fails or times out:** Confirm Tailscale is connected on the iPhone and `tailscale serve status` on the laptop shows your HTTPS URL forwarding to `http://127.0.0.1:8765`.
 - **Recording stops when the screen turns off:** The Shortcut's **Record Audio** action ends when iOS Auto-Lock turns the screen off. For long dictations, raise Auto-Lock (**Settings** -> **Display & Brightness** -> **Auto-Lock**) or use the native /voice for terminal iOS app.

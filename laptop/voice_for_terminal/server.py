@@ -29,7 +29,7 @@ from voice_for_terminal.hotkey import register_start_dictation
 from voice_for_terminal.macos import MacMainLoop
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
-from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
+from voice_for_terminal.transcribe import AudioDecodeError, AudioTooLongError, TranscriptionError
 from voice_for_terminal.win32 import WinHotkeys
 from voice_for_terminal.windows_task import MAX_LOG_BYTES
 from voice_for_terminal.wordlist import WordLists
@@ -292,6 +292,9 @@ class VoiceForTerminalHandler(RequestHandler):
             if server.word_lists is not None:
                 options["initial_prompt"] = server.word_lists.prompt()
             raw_text = server.transcriber.transcribe(bytes(self._body), language=self._language, **options)
+        except AudioTooLongError as exc:
+            logger.warning("Rejected a Clip (%d bytes): %s", len(self._body), exc)
+            return 400, {"error": str(exc)}
         except AudioDecodeError as exc:
             logger.warning("Rejected undecodable audio (%d bytes): %s", len(self._body), exc)
             return 400, {"error": "undecodable audio"}

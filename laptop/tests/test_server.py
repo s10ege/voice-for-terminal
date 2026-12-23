@@ -366,6 +366,19 @@ def test_dictate_returns_400_on_undecodable_audio() -> None:
         assert pasted == []
 
 
+def test_dictate_says_when_a_clip_is_too_long() -> None:
+    from test_transcribe import _encode_silence
+
+    long_clip = _encode_silence("wav", "pcm_s16le", 400, sample_rate=1000)
+    transcriber = WhisperTranscriber("no-model-is-loaded", device="cpu")
+    with running_server(transcribe_fn=transcriber.transcribe) as (addr, _stub, pasted):
+        status, payload = _request(
+            addr, "POST", "/dictate", body=long_clip, headers={"Authorization": "Bearer test-secret"}
+        )
+    assert (status, payload) == (400, {"error": "audio is longer than 5 minutes"})
+    assert pasted == []
+
+
 def test_dictate_returns_503_on_transcription_failure() -> None:
     def failing_whisper(_data: bytes) -> str:
         raise TranscriptionError("CUDA OOM")

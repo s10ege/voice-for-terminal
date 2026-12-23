@@ -29,10 +29,16 @@ CPU_COMPUTE_TYPE = "int8"
 # FFmpeg's names of the only containers it may read: .m4a from the app, the demo and the iOS Shortcut,
 # .wav for the speed check, .wav and .mp3 for the accuracy benchmark.
 AUDIO_CONTAINERS = "mov,wav,mp3"
+# The app stops recording at 5 minutes; the rest is slack for a timer that fires late.
+MAX_CLIP_SECONDS = 330.0
 
 
 class AudioDecodeError(ValueError):
     """Raised when uploaded audio bytes are empty or cannot be decoded."""
+
+
+class AudioTooLongError(AudioDecodeError):
+    """Raised when a Clip is longer than the app records."""
 
 
 class TranscriptionError(RuntimeError):
@@ -141,7 +147,12 @@ def decode_audio_bytes(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
             if not audio_streams:
                 raise AudioDecodeError("No audio stream found in payload")
             stream = audio_streams[0]
+            seconds = 0.0
             for frame in container.decode(stream):
+                # Counted before resampling, which can make a low sample rate many times larger.
+                seconds += frame.samples / frame.sample_rate
+                if seconds > MAX_CLIP_SECONDS:
+                    raise AudioTooLongError("audio is longer than 5 minutes")
                 for resampled in resampler.resample(frame):
                     chunks.append(resampled.to_ndarray().tobytes())
             for resampled in resampler.resample(None):

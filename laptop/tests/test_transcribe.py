@@ -90,6 +90,33 @@ def test_other_audio_formats_are_refused(container_format: str, codec: str) -> N
         decode_audio_bytes(clip)
 
 
+def test_a_clip_as_long_as_the_app_records_is_decoded_whole() -> None:
+    clip = _encode_silence("mp4", "aac", 301)
+    assert abs(decode_audio_bytes(clip).size / 16000 - 301) < 0.5
+
+
+@pytest.mark.parametrize("sample_rate", [16000, 8, 1])
+def test_decoding_stops_soon_after_five_minutes(sample_rate: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    decoded_seconds = 0.0
+
+    class CountingResampler:
+        def __init__(self, **kwargs: object) -> None:
+            self._real = real_resampler(**kwargs)
+
+        def resample(self, frame: av.AudioFrame | None) -> list[av.AudioFrame]:
+            nonlocal decoded_seconds
+            if frame is not None:
+                decoded_seconds += frame.samples / frame.sample_rate
+            return self._real.resample(frame)
+
+    real_resampler = av.AudioResampler
+    monkeypatch.setattr(av, "AudioResampler", CountingResampler)
+    clip = _encode_silence("wav", "pcm_s16le", 1200, sample_rate=sample_rate)
+    with pytest.raises(AudioDecodeError, match="longer than 5 minutes"):
+        decode_audio_bytes(clip)
+    assert decoded_seconds <= 330
+
+
 @pytest.mark.parametrize("source_rate", [16000, 48000])
 def test_decode_aac_keeps_length_and_continuity(source_rate: int) -> None:
     duration_s = 10.0
