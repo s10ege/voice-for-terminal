@@ -42,7 +42,7 @@ class Installer:
         self.script = tmp_path / "install.ps1"
         self.log = tmp_path / "steps.log"
         self.env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
-        self.env |= {"LOCALAPPDATA": str(self.profile / "Local"), "USERPROFILE": str(self.profile), "NO_COLOR": "1"}
+        self.env |= {"LOCALAPPDATA": str(self.profile / "Local"), "USERPROFILE": str(self.profile)}
 
     def replace(self, functions: str) -> None:
         """Write the installer with `functions` defined after its own, so they win."""
@@ -59,7 +59,7 @@ class Installer:
         with output.open("wb") as file:
             result = subprocess.run(
                 [self.shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-                 command or f"& {quote(self.script)} {flags}"],
+                 command or f"try {{ & {quote(self.script)} {flags} }} catch {{ Write-Host ('ERROR: ' + $_); exit 1 }}"],
                 env=self.env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=file, stderr=subprocess.STDOUT,
                 timeout=90, check=False,
             )  # fmt: skip
@@ -108,3 +108,102 @@ def test_a_uv_that_does_not_run_is_downloaded_again(installer: Installer, right_
         assert result.returncode != 0
         assert "checksum" in result.stdout
         assert uv.read_bytes() == b"half a file"
+
+
+# --- The logon task of another account ----------------------------------------------------------
+
+
+OTHER_SID = "S-1-5-21-1-2-3-1002"
+
+
+def fake_task(xml_user: str | None, listed_user: str | None) -> str:
+    """The logon task as Windows shows it: the XML has the registered user, the listing often only a name."""
+    xml = f"<Task><Principals><Principal><UserId>{xml_user}</UserId></Principal></Principals></Task>"
+    export = quote(xml) if xml_user else "throw 'Access is denied.'"
+    return (
+        f"function Get-CurrentSid {{ '{MY_SID}' }}\n"
+        "function Assert-Platform { }\n"
+        "function Get-ScheduledTask { [pscustomobject]@{ TaskName = 'voice-for-terminal'; TaskPath = '\\'; "
+        f"State = 'Running'; Principal = [pscustomobject]@{{ UserId = {quote(listed_user or '')} }} }} }}\n"
+        f"function Export-ScheduledTask {{ {export} }}\n"
+        "function Stop-ScheduledTask { Step 'stop' }\n"
+        "function Unregister-ScheduledTask { Step 'unregister' }\n"
+        "function Install-Uv { Step 'download'; throw 'end of the test' }\n"
+        "function Remove-Tree { Step 'remove' }\n"
+        "function Test-ReceiverFirewallRule { $false }\n"
+    )
+
+
+@pytest.mark.parametrize("flags", ["", "-Uninstall", "-Uninstall -Purge"])
+@pytest.mark.parametrize(
+    ("xml_user", "listed_user", "message"),
+    [
+        (OTHER_SID, "other", "belongs to another account"),
+        (None, OTHER_SID, "belongs to another account"),
+        (None, None, "Could not read which account"),
+        (None, "no-such-account-here", "Could not read which account"),
+    ],
+    ids=["other", "other-without-xml", "no-owner", "unknown-name"],
+)
+def test_the_logon_task_of_another_account_is_left_alone(
+    installer: Installer, flags: str, xml_user: str | None, listed_user: str | None, message: str
+) -> None:
+    installer.replace(fake_task(xml_user, listed_user))
+
+    result = installer.run(flags=flags)
+
+    assert result.returncode != 0
+    assert message in result.stdout
+    assert "nothing was changed" in result.stdout
+    assert "Unregister-ScheduledTask -TaskName 'voice-for-terminal'" in result.stdout
+    assert installer.steps() == []
+
+
+@pytest.mark.parametrize(("xml_user", "listed_user"), [(MY_SID, "me"), (None, MY_SID)], ids=["xml", "listing"])
+def test_the_logon_task_of_the_same_account_is_upgraded_and_removed(
+    installer: Installer, xml_user: str | None, listed_user: str
+) -> None:
+    installer.replace(fake_task(xml_user, listed_user))
+
+    installer.run()
+    assert installer.steps() == ["download"]
+
+    result = installer.run(flags="-Uninstall")
+    assert result.returncode == 0
+    assert installer.steps() == ["unregister", "stop", "remove"]
+
+
+def test_an_install_stops_when_windows_hides_the_logon_task(installer: Installer) -> None:
+    """A normal window does not list the task of another account, but asking for it by name is refused."""
+    installer.replace(
+        fake_task(MY_SID, "me")
+        + "function Get-ScheduledTask { }\n"
+        + "function New-Object { $folder = New-Module -AsCustomObject { function GetTask { "
+        "throw [UnauthorizedAccessException]'Access is denied.' } }; $global:folder = $folder; "
+        "New-Module -AsCustomObject { function Connect { }; function GetFolder { $global:folder } } }\n"
+    )
+
+    result = installer.run()
+    assert result.returncode != 0
+    assert "Could not read which account" in result.stdout
+    assert installer.steps() == []
+
+    # An uninstall cannot reach that task, and still removes this account's own files.
+    assert installer.run(flags="-Uninstall").returncode == 0
+    assert installer.steps() == ["remove"]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs real Windows accounts")
+@pytest.mark.parametrize("name", ["$identity.User.Value", "$identity.Name", "($identity.Name -split '\\\\')[-1]"])
+def test_every_way_windows_names_the_current_account_counts_as_the_same(installer: Installer, name: str) -> None:
+    installer.replace(
+        "$identity = [Security.Principal.WindowsIdentity]::GetCurrent()\n"
+        "function Export-ScheduledTask { throw 'Access is denied.' }\n"
+        f"function Get-ReceiverTask {{ [pscustomobject]@{{ Principal = [pscustomobject]@{{ UserId = {name} }} }} }}\n"
+        "function Assert-Platform { }\n"
+        "function Install-Uv { Step 'download'; throw 'end of the test' }\n"
+    )
+
+    installer.run()
+
+    assert installer.steps() == ["download"]

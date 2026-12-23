@@ -118,6 +118,61 @@ Environment overrides:
         Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     }
 
+    function Get-CurrentSid {
+        [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    }
+
+    # Returns nothing when the account cannot be read. The task's XML has the SID it was registered with;
+    # the task object often has only a name, which can be the same for a local and a domain account.
+    function Get-TaskOwnerSid($Task) {
+        $user = try {
+            ([xml](Export-ScheduledTask -TaskName $Task.TaskName -TaskPath $Task.TaskPath -ErrorAction Stop)).Task.Principals.Principal.UserId
+        }
+        catch { }
+        if (-not $user) {
+            $user = $Task.Principal.UserId
+        }
+        if ($user -like 'S-1-*') {
+            return $user
+        }
+        try { ([Security.Principal.NTAccount]$user).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+    }
+
+    # A normal window does not list a task it may not read, but Windows refuses it by name.
+    function Test-HiddenTask {
+        try {
+            $service = New-Object -ComObject Schedule.Service
+            $service.Connect()
+            $null = $service.GetFolder('\').GetTask($TaskName)
+        }
+        catch {
+            return $_.Exception.GetBaseException().HResult -eq 0x80070005  # Access is denied.
+        }
+        return $false
+    }
+
+    # The task has one name for the whole PC, and the Receivers of two accounts could not share their ports.
+    # So a task of another account, or of an unknown one, stops the installer before it changes anything.
+    function Assert-OwnTask {
+        $tasks = @(Get-ReceiverTask)
+        $owners = @($tasks | ForEach-Object { "$(Get-TaskOwnerSid $_)" })
+        # An uninstall never reaches a hidden task, so it can still remove this account's own files.
+        if (-not $tasks -and -not $Uninstall -and (Test-HiddenTask)) {
+            $owners = @('')
+        }
+        foreach ($owner in $owners) {
+            if ($owner -eq (Get-CurrentSid)) {
+                continue
+            }
+            $problem = 'Could not read which account the logon task of the Receiver belongs to, so nothing was changed. Run this command from the account that installed the Receiver.'
+            if ($owner) {
+                $name = try { ([Security.Principal.SecurityIdentifier]$owner).Translate([Security.Principal.NTAccount]).Value } catch { $owner }
+                $problem = "The Receiver on this PC belongs to another account ($name), so nothing was changed. Only one account can have it: upgrade or uninstall it from that account."
+            }
+            throw "$problem If that account no longer exists, first run this line in PowerShell as administrator: Unregister-ScheduledTask -TaskName '$TaskName'"
+        }
+    }
+
     function Stop-Receiver {
         if ((Get-ReceiverTask).State -eq 'Running') {
             Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
@@ -426,7 +481,7 @@ print(json.dumps({
     }
 
     function Register-ReceiverTask {
-        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $user = Get-CurrentSid
         $action = New-ScheduledTaskAction -Execute (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $AppDir `
             -Argument "-m voice_for_terminal.windows_task --log-file `"$LogFile`" --config `"$ConfigFile`"" -ErrorAction Stop
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user -ErrorAction Stop
@@ -561,6 +616,7 @@ except PairError:
 
     function Install-Receiver {
         Assert-Platform
+        Assert-OwnTask
 
         $useCuda = Test-NvidiaGpu
         if ($useCuda) {
@@ -726,12 +782,13 @@ print(verdict)
     }
 
     function Uninstall-Receiver {
+        Assert-OwnTask
         if (Get-ReceiverTask) {
             try {
                 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
             }
             catch {
-                throw "Could not remove the Receiver's logon task, so nothing was removed: $($_.Exception.Message) Run the same command in PowerShell as administrator."
+                throw "Could not remove the Receiver's logon task, so nothing was removed: $($_.Exception.Message) Run the same command from this account in PowerShell as administrator."
             }
         }
         Stop-Receiver

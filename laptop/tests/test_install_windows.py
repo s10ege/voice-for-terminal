@@ -701,7 +701,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         output = machine.install(f"{refused}& '{INSTALL_SCRIPT}' {flags}")
         assert machine.returncode != 0
         # PowerShell wraps error messages at the console width.
-        assert "Accessisdenied.RunthesamecommandinPowerShellasadministrator." in "".join(output.split())
+        assert "Accessisdenied.RunthesamecommandfromthisaccountinPowerShellasadministrator." in "".join(output.split())
         assert "Removed the Receiver" not in output
         assert machine.task() is not None
         assert (machine.app_dir / "venv" / "Scripts" / "pythonw.exe").is_file()
@@ -798,6 +798,29 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall")
     assert machine.returncode == 0
     assert "Windows Firewall rules" not in output
+
+
+@windows_only
+@pytest.mark.skipif("VFT_WINDOWS_INSTALL_E2E" not in os.environ, reason="changes the real user profile")
+def test_a_real_logon_task_of_another_account_is_left_alone(machine: Machine) -> None:
+    owner = "Get-ScheduledTask voice-for-terminal | ForEach-Object { @{ State = \"$($_.State)\"; User = $_.Principal.UserId } }"
+    machine.query(
+        "Register-ScheduledTask -TaskName voice-for-terminal -Action (New-ScheduledTaskAction -Execute cmd.exe) "
+        "-Principal (New-ScheduledTaskPrincipal -UserId S-1-5-19 -LogonType ServiceAccount) | "
+        "ForEach-Object { @{ Name = $_.TaskName } }"
+    )
+    try:
+        before = machine.query(owner)
+        for flags in ("", "-Uninstall", "-Uninstall -Purge"):
+            output = machine.install(f"& '{INSTALL_SCRIPT}' {flags}")
+            assert machine.returncode != 0
+            # PowerShell wraps error messages at the console width.
+            assert "belongstoanotheraccount" in "".join(output.split())
+            assert "Downloading" not in output and "Removed" not in output
+            assert machine.query(owner) == before
+            assert not machine.app_dir.exists()
+    finally:
+        powershell("Unregister-ScheduledTask -TaskName voice-for-terminal -Confirm:$false")
 
 
 # CTranslate2 finds cuBLAS and cuDNN by these file names, so look them up the same way it does.
