@@ -216,7 +216,9 @@ class VoiceForTerminalHandler(RequestHandler):
             status, error = self._rejection
             self.set_status(status)
             self.set_header("Connection", "close")
-            self.write({"error": error})
+            # Tornado does not close the connection for this header, so close it once the reply is sent.
+            stream = self.request.connection.stream
+            self.finish({"error": error}).add_done_callback(lambda _: stream.close())
             return
         future: Future[tuple[int, dict[str, str]]] = Future()
         future.set_running_or_notify_cancel()

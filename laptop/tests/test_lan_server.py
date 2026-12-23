@@ -138,12 +138,16 @@ def test_rejection_reaches_a_client_that_is_still_uploading(
                            "chunked" if case == "chunked" else str(len(body)))
             conn.endheaders()
             conn.send((f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n") if case == "chunked" else body)
-            response = conn.getresponse()
-            assert response.status == status
-            assert "error" in json.loads(response.read())
+            # A second reader keeps the client from closing first, so EOF can only come from the server.
+            with conn.sock.makefile("rb") as after_reply:
+                response = conn.getresponse()
+                assert response.status == status
+                assert "error" in json.loads(response.read())
+                assert after_reply.read(1) == b""  # Times out before the 10 s header timeout.
             assert server.transcriber.received == pasted == []
         finally:
             conn.close()
+        _wait_for_health(server, identity if secure else None)
 
 
 def test_a_client_pinned_to_a_different_certificate_is_rejected(
