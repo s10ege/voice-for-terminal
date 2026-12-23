@@ -6,8 +6,7 @@ App Store name: **/voice for terminal**. Suggested App Store subtitle: **Say and
 
 ## Get the App
 
-1. **TestFlight (now, for early testing):** open the [TestFlight invite link](https://testflight.apple.com/join/PXwx12KZ) on your iPhone, install Apple's free **TestFlight** app if asked, then install **/voice for terminal** from it.
-2. **App Store (next, for the public launch):** the app is not there yet.
+**TestFlight:** [join the early test](https://testflight.apple.com/join/PXwx12KZ). For installation steps and the upcoming **App Store** launch, see [Get the App](../README.md#get-the-app).
 
 Then continue with [First-Time App & Lock Screen Configuration](#first-time-app--lock-screen-configuration).
 

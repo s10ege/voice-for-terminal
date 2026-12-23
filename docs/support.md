@@ -4,7 +4,7 @@
 
 ## Getting the App
 
-Install /voice for terminal from TestFlight now, for early testing. The App Store comes next, for the public launch. The invite link is in [Get the App](../README.md#get-the-app).
+See [Get the App](../README.md#get-the-app) for the install link, instructions and launch status.
 
 ## Testing Without a Server
 
