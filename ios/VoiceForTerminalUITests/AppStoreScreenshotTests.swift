@@ -100,6 +100,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         lockAndWake()
         clearNotifications(in: springboard)
         XCUIDevice.shared.press(.home)
+        // The app cannot come to the front while the Simulator still unlocks.
+        Thread.sleep(forTimeInterval: 5)
         app.activate()
 
         try waitUntilNineFortyOne()

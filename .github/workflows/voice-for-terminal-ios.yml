@@ -755,8 +755,12 @@ jobs:
             xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
             take "-only-testing:${TESTS}/test1Dictation" \
               "-only-testing:${TESTS}/test2ConnectionChoiceAndPairing" || FAILED=1
-            sudo date "$(date +%m%d)0937$(date +%Y)"
-            take "-only-testing:${TESTS}/test3LockScreen" || FAILED=1
+            # A slow Simulator can miss the minute or fail to open the app, so there is a second attempt.
+            lock_screen() {
+              sudo date "$(date +%m%d)0937$(date +%Y)"
+              take "-only-testing:${TESTS}/test3LockScreen"
+            }
+            lock_screen || lock_screen || FAILED=1
             restore_clock
             xcrun simctl shutdown "$SIM_ID"
           done
