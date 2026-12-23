@@ -130,7 +130,7 @@ final class DictationCoordinator: ObservableObject {
                     return
                 }
                 Task { @MainActor [weak self] in
-                    await self?.stopAndUpload()
+                    await self?.stopAndUpload(interrupted: true)
                 }
             }
         }
@@ -261,7 +261,7 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    func stopAndUpload() async {
+    func stopAndUpload(interrupted: Bool = false) async {
         guard isRecording else { return }
         setRecordingActive(false)
 
@@ -283,7 +283,8 @@ final class DictationCoordinator: ObservableObject {
             language: settingsStore.language,
             startedAt: startedAt,
             audioDuration: audioDuration,
-            updateLiveActivity: true
+            updateLiveActivity: true,
+            interrupted: interrupted
         )
     }
 
@@ -350,7 +351,8 @@ final class DictationCoordinator: ObservableObject {
         language: DictationLanguage,
         startedAt: Date,
         audioDuration: TimeInterval?,
-        updateLiveActivity: Bool
+        updateLiveActivity: Bool,
+        interrupted: Bool = false
     ) async {
         // The clip is on the Unsent Clip list before the request starts, so a relaunch mid-upload
         // still finds it, and nothing a later upload does can replace it.
@@ -389,13 +391,16 @@ final class DictationCoordinator: ObservableObject {
         do {
             let transcript = try await request.value
             removeUnsentClip(fileName: fileURL.lastPathComponent)
-            lastStatusMessage = "Sent: \(transcript)"
+            lastStatusMessage = interrupted ? "Interrupted, sent what was recorded. \(transcript)" : "Sent: \(transcript)"
             finishUpload()
             if updateLiveActivity {
-                await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
+                let state = interrupted
+                    ? DictationActivityAttributes.ContentState(phase: .interrupted, startedAt: startedAt, detail: "Sent what was recorded.")
+                    : .sent(startedAt: startedAt, preview: transcript)
+                await liveActivityManager.finishSent(state)
             }
         } catch {
-            lastStatusMessage = error.localizedDescription
+            lastStatusMessage = (interrupted ? "Interrupted. " : "") + error.localizedDescription
             finishUpload()
             if updateLiveActivity {
                 await liveActivityManager.finishFailed(

@@ -59,6 +59,7 @@ struct DictationLiveActivity: Widget {
         case .listening: "Listening"
         case .uploading: "Sending"
         case .sent: "Sent"
+        case .interrupted: "Interrupted"
         case .failed: "Failed"
         }
     }
@@ -68,6 +69,7 @@ struct DictationLiveActivity: Widget {
         case .listening: "REC"
         case .uploading: "..."
         case .sent: "Sent"
+        case .interrupted: "Ended"
         case .failed: "Err"
         }
     }
@@ -77,7 +79,7 @@ struct DictationLiveActivity: Widget {
         case .listening: "mic.fill"
         case .uploading: "arrow.up.circle.fill"
         case .sent: "checkmark.circle.fill"
-        case .failed: "exclamationmark.triangle.fill"
+        case .failed, .interrupted: "exclamationmark.triangle.fill"
         }
     }
 
@@ -86,7 +88,7 @@ struct DictationLiveActivity: Widget {
         case .listening: .red
         case .uploading: .blue
         case .sent: .green
-        case .failed: .orange
+        case .failed, .interrupted: .orange
         }
     }
 
@@ -101,6 +103,8 @@ struct DictationLiveActivity: Widget {
             return "Sending to Receiver..."
         case .sent:
             return "Transcript sent"
+        case .interrupted:
+            return "Interrupted"
         case .failed:
             return "Sending failed"
         }
@@ -145,6 +149,7 @@ private struct LockScreenBannerView: View {
         case .listening: "Listening"
         case .uploading: "Sending"
         case .sent: "Sent"
+        case .interrupted: "Interrupted"
         case .failed: "Dictation Failed"
         }
     }
@@ -161,7 +166,7 @@ private struct LockScreenBannerView: View {
         case .listening: "mic.fill"
         case .uploading: "arrow.up.circle.fill"
         case .sent: "checkmark.circle.fill"
-        case .failed: "exclamationmark.triangle.fill"
+        case .failed, .interrupted: "exclamationmark.triangle.fill"
         }
     }
 
@@ -170,7 +175,7 @@ private struct LockScreenBannerView: View {
         case .listening: .red
         case .uploading: .blue
         case .sent: .green
-        case .failed: .orange
+        case .failed, .interrupted: .orange
         }
     }
 }

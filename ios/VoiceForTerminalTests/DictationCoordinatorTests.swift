@@ -92,7 +92,8 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
     private(set) var finishSentCount = 0
     private(set) var finishFailedCount = 0
     private(set) var endImmediatelyCount = 0
-    private(set) var lastSentPreview: String?
+    private(set) var lastSentState: DictationActivityAttributes.ContentState?
+    var lastSentPreview: String? { lastSentState?.detail }
     private(set) var lastFailedMessage: String?
 
     func startListening(startedAt: Date) async throws {
@@ -109,9 +110,9 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
         updateUploadingCount += 1
     }
 
-    func finishSent(startedAt: Date, preview: String) async {
+    func finishSent(_ state: DictationActivityAttributes.ContentState) async {
         finishSentCount += 1
-        lastSentPreview = preview
+        lastSentState = state
     }
 
     func finishFailed(startedAt: Date, message: String) async {
@@ -1192,6 +1193,8 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(fixture.coordinator.isRecording)
         XCTAssertEqual(fixture.transport.requestCount, 1)
         XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Interrupted, sent what was recorded. hello world")
+        XCTAssertEqual(fixture.liveActivity.lastSentState?.phase, .interrupted)
+        XCTAssertEqual(fixture.liveActivity.lastSentPreview, "Sent what was recorded.")
     }
 
     // MARK: - Idle timer & recording lifecycle
@@ -1374,6 +1377,8 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(fixture.coordinator.isRecording)
         XCTAssertFalse(fixture.idleTimer.isIdleTimerDisabled)
         XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Interrupted, sent what was recorded. hello world")
+        XCTAssertEqual(fixture.liveActivity.lastSentState?.phase, .interrupted)
+        XCTAssertEqual(fixture.liveActivity.lastSentPreview, "Sent what was recorded.")
         XCTAssertEqual(fixture.transport.requestCount, 1)
     }
 

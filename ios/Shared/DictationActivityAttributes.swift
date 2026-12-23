@@ -7,6 +7,7 @@ struct DictationActivityAttributes: ActivityAttributes, Sendable {
         case uploading
         case sent
         case failed
+        case interrupted
     }
 
     struct ContentState: Codable, Hashable, Sendable {

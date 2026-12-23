@@ -107,8 +107,8 @@ private final class MockURLTestLiveActivityManager: LiveActivityManaging {
         uploadingCount += 1
     }
 
-    func finishSent(startedAt: Date, preview: String) async {
-        sentPreviews.append(preview)
+    func finishSent(_ state: DictationActivityAttributes.ContentState) async {
+        sentPreviews.append(state.detail ?? "")
         onFinishSent?()
     }
 
