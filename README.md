@@ -8,6 +8,8 @@ Dictate from a locked iPhone directly into the focused window on your computer, 
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
+**Get the iPhone app:** [join the test on TestFlight](https://testflight.apple.com/join/PXwx12KZ) now, for early testing. The App Store comes next, for the public launch. See [iPhone Setup](#iphone-setup).
+
 A Dictation started in the app keeps the screen awake while you speak and restores the previous Auto-Lock behavior when it ends. If you lock the iPhone or switch apps mid-Dictation, it continues in the background.
 
 The capitalized words Dictation, Clip, Transcript, Receiver, Pairing and Trigger are defined in [`GLOSSARY.md`](GLOSSARY.md).
@@ -570,7 +572,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml` (on Windows, `%USERPR
 - `language` - Leave `""` for automatic Turkish/English detection, or set `"tr"` to halve GTX 1650 latency when mostly speaking Turkish with English tech terms.
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
-- `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
+- `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`).
 - `start_dictation_shortcut` - Optional global shortcut for the laptop nudge Trigger (the macOS and Windows Receivers, or the Linux installer's Hyprland keybind). See [`laptop/config.example.toml`](laptop/config.example.toml) for the format.
 
 #### Word lists for names and technical words
@@ -732,24 +734,32 @@ Try a full Dictation directly on a Linux laptop without an iPhone app installed 
 
 ## iPhone Setup
 
-### Native iOS App
+### Get the App
 
-The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required) for distribution via TestFlight, the App Store, or sideloading. After install, the app works on its own without any user-built Shortcut: it registers `voice-for-terminal://dictate` for notification taps, scans the Receiver's Pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
+1. **TestFlight (now, for early testing):** on your iPhone (iOS 18 or later), open the [TestFlight invite link](https://testflight.apple.com/join/PXwx12KZ), install Apple's free **TestFlight** app if asked, then install **/voice for terminal** from it.
+2. **App Store (next, for the public launch):** the app is not there yet.
 
-- Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
-- Pairing the iPhone on the same Wi-Fi by scanning the Receiver's Pairing QR code (or, for Tailscale only, by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually)
+### Choose How Your iPhone Connects
+
+- **Same Wi-Fi** (default): nothing extra to install. Your iPhone and computer are on the same Wi-Fi.
+- **Anywhere (needs Tailscale):** for a Dictation away from that Wi-Fi, or on a network that blocks device-to-device traffic (guest and public Wi-Fi often do). Install Tailscale on both devices and sign in to the same account; see the [iOS requirements](ios/README.md#requirements).
+
+A Pairing that includes both tries Same Wi-Fi first and uses Tailscale when it cannot reach your computer that way.
+
+### Set Up the App
+
+The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required). After install, the app works on its own: it registers `voice-for-terminal://dictate` for notification taps, scans the Receiver's Pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
+
+- Pairing the iPhone by scanning the Receiver's Pairing QR code (or, for **Anywhere (needs Tailscale)** only, by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually)
 - Setting up a Trigger on the **Lock Screen** (control or round widget), **Action Button**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so a Dictation can start without unlocking
-
-### No-App Fallback: iOS Shortcut
-
-If you do not install the /voice for terminal iOS app, you can use Apple's built-in **Shortcuts** app as a fallback client talking directly to the same `POST /dictate` endpoint. See [`docs/ios-shortcut.md`](docs/ios-shortcut.md) for step-by-step instructions.
+- For maintainers: configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
 
 ---
 
 ## Privacy & Security
 
-- **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
+- **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, with **Anywhere (needs Tailscale)**, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs. The Receiver keeps the last Transcripts in memory for about an hour, so that **Send Again** does not paste twice, and never writes them to disk.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows), each only after you agree. On macOS it changes no firewall setting.
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.

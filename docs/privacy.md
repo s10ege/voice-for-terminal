@@ -2,10 +2,12 @@
 
 /voice for terminal does not collect, track, sell, or share personal data, analytics, telemetry, or crash reports. There are no developer-operated servers.
 
+If you install a test version through Apple's TestFlight, Apple itself collects crash logs, usage information and any feedback you submit, and shares them with the developer. This comes from TestFlight, not from the app, and never includes your audio or transcripts unless you put them in your feedback. See Apple's [TestFlight page](https://testflight.apple.com/).
+
 ## Audio Recordings
 
 - **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded, when replaced by a new test clip, or, if iOS closes /voice for terminal while a clip is kept, the next time you open /voice for terminal. Nothing leaves your device.
-- **Dictation to Your Receiver:** When you scan or enter your own receiver URL and bearer token, /voice for terminal uploads your `.m4a` recording directly over HTTPS to the receiver you configured (your own computer, on your Wi-Fi or, optionally, over Tailscale). The /voice for terminal developer never receives or has access to your audio or transcripts.
+- **Dictation to Your Receiver:** When you scan or enter your own Receiver URL and bearer token, /voice for terminal sends your `.m4a` Clip directly over HTTPS to the Receiver you configured (your own computer, on the **Same Wi-Fi** or, if you set it up, from **Anywhere (needs Tailscale)**). The app does not send your Clips or Transcripts to the developer; TestFlight feedback is described above.
 - **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, or your computer could not paste the text or heard no words, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that.
 
 ## Local Data Stored on Your Device
