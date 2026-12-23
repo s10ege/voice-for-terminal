@@ -59,6 +59,69 @@ def test_decode_audio_bytes_rejects_corrupt_bytes() -> None:
         decode_audio_bytes(b"definitely-not-valid-audio-bytes")
 
 
+def _encode_silence(container_format: str, codec: str, seconds: float, sample_rate: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    with av.open(buf, mode="w", format=container_format) as container:
+        stream = container.add_stream(codec, rate=sample_rate, layout="mono")
+        frame_samples = stream.codec_context.frame_size or 4096
+        sample_format = stream.codec_context.format.name
+        for start in range(0, int(seconds * sample_rate), frame_samples):
+            frame = av.AudioFrame(format=sample_format, layout="mono", samples=frame_samples)
+            for plane in frame.planes:
+                plane.update(bytes(plane.buffer_size))
+            frame.sample_rate, frame.pts = sample_rate, start
+            container.mux(stream.encode(frame))
+        container.mux(stream.encode(None))
+    return buf.getvalue()
+
+
+# The app, the demo and the iOS Shortcut send .m4a. The speed check reads .wav, the accuracy benchmark .wav and .mp3.
+@pytest.mark.parametrize("container_format,codec", [("mp4", "aac"), ("ipod", "aac"), ("mp4", "alac"),
+                                                    ("wav", "pcm_s16le"), ("mp3", "libmp3lame")])
+def test_documented_audio_formats_are_read(container_format: str, codec: str) -> None:
+    assert abs(decode_audio_bytes(_encode_silence(container_format, codec, 1)).size - 16000) < 5000
+
+
+@pytest.mark.parametrize("container_format,codec", [("flac", "flac"), ("ogg", "libopus"), ("matroska", "aac"),
+                                                    ("adts", "aac"), ("aiff", "pcm_s16be")])
+def test_other_audio_formats_are_refused(container_format: str, codec: str) -> None:
+    clip = _encode_silence(container_format, codec, 1, sample_rate=48000)
+    with pytest.raises(AudioDecodeError, match="Could not decode audio"):
+        decode_audio_bytes(clip)
+
+
+def test_the_clip_length_limit_is_thirty_minutes_and_a_little_slack() -> None:
+    assert 30 * 60 < transcribe.MAX_CLIP_SECONDS <= 31 * 60
+
+
+def test_a_clip_as_long_as_the_app_records_is_decoded_whole() -> None:
+    clip = _encode_silence("mp4", "aac", 301)
+    assert abs(decode_audio_bytes(clip).size / 16000 - 301) < 0.5
+
+
+@pytest.mark.parametrize("sample_rate", [16000, 8, 1])
+def test_decoding_stops_at_the_clip_length_limit(sample_rate: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    decoded_seconds = 0.0
+
+    class CountingResampler:
+        def __init__(self, **kwargs: object) -> None:
+            self._real = real_resampler(**kwargs)
+
+        def resample(self, frame: av.AudioFrame | None) -> list[av.AudioFrame]:
+            nonlocal decoded_seconds
+            if frame is not None:
+                decoded_seconds += frame.samples / frame.sample_rate
+            return self._real.resample(frame)
+
+    real_resampler = av.AudioResampler
+    monkeypatch.setattr(av, "AudioResampler", CountingResampler)
+    monkeypatch.setattr(transcribe, "MAX_CLIP_SECONDS", 10.0)
+    clip = _encode_silence("wav", "pcm_s16le", 40, sample_rate=sample_rate)
+    with pytest.raises(AudioDecodeError, match="longer than 30 minutes"):
+        decode_audio_bytes(clip)
+    assert decoded_seconds <= 10
+
+
 @pytest.mark.parametrize("source_rate", [16000, 48000])
 def test_decode_aac_keeps_length_and_continuity(source_rate: int) -> None:
     duration_s = 10.0

@@ -19,6 +19,8 @@ from voice_for_terminal.win32 import VK_CONTROL, VK_INSERT, VK_SHIFT, VK_V, Fore
 OMARCHY_PASTE_CMD = "omarchy-clipboard-paste-text"
 _CLIPBOARD_SETTLE_SECONDS = 0.15
 _PASTE_TIMEOUT_SECONDS = 5.0
+# C0 with tab, DEL, C1, and the Unicode line and paragraph separators. A run of them becomes one space.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 
 # Most Windows apps and terminals paste with Ctrl+V. mintty (Git Bash), PuTTY, KiTTY,
 # Alacritty and WezTerm do not by default, but all five paste with Shift+Insert.
@@ -63,8 +65,8 @@ def _failure_reason(exc: OSError | subprocess.SubprocessError) -> str:
 
 
 def sanitize_for_paste(text: str) -> str:
-    """Normalize whitespace and strip newlines so paste never presses Enter."""
-    return re.sub(r"[\r\n]+", " ", text).strip()
+    """Turn control characters, line breaks included, into spaces so paste never presses Enter."""
+    return _CONTROL_CHARACTERS.sub(" ", text).strip()
 
 
 def select_paste_backend(which: Callable[[str], str | None] = shutil.which) -> str:

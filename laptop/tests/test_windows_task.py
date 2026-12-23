@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 import voice_for_terminal
 
 
@@ -50,6 +52,41 @@ def test_a_large_log_is_rotated_and_a_small_one_is_kept(tmp_path: Path) -> None:
     windows_task.rotate(log_file)
     assert not log_file.exists()
     assert (tmp_path / "receiver.log.1").stat().st_size == windows_task.MAX_LOG_BYTES + 1
+
+
+# The Receiver logs 500 lines of about 40 bytes and stops.
+CHATTY = """
+import logging, voice_for_terminal.server as server
+def load_config(**_kwargs):
+    for number in range(500):
+        logging.info("line %d", number)
+    raise server.ConfigError("done")
+server.load_config, server.MAX_LOG_BYTES = load_config, 4000
+"""
+
+
+def _check_small_logs(log_file: Path) -> None:
+    older = log_file.with_name("receiver.log.1")
+    assert log_file.stat().st_size <= 4000
+    assert older.stat().st_size <= 4000
+    kept = older.read_text(encoding="utf-8") + log_file.read_text(encoding="utf-8")
+    assert "Startup failed: done" in kept
+    assert all(f"line {number}\n" in kept for number in range(450, 500))
+
+
+def test_the_log_stays_small_while_the_receiver_runs(tmp_path: Path) -> None:
+    log_file = tmp_path / "receiver.log"
+    assert _run_task(log_file, before=CHATTY) == 1
+    _check_small_logs(log_file)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="launchd hands the Receiver an open log file on macOS only")
+def test_the_log_stays_small_when_launchd_opened_it(tmp_path: Path) -> None:
+    log_file = tmp_path / "receiver.log"
+    with open(log_file, "ab") as stderr:
+        command = [sys.executable, "-c", CHATTY + "raise SystemExit(server.main([]))"]
+        assert subprocess.run(command, stderr=stderr, timeout=120, check=False).returncode == 1
+    _check_small_logs(log_file)
 
 
 def test_windows_models_live_in_the_app_owned_cache() -> None:

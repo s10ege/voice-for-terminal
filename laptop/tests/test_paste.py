@@ -30,6 +30,41 @@ def test_sanitize_removes_newlines_and_preserves_turkish_utf8() -> None:
     assert cleaned == "Merhaba dünya, Claude Code'da branch'i rebase et! Şimdi çalıştır."
 
 
+CONTROL_CHARACTERS = [chr(code) for code in (*range(0x20), *range(0x7F, 0xA0), 0x2028, 0x2029)]
+
+
+@pytest.mark.parametrize("platform,tools", [
+    ("linux", {OMARCHY_PASTE_CMD: "/fake/omarchy"}), ("linux", {"wl-copy": "/fake/wl-copy", "wtype": "/fake/wtype"}),
+    ("darwin", {}), ("win32", {}),
+], ids=["omarchy", "wayland", "macos", "windows"])
+def test_pasted_text_holds_printable_characters_on_every_backend(platform: str, tools: dict[str, str]) -> None:
+    pasted: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> None:
+        if "input" in kwargs:
+            pasted.append(kwargs["input"].decode("utf-8"))  # type: ignore[union-attr]
+        elif "--universal" in cmd:
+            pasted.append(cmd[-1])
+
+    desktop = Mock()
+    desktop.set_clipboard_text.side_effect = pasted.append
+    desktop.foreground.return_value = Foreground("terminal.exe")
+    text = "".join(f"a{character}b" for character in CONTROL_CHARACTERS)
+
+    paste_text(text, which=tools.get, run=fake_run, sleep=lambda _: None, platform=platform,
+               desktop=desktop, keyboard=Mock())
+
+    assert set(pasted) == {"a b" * len(CONTROL_CHARACTERS)}
+
+
+@pytest.mark.parametrize("text", [
+    "Şimdi çalıştır: ığüşöç İ", "naïve café e\u0301", "日本語 한국어 العربية עברית हिन्दी", "👩\u200d💻 👍🏽 ❤\ufe0f 🇹🇷",
+    "می\u200cخواهم", "a\u00a0b\u202fc", "\u200fשלום\u200e", "~/code $(x) `y` | \\ \"z\"",
+])
+def test_sanitize_keeps_ordinary_text_as_it_is(text: str) -> None:
+    assert sanitize_for_paste(text) == text
+
+
 def test_select_paste_backend_prefers_omarchy() -> None:
     bins = {
         OMARCHY_PASTE_CMD: "/usr/bin/omarchy-clipboard-paste-text",

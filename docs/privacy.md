@@ -25,7 +25,7 @@ The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Tr
 | Log | `%LOCALAPPDATA%\voice-for-terminal\logs` | `~/Library/Logs/voice-for-terminal` | the systemd user journal |
 
 - **Clipboard:** each Transcript replaces what was on your computer's clipboard and stays there until you copy something else. If you use a clipboard history or clipboard sync, that program can keep or send it.
-- **Log:** the log holds times, the length and detected language of a Clip, the number of characters, the local addresses of devices that connect, and the paths of project word lists it used. It never holds a Clip or the Receiver's bearer token. It does not hold the Transcript, with one exception: when you say a snippet's trigger phrase, the log names that phrase. When a paste fails, the log names the tool and the reason, never the text.
+- **Log:** the log holds times, the method, status and start of the path of each request, the length and detected language of a Clip, the number of characters, the local address of a device whose connection failed, and the paths of project word lists it used. It never holds a Clip or the Receiver's bearer token. It does not hold the Transcript, with one exception: when you say a snippet's trigger phrase, the log names that phrase. When a paste fails, the log names the tool and the reason, never the text. On Windows and macOS the log is one file and one older part, `receiver.log.1`, of about 5 MB each at most; on Linux the journal has its own limit.
 - **Window title:** to find your project's word list, the Receiver reads the title of the focused window, the names of running programs and, on Hyprland, the folders of the programs in that window. This stays on your computer.
 
 ### What Leaves Your Computer

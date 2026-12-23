@@ -26,10 +26,19 @@ VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
 CPU_COMPUTE_TYPE = "int8"
+# FFmpeg's names of the only containers it may read: .m4a from the app, the demo and the iOS Shortcut,
+# .wav for the speed check, .wav and .mp3 for the accuracy benchmark.
+AUDIO_CONTAINERS = "mov,wav,mp3"
+# 30 minutes for every client; the rest is slack for a recording that stops late. The app stops at 5 minutes.
+MAX_CLIP_SECONDS = 1830.0
 
 
 class AudioDecodeError(ValueError):
     """Raised when uploaded audio bytes are empty or cannot be decoded."""
+
+
+class AudioTooLongError(AudioDecodeError):
+    """Raised when a Clip is longer than the Receiver accepts."""
 
 
 class TranscriptionError(RuntimeError):
@@ -131,12 +140,19 @@ def decode_audio_bytes(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
             rate=sampling_rate,
         )
         chunks: list[bytes] = []
-        with av.open(io.BytesIO(data), mode="r") as container:
+        with av.open(
+            io.BytesIO(data), mode="r", container_options={"format_whitelist": AUDIO_CONTAINERS}
+        ) as container:
             audio_streams = [s for s in container.streams if s.type == "audio"]
             if not audio_streams:
                 raise AudioDecodeError("No audio stream found in payload")
             stream = audio_streams[0]
+            seconds = 0.0
             for frame in container.decode(stream):
+                # Counted before resampling, which can make a low sample rate many times larger.
+                seconds += frame.samples / frame.sample_rate
+                if seconds > MAX_CLIP_SECONDS:
+                    raise AudioTooLongError("audio is longer than 30 minutes")
                 for resampled in resampler.resample(frame):
                     chunks.append(resampled.to_ndarray().tobytes())
             for resampled in resampler.resample(None):

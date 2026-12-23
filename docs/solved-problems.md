@@ -45,9 +45,15 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
 ## Limits for connections on the same-Wi-Fi Receiver
-- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
-- Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80).
-- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`).
+- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once, `MAX_CONNECTIONS_PER_ADDRESS` of them from one address other than this computer's own (where Tailscale connects from), and closes extra ones, closes a connection `CONNECTION_TIMEOUT` after it opened unless a Clip was accepted on it (the time starts again with the Transcript), closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
+- Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80), [#105](https://github.com/s10ege/voice-for-terminal/issues/105).
+- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`, `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released`, `test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released`, `test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline`, `test_one_address_leaves_connections_for_others`).
+
+## Size of the Receiver's log
+- What it does now: each request is one short log line with its status, method and the start of its path, messages from Tornado are plain ASCII, are cut at 200 characters and leave out header values and queries, and on Windows and macOS the log file starts over at `MAX_LOG_BYTES` while the Receiver runs, with one older part beside it.
+- Why it is done this way: launchd and the Windows logon task hand the Receiver an open file, so the file is emptied in place; replacing it would leave the Receiver writing to the old one.
+- Fix: [#105](https://github.com/s10ege/voice-for-terminal/issues/105).
+- Stops it: `_LogHandler`, `_log_request` and `_shorten` in `laptop/voice_for_terminal/server.py`; tests `test_request_log_lines_hold_the_method_status_and_a_short_path`, `test_the_log_stays_small_while_the_receiver_runs`, `test_the_log_stays_small_when_launchd_opened_it`.
 
 ## iOS async tests flaked on a cold Simulator
 - Went wrong: auto-stop unit tests failed on CI only when the Simulator started cold.

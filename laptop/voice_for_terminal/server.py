@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 from concurrent.futures import Future
+import contextlib
 import hmac
 import logging
+import os
+import re
 import signal
 import socket
 import ssl
@@ -15,6 +18,7 @@ import threading
 import time
 from typing import Callable, Protocol
 
+from tornado.http1connection import HTTP1ServerConnection
 from tornado.httpserver import HTTPServer
 from tornado.iostream import IOStream
 from tornado.netutil import bind_sockets
@@ -27,8 +31,9 @@ from voice_for_terminal.hotkey import register_start_dictation
 from voice_for_terminal.macos import MacMainLoop
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
-from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
+from voice_for_terminal.transcribe import AudioDecodeError, AudioTooLongError, TranscriptionError
 from voice_for_terminal.win32 import WinHotkeys
+from voice_for_terminal.windows_task import MAX_LOG_BYTES
 from voice_for_terminal.wordlist import WordLists
 
 
@@ -36,7 +41,12 @@ logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 LAN_IDLE_TIMEOUT = 60.0
 REQUEST_HEADER_TIMEOUT = 10.0
+# For everything but an accepted Clip. Leaves room for a slow phone's /health check (10 s), the headers
+# of its upload (10 s) and the rest of a body that is refused (60 s).
+CONNECTION_TIMEOUT = 90.0
 MAX_CONNECTIONS = 32
+# A phone holds one or two at a time, so several phones behind one address still fit.
+MAX_CONNECTIONS_PER_ADDRESS = 16
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -47,14 +57,81 @@ class Transcriber(Protocol):
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str: ...
 
 
+class _LogHandler(logging.StreamHandler):
+    """Log to stderr. When that is a log file, keep it and one older part at MAX_LOG_BYTES each or less.
+
+    launchd opens the log on macOS and the logon task on Windows, so the file is emptied, not replaced.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        super().emit(record)
+        # A log that cannot be shortened must not stop the Receiver.
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            log_fd = self.stream.fileno()
+            log = os.fstat(log_fd)
+            if log.st_size > MAX_LOG_BYTES:
+                if log.st_nlink == 0:  # Deleted while in use: there is no file to keep a part of.
+                    os.ftruncate(log_fd, 0)
+                else:
+                    self._start_over(log_fd)
+
+    def _start_over(self, log_fd: int) -> None:
+        path = self.stream.name
+        if sys.platform == "darwin":  # launchd passes an open file without its name.
+            import fcntl
+
+            path = os.fsdecode(fcntl.fcntl(log_fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, "rb") as log, open(f"{path}.1", "wb") as older:
+                log.seek(-MAX_LOG_BYTES, os.SEEK_END)
+                older.write(log.read(MAX_LOG_BYTES))
+        finally:
+            os.ftruncate(log_fd, 0)
+            os.lseek(log_fd, 0, os.SEEK_SET)
+
+
+def _log_request(handler: RequestHandler) -> None:
+    """Log the method, status and start of the path, never the query."""
+    status = handler.get_status()
+    level = logging.INFO if status < 400 else logging.WARNING if status < 500 else logging.ERROR
+    path = handler.request.path[:100].encode("ascii", "backslashreplace").decode("ascii")
+    logger.log(level, "%d %.16s %s", status, handler.request.method, path)
+
+
+def _shorten(record: logging.LogRecord) -> bool:
+    """Keep Tornado's reason in plain ASCII, without the header values and queries it puts after that."""
+    message = record.getMessage()
+    end = r"[?\n]"
+    if message.startswith("Malformed HTTP"):
+        end += r"|['\"]|(?<=Only integer Content-Length is allowed)|(?<=Unsupported Transfer-Encoding)"
+    message = re.split(end, message, maxsplit=1)[0].rstrip(": ")
+    record.msg, record.args = message.encode("ascii", "backslashreplace").decode("ascii")[:200], None
+    return True
+
+
 class _CappedHTTPServer(HTTPServer):
     def handle_stream(self, stream: IOStream, address: tuple) -> None:
+        receiver: VoiceForTerminalServer = self.request_callback.settings["receiver"]
         # Tornado tracks these even while their TLS handshake is still pending.
-        if len(self._connections) >= self.request_callback.settings["receiver"].max_connections:
+        if len(self._connections) >= receiver.max_connections:
             logger.info("Connection dropped: too many open connections")
             stream.close()
             return
+        # Tailscale passes on the connections of all phones from this computer's own address.
+        if address[0] != "127.0.0.1" and MAX_CONNECTIONS_PER_ADDRESS <= sum(
+            connection.context.remote_ip == address[0] for connection in self._connections
+        ):
+            logger.info("Connection dropped: too many open connections from one address")
+            stream.close()
+            return
+        receiver.start_deadline(stream)
         super().handle_stream(stream, address)
+
+    def on_close(self, server_conn: HTTP1ServerConnection) -> None:
+        self.request_callback.settings["receiver"].cancel_deadline(server_conn.stream)
+        super().on_close(server_conn)
 
 
 class VoiceForTerminalServer:
@@ -74,6 +151,7 @@ class VoiceForTerminalServer:
         max_connections: int = MAX_CONNECTIONS,
         request_header_timeout: float = REQUEST_HEADER_TIMEOUT,
         body_idle_timeout: float | None = None,
+        connection_timeout: float = CONNECTION_TIMEOUT,
     ) -> None:
         self.token = token
         self.word_lists = word_lists
@@ -85,6 +163,8 @@ class VoiceForTerminalServer:
         self.ssl_context = ssl_context
         self.request_header_timeout = request_header_timeout
         self.body_idle_timeout = LAN_IDLE_TIMEOUT if body_idle_timeout is None else body_idle_timeout
+        self.connection_timeout = connection_timeout
+        self._deadlines: dict[IOStream, asyncio.TimerHandle] = {}
         # Tornado avoids SO_REUSEADDR on Windows, where it permits two owners of a port.
         self._sockets = bind_sockets(server_address[1], server_address[0], family=socket.AF_INET)
         self.server_address = self._sockets[0].getsockname()
@@ -101,7 +181,9 @@ class VoiceForTerminalServer:
             self._started = True
 
         async def serve() -> None:
-            application = Application([(r".*", VoiceForTerminalHandler)], receiver=self)
+            application = Application([(r".*", VoiceForTerminalHandler)], receiver=self, log_function=_log_request)
+            for name in ("tornado.general", "tornado.application"):
+                logging.getLogger(name).addFilter(_shorten)
             server = _CappedHTTPServer(
                 application, ssl_options=self.ssl_context,
                 idle_connection_timeout=self.request_header_timeout,
@@ -120,6 +202,15 @@ class VoiceForTerminalServer:
                 runner.run(serve())
         finally:
             self._closed.set()
+
+    def start_deadline(self, stream: IOStream) -> None:
+        """Close the connection after `connection_timeout`, whatever it does, unless a Clip is accepted on it."""
+        self.cancel_deadline(stream)
+        self._deadlines[stream] = self._loop.call_later(self.connection_timeout, stream.close)
+
+    def cancel_deadline(self, stream: IOStream) -> None:
+        if deadline := self._deadlines.pop(stream, None):
+            deadline.cancel()
 
     def shutdown(self) -> None:
         try:
@@ -177,6 +268,9 @@ class VoiceForTerminalHandler(RequestHandler):
                 self._rejection = (413, "body exceeds 25 MB limit")
             if languages:
                 self._language = languages[0].strip(" \t")
+            if self._rejection is None:
+                # From here the idle timer watches the upload, and the Transcript may take minutes.
+                self.receiver.cancel_deadline(self.request.connection.stream)
         self._reset_idle_timer()
 
     def _reset_idle_timer(self) -> None:
@@ -230,7 +324,12 @@ class VoiceForTerminalHandler(RequestHandler):
                 future.set_exception(exc)
 
         threading.Thread(target=run, name="dictation", daemon=True).start()
-        status, payload = await asyncio.wrap_future(future)
+        try:
+            status, payload = await asyncio.wrap_future(future)
+        finally:
+            stream = self.request.connection.stream
+            if not stream.closed():
+                self.receiver.start_deadline(stream)
         self.set_status(status)
         self.write(payload)
 
@@ -242,6 +341,9 @@ class VoiceForTerminalHandler(RequestHandler):
             if server.word_lists is not None:
                 options["initial_prompt"] = server.word_lists.prompt()
             raw_text = server.transcriber.transcribe(bytes(self._body), language=self._language, **options)
+        except AudioTooLongError as exc:
+            logger.warning("Rejected a Clip (%d bytes): %s", len(self._body), exc)
+            return 400, {"error": str(exc)}
         except AudioDecodeError as exc:
             logger.warning("Rejected undecodable audio (%d bytes): %s", len(self._body), exc)
             return 400, {"error": "undecodable audio"}
@@ -345,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[_LogHandler()],
     )
 
     try:
