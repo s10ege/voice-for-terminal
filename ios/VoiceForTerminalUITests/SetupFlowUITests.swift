@@ -30,25 +30,20 @@ final class SetupFlowUITests: XCTestCase {
 
     // A row peeking past a screen edge is already hittable, but tapping that sliver can hit the
     // home indicator or navigation bar instead, so both helpers scroll until the row is clear of them.
-    // A default swipe moves almost a full screen and can carry a small row under the navigation bar,
-    // where scrolling on never finds it again; pass `.slow` for such a row.
-    private func scrollUntilVisible(
-        _ element: XCUIElement,
-        in app: XCUIApplication,
-        maxSwipes: Int = 8,
-        velocity: XCUIGestureVelocity = .default
-    ) {
+    // Swipes are slow because a default one moves almost a full screen and can carry a small row past
+    // the visible part of the list, where scrolling on in the same direction never finds it again.
+    private func scrollUntilVisible(_ element: XCUIElement, in app: XCUIApplication) {
         let homeIndicatorHeight: CGFloat = 34
         let bottom = app.frame.maxY - homeIndicatorHeight
-        for _ in 0..<maxSwipes where !(element.isHittable && element.frame.maxY <= bottom) {
-            app.swipeUp(velocity: velocity)
+        for _ in 0..<20 where !(element.isHittable && element.frame.maxY <= bottom) {
+            app.swipeUp(velocity: .slow)
         }
     }
 
-    private func scrollUpUntilVisible(_ element: XCUIElement, in app: XCUIApplication, maxSwipes: Int = 8) {
+    private func scrollUpUntilVisible(_ element: XCUIElement, in app: XCUIApplication) {
         let top = app.navigationBars.firstMatch.frame.maxY
-        for _ in 0..<maxSwipes where !(element.isHittable && element.frame.minY >= top) {
-            app.swipeDown()
+        for _ in 0..<20 where !(element.isHittable && element.frame.minY >= top) {
+            app.swipeDown(velocity: .slow)
         }
     }
 
@@ -87,9 +82,9 @@ final class SetupFlowUITests: XCTestCase {
         let tailscaleSystems = app.segmentedControls["tailscaleComputerSystemPicker"]
         XCTAssertFalse(tailscaleSystems.exists, "Same Wi-Fi should not show a computer choice")
         let scanButton = app.buttons["setupFlowScanButton"]
-        scrollUntilVisible(scanButton, in: app, maxSwipes: 3)
+        scrollUntilVisible(scanButton, in: app)
         XCTAssertTrue(scanButton.exists, "Scan Pairing Code button did not appear")
-        scrollUpUntilVisible(sameWiFiButton, in: app, maxSwipes: 3)
+        scrollUpUntilVisible(sameWiFiButton, in: app)
         attachScreenshot("2-setup-step2-same-wifi")
 
         anywhereButton.tap()
@@ -103,13 +98,13 @@ final class SetupFlowUITests: XCTestCase {
         attachScreenshot("3-setup-step2-anywhere-linux-top")
 
         let tailscaleStep3 = app.staticTexts["tailscaleStep3"]
-        scrollUntilVisible(tailscaleStep3, in: app, maxSwipes: 4)
+        scrollUntilVisible(tailscaleStep3, in: app)
         XCTAssertTrue(tailscaleStep3.exists, "Tailscale step 3 did not appear")
         XCTAssertTrue(tailscaleStep3.label.contains("install command"), "Expected installer rerun step, got: \(tailscaleStep3.label)")
         let tailscaleStep4 = app.staticTexts["tailscaleStep4"]
-        scrollUntilVisible(tailscaleStep4, in: app, maxSwipes: 4)
+        scrollUntilVisible(tailscaleStep4, in: app)
         XCTAssertTrue(tailscaleStep4.exists, "Tailscale step 4 did not appear")
-        scrollUntilVisible(scanButton, in: app, maxSwipes: 4)
+        scrollUntilVisible(scanButton, in: app)
         XCTAssertTrue(scanButton.exists, "Scan Pairing Code button missing under Tailscale walkthrough")
         attachScreenshot("4-setup-step2-anywhere-linux-bottom")
 
@@ -120,15 +115,15 @@ final class SetupFlowUITests: XCTestCase {
         attachScreenshot("4b-setup-step2-anywhere-windows-choice")
 
         let backButton = app.buttons["setupFlowBackButton"]
-        scrollUntilVisible(backButton, in: app, maxSwipes: 4)
+        scrollUntilVisible(backButton, in: app)
         backButton.tap()
         XCTAssertTrue(systems.waitForExistence(timeout: 5), "Did not return to Step 1")
         XCTAssertTrue(systems.buttons["Windows"].isSelected, "Step 1 should follow the computer chosen on step 2")
         XCTAssertTrue(command.label.contains("install.ps1"), "Expected the Windows command, got: \(command.label)")
         app.buttons["setupFlowNextButton"].tap()
-        scrollUntilVisible(tailscaleStep3, in: app, maxSwipes: 4)
+        scrollUntilVisible(tailscaleStep3, in: app)
         let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
-        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 4)
+        scrollUntilVisible(tailscaleCommand, in: app)
         XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
         let copyTailscaleCommand = app.buttons["copyTailscaleCommandButton"]
         scrollUntilVisible(copyTailscaleCommand, in: app)
@@ -181,13 +176,13 @@ final class SetupFlowUITests: XCTestCase {
         let anywhereButton = app.buttons["connectionModeAnywhereButton"]
         scrollUpUntilVisible(anywhereButton, in: app)
         anywhereButton.tap()
-        scrollUntilVisible(tailscaleSystems, in: app, velocity: .slow)
+        scrollUntilVisible(tailscaleSystems, in: app)
         XCTAssertTrue(tailscaleSystems.buttons["macOS"].isSelected, "Tailscale steps should start with the install command's computer")
         attachScreenshot("7-setup-guide-anywhere")
         tailscaleSystems.buttons["Windows"].tap()
         XCTAssertTrue(tailscaleSystems.buttons["Windows"].isSelected, "Tailscale steps did not switch to Windows")
         let tailscaleStep1 = app.staticTexts["tailscaleStep1"]
-        scrollUntilVisible(tailscaleStep1, in: app, velocity: .slow)
+        scrollUntilVisible(tailscaleStep1, in: app)
         XCTAssertTrue(tailscaleStep1.waitForExistence(timeout: 5), "Setup Guide did not show Tailscale walkthrough")
         attachScreenshot("7b-setup-guide-anywhere-windows-choice")
 
@@ -211,7 +206,7 @@ final class SetupFlowUITests: XCTestCase {
 
         scrollUpUntilVisible(systems, in: app)
         systems.buttons["macOS"].tap()
-        scrollUntilVisible(tailscaleSystems, in: app, velocity: .slow)
+        scrollUntilVisible(tailscaleSystems, in: app)
         XCTAssertTrue(tailscaleSystems.buttons["macOS"].isSelected, "Tailscale steps should follow the install command's choice")
         scrollUntilVisible(app.staticTexts["tailscaleStep3"], in: app)
         XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "macOS should use the installer rerun step")
@@ -233,22 +228,22 @@ final class SetupFlowUITests: XCTestCase {
         // The list only creates rows near the screen, and at this size the rows below start further down.
         XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
         let nextButton = app.buttons["setupFlowNextButton"]
-        scrollUntilVisible(nextButton, in: app, maxSwipes: 20)
+        scrollUntilVisible(nextButton, in: app)
         nextButton.tap()
 
         let anywhereButton = app.buttons["connectionModeAnywhereButton"]
         XCTAssertTrue(app.navigationBars["Step 2 of 2"].waitForExistence(timeout: 5), "Step 2 did not open")
-        scrollUntilVisible(anywhereButton, in: app, maxSwipes: 20)
+        scrollUntilVisible(anywhereButton, in: app)
         anywhereButton.tap()
 
         let tailscaleSystems = app.segmentedControls["tailscaleComputerSystemPicker"]
-        scrollUntilVisible(tailscaleSystems, in: app, maxSwipes: 20, velocity: .slow)
+        scrollUntilVisible(tailscaleSystems, in: app)
         tailscaleSystems.buttons["Windows"].tap()
         XCTAssertTrue(tailscaleSystems.buttons["Windows"].isSelected, "Computer choice did not switch to Windows")
         attachScreenshot("10-setup-step2-anywhere-windows-largest-text")
 
         let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
-        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 20)
+        scrollUntilVisible(tailscaleCommand, in: app)
         XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
     }
 }
