@@ -209,6 +209,8 @@ def take_port(address: tuple[str, int]) -> socket.socket:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setblocking(False)
         sock.bind(address)
+        # Linux lets two sockets with this option share a port until one of them listens.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
     except BaseException:
         sock.close()
         raise
@@ -250,6 +252,8 @@ class VoiceForTerminalServer:
         self.recent_clips = RecentClips() if recent_clips is None else recent_clips
         self._deadlines: dict[IOStream, asyncio.TimerHandle] = {}
         port = take_port(server_address) if port is None else port
+        if os.name != "nt":
+            port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         port.listen(128)
         self._sockets = [port]
         self.server_address = self._sockets[0].getsockname()

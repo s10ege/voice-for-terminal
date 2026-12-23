@@ -168,7 +168,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `_primary_selection_is_off` in `laptop/voice_for_terminal/paste.py`; tests `test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert` and `test_without_a_primary_selection_the_text_is_copied_and_no_key_is_pressed`.
 
 ## A systemd user service does not know the variables of the shell
-- What it does now: `install.sh` writes `HF_HOME` and `HF_HUB_CACHE` into the unit, and the proxy variables into a drop-in in the runtime folder, which is gone after logout because they can hold a password.
+- What it does now: `install.sh` writes `HF_HOME` and `HF_HUB_CACHE` into the unit, and the proxy variables into a drop-in in the runtime folder, which is gone after logout because they can hold a password. It leaves out SOCKS proxies, which the model download cannot use.
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `write_service_environment` in `install.sh`; test `test_the_service_gets_the_model_folder_and_until_logout_the_proxy`.
 

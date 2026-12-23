@@ -609,6 +609,12 @@ def test_a_port_in_use_is_noticed_before_the_model_is_loaded(
     assert loaded == []
 
 
+def test_a_port_is_held_while_the_model_is_loading() -> None:
+    with server_module.take_port(("127.0.0.1", 0)) as port:
+        with pytest.raises(OSError):
+            server_module.take_port(port.getsockname())
+
+
 def test_nobody_can_connect_while_the_model_is_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ports = [_free_port(), _free_port()]
     config_file = tmp_path / "config.toml"

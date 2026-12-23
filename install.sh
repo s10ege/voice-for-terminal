@@ -639,7 +639,8 @@ systemd_environment() {
 
   for name in "$@"; do
     value="${!name:-}"
-    [[ -n "$value" && "$value" != *$'\n'* ]] || continue
+    # The model download fails with a SOCKS proxy, also when an HTTP proxy is set beside it.
+    [[ -n "$value" && "$value" != *$'\n'* && "$value" != socks* ]] || continue
     value="${value//\\/\\\\}"
     value="${value//\"/\\\"}"
     printf 'Environment="%s=%s"\n' "$name" "${value//%/%%}"

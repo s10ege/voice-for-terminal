@@ -1565,7 +1565,8 @@ def test_the_service_gets_the_model_folder_and_until_logout_the_proxy(tmp_path: 
     proxy = runtime / "systemd" / "user" / f"{unit.name}.d" / "voice-for-terminal-proxy.conf"
     settings = {"XDG_RUNTIME_DIR": str(runtime)}
 
-    res = h.run(extra_env={**settings, "HF_HOME": '/models/my "50%"', "https_proxy": "http://me:a%40b@192.0.2.10:3128"})
+    res = h.run(extra_env={**settings, "HF_HOME": '/models/my "50%"', "https_proxy": "http://me:a%40b@192.0.2.10:3128",
+                           "all_proxy": "socks5://192.0.2.10:1080"})
 
     assert res.returncode == 0, res.stderr
     assert unit.read_text(encoding="utf-8") == (
