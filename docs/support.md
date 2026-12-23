@@ -14,7 +14,7 @@
 - Check that the Receiver runs on your computer: [Is the Receiver running?](#is-the-receiver-running)
 - Confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often stop devices from reaching each other, and a sleeping laptop does not answer.
 - Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
-- Check that the computer's firewall lets your iPhone in: [Firewall](#firewall).
+- Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
 - If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
 - **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
@@ -58,7 +58,7 @@ The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDI
 The Transcript is on your clipboard, so you can paste it by hand. Then check:
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
-- **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window.
+- **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
 - **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux). The log says when a paste failed.
 
 ### A Dictation is slow, or the GPU is not used
