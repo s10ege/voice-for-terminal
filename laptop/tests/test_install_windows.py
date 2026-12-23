@@ -39,12 +39,14 @@ def test_script_is_ascii_because_windows_powershell_misreads_anything_else() -> 
     assert INSTALL_SCRIPT.read_bytes().isascii()
 
 
-def powershell(script: str, env: dict[str, str] | None = None, timeout: float = 900) -> subprocess.CompletedProcess[str]:
+def powershell(
+    script: str, env: dict[str, str] | None = None, timeout: float = 900, program: str = "powershell.exe"
+) -> subprocess.CompletedProcess[str]:
     """Run `script` in Windows PowerShell 5.1, the version every Windows 10 and 11 has."""
     # CI starts pytest from PowerShell 7, whose module path makes 5.1 load the wrong modules.
     env = {key: value for key, value in (env or os.environ).items() if key.upper() != "PSMODULEPATH"}
     return subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+        [program, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -133,6 +135,237 @@ def test_purge_removes_only_its_own_folders_whatever_the_account_name(tmp_path: 
     assert not config_dir.exists()
     for owned_by_user in (sibling / "keep", linked / "keep", profile / "keep"):
         assert owned_by_user.read_text(encoding="utf-8") == "owner"
+
+
+# --- The Tailscale route, with a fake `tailscale` command ---------------------------------------
+
+
+REMOVE_ROUTE = "serve --https=443 --set-path=/ off"
+FAKE_TAILSCALE = """
+import json, sys, time
+from pathlib import Path
+state_file = Path(__file__).with_name("tailscale.json")
+state = json.loads(state_file.read_text())
+call = " ".join(sys.argv[1:])
+with Path(__file__).with_name("tailscale.log").open("a") as log:
+    log.write(call + "\\n")
+if call == state.get("hang"):
+    time.sleep(120)
+if call == state.get("fail"):
+    sys.exit("Access is denied.")
+if call == "status --json":
+    print(json.dumps({"BackendState": state.get("backend", "Running")}))
+elif call == "serve status --json":
+    print(json.dumps(state["serve"]))
+elif call == "serve --https=443 --set-path=/ off":
+    for host_port, web in state["serve"]["Web"].items():
+        if host_port.endswith(":443"):
+            del web["Handlers"]["/"]
+    state_file.write_text(json.dumps(state))
+else:
+    sys.exit("unexpected call: " + call)
+"""
+
+
+class FakeTailscale:
+    """A `tailscale` command in `folder` that keeps its Serve configuration in a file."""
+
+    def __init__(self, folder: Path, **state: object) -> None:
+        self.log = folder / "tailscale.log"
+        self.state_file = folder / "tailscale.json"
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        (folder / "fake_tailscale.py").write_text(FAKE_TAILSCALE, encoding="utf-8")
+        (folder / "tailscale.cmd").write_text(
+            f'@"{sys.executable}" -I "{folder / "fake_tailscale.py"}" %*\n', encoding="utf-8"
+        )
+
+    def calls(self) -> list[str]:
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+
+    def serve(self) -> dict:
+        return json.loads(self.state_file.read_text(encoding="utf-8"))["serve"]
+
+
+def root_route(proxy: str = "http://127.0.0.1:8765") -> dict:
+    return {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {"laptop.example.ts.net:443": {"Handlers": {"/": {"Proxy": proxy}}}},
+    }
+
+
+class InstalledReceiver:
+    """A profile with only what the route check needs: a private Python and a config."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        profile = tmp_path / "profile"
+        local = profile / "AppData" / "Local"
+        self.app_dir = local / "voice-for-terminal" / "app"
+        self.python = self.app_dir / "venv" / "Scripts" / "python.exe"
+        self.config = profile / ".config" / "voice-for-terminal" / "config.toml"
+        self.stubs = tmp_path / "stubs"
+        for folder in (self.config.parent, self.stubs):
+            folder.mkdir(parents=True)
+        self.config.write_text('token = "example"\n', encoding="utf-8")
+        venv = self.app_dir / "venv"
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+        # The real package, without the dependencies that only the Pairing QR code and certificate need.
+        (site_packages,) = venv.rglob("site-packages")
+        (site_packages / "receiver.pth").write_text(
+            f"{REPO_ROOT / 'laptop'}\n"
+            "import sys, unittest.mock as mock; "
+            "sys.modules.update({'segno': mock.MagicMock(), 'voice_for_terminal.tls': mock.MagicMock()})\n",
+            encoding="utf-8",
+        )
+        system_root = os.environ.get("SystemRoot", "")
+        self.env = {
+            **os.environ,
+            "LOCALAPPDATA": str(local),
+            "USERPROFILE": str(profile),
+            "PATH": os.pathsep.join(
+                [str(self.stubs), rf"{system_root}\System32", rf"{system_root}\System32\WindowsPowerShell\v1.0"]
+            ),
+        }
+
+    def uninstall(self, flags: str = "-Uninstall", program: str = "powershell.exe") -> str:
+        """Uninstall with the error stream redirected, which Windows PowerShell can turn into errors."""
+        result = powershell(
+            f"function Get-ScheduledTask {{ }}; & '{INSTALL_SCRIPT}' {flags} 2>&1; 'the uninstall finished'",
+            env=self.env,
+            timeout=100,
+            program=program,
+        )
+        print(result.stdout)
+        assert "the uninstall finished" in result.stdout, result.stdout
+        assert "Removed the Receiver" in result.stdout
+        assert not self.app_dir.exists()
+        assert self.config.exists() == ("-Purge" not in flags)
+        return result.stdout
+
+
+@pytest.fixture
+def installed(tmp_path: Path) -> InstalledReceiver:
+    return InstalledReceiver(tmp_path)
+
+
+@windows_only
+@pytest.mark.parametrize("program", ["powershell.exe", "pwsh.exe"])
+@pytest.mark.parametrize("flags", ["-Uninstall", "-Uninstall -Purge"])
+def test_uninstall_removes_only_the_receivers_own_tailscale_route(
+    installed: InstalledReceiver, flags: str, program: str
+) -> None:
+    installed.config.write_text('token = "example"\nport = 9876\n', encoding="utf-8")
+    serve = root_route("http://127.0.0.1:9876")
+    serve["Web"]["laptop.example.ts.net:443"]["Handlers"]["/other"] = {"Proxy": "http://127.0.0.1:4000"}
+    serve["TCP"]["8443"] = {"HTTPS": True}
+    serve["Web"]["laptop.example.ts.net:8443"] = {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9876"}}}
+    tailscale = FakeTailscale(installed.stubs, serve=serve)
+
+    output = installed.uninstall(flags, shutil.which(program) or program)
+
+    assert "Removed the Tailscale Serve route to this Receiver" in output
+    assert REMOVE_ROUTE not in output
+    assert "Its Tailscale Serve route may be left" not in output
+    assert tailscale.calls() == ["status --json", "serve status --json", REMOVE_ROUTE]
+    del serve["Web"]["laptop.example.ts.net:443"]["Handlers"]["/"]
+    assert tailscale.serve() == serve
+
+
+@windows_only
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ({"serve": root_route("http://127.0.0.1:9999")}, "No Tailscale Serve root route points at this Receiver"),
+        ({"serve": None}, "No Tailscale Serve root route points at this Receiver"),
+        ({"serve": {"Foreground": {"session": root_route()}}}, "runs in the foreground"),
+        ({"serve": root_route(), "backend": "Stopped"}, "Tailscale is not running or signed in"),
+        ({"serve": root_route(), "backend": "NeedsLogin"}, "Tailscale is not running or signed in"),
+    ],
+    ids=["other-application", "no-routes", "foreground", "stopped", "signed-out"],
+)
+def test_uninstall_leaves_other_tailscale_routes_alone(
+    installed: InstalledReceiver, state: dict, message: str
+) -> None:
+    tailscale = FakeTailscale(installed.stubs, **state)
+
+    output = installed.uninstall()
+
+    assert len([line for line in output.splitlines() if "Tailscale" in line]) == 1
+    assert message in output
+    assert REMOVE_ROUTE not in output
+    assert REMOVE_ROUTE not in tailscale.calls()
+    assert tailscale.serve() == state["serve"]
+
+
+@windows_only
+def test_uninstall_without_tailscale_says_nothing_about_it(installed: InstalledReceiver) -> None:
+    assert "tailscale" not in installed.uninstall("-Uninstall -Purge").lower()
+
+
+@windows_only
+@pytest.mark.parametrize(
+    ("call", "failure"),
+    [
+        ("status --json", "fail"),
+        ("status --json", "hang"),
+        ("serve status --json", "fail"),
+        ("serve status --json", "hang"),
+        (REMOVE_ROUTE, "fail"),
+        (REMOVE_ROUTE, "hang"),
+    ],
+)
+def test_uninstall_shows_the_command_when_tailscale_fails(
+    installed: InstalledReceiver, call: str, failure: str
+) -> None:
+    tailscale = FakeTailscale(installed.stubs, serve=root_route(), **{failure: call})
+
+    output = installed.uninstall("-Uninstall -Purge")
+
+    assert f"  tailscale {REMOVE_ROUTE}" in output.splitlines()
+    assert ("Could not remove" if call == REMOVE_ROUTE else "Could not check") in output
+    # PowerShell wraps error messages at the console width.
+    assert ("Accessisdenied." if failure == "fail" else "timedout") in "".join(output.split())
+    assert "Its Tailscale Serve route may be left" in output
+    assert tailscale.calls()[-1] == call
+    assert tailscale.serve() == root_route()
+
+
+@windows_only
+@pytest.mark.parametrize("broken", ["no-python", "broken-python", "no-package", "no-config", "broken-config"])
+def test_uninstall_shows_the_command_when_the_receiver_is_broken(installed: InstalledReceiver, broken: str) -> None:
+    tailscale = FakeTailscale(installed.stubs, serve=root_route())
+    if broken == "no-python":
+        installed.python.unlink()
+    elif broken == "broken-python":
+        installed.python.unlink()
+        installed.python.write_text("not a program", encoding="utf-8")
+    elif broken == "no-package":
+        next(installed.app_dir.rglob("receiver.pth")).unlink()
+    elif broken == "broken-config":
+        installed.config.write_text("port = ", encoding="utf-8")
+    elif broken == "no-config":
+        installed.config.unlink()
+
+    output = installed.uninstall("-Uninstall -Purge")
+
+    assert f"  tailscale {REMOVE_ROUTE}" in output.splitlines()
+    assert ("was not checked" if broken == "no-python" else "Could not check") in output
+    assert ("Its Tailscale Serve route may be left" in output) == (broken != "no-python")
+    assert REMOVE_ROUTE not in tailscale.calls()
+    assert tailscale.serve() == root_route()
+
+
+@windows_only
+def test_purge_after_a_plain_uninstall_does_not_say_the_route_may_be_left(installed: InstalledReceiver) -> None:
+    tailscale = FakeTailscale(installed.stubs, serve=root_route())
+    assert "Removed the Tailscale Serve route to this Receiver" in installed.uninstall()
+    calls = tailscale.calls()
+
+    output = installed.uninstall("-Uninstall -Purge")
+
+    assert "The Receiver's Python is already gone, so its Tailscale Serve route was not checked" in output
+    assert f"  tailscale {REMOVE_ROUTE}" in output.splitlines()
+    assert "Its Tailscale Serve route may be left" not in output
+    assert tailscale.calls() == calls
 
 
 # --- The whole lifecycle on a throwaway machine -------------------------------------------------
@@ -401,6 +634,26 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "is ready" not in output and "\u2588" not in output
     assert healthy()
     assert machine.identity() == paired
+
+    # One that is stopped at the firewall question, the way the console does for Ctrl+C, starts it again too.
+    reached = machine.stubs.parent / "reached"
+    script = (
+        f"function Read-Host {{ $null = New-Item '{reached}'; Start-Sleep 60 }}; "
+        f"Get-Content -Raw '{INSTALL_SCRIPT}' | Invoke-Expression"
+    ).replace("'", "''")
+    output = machine.install(
+        f"$shell = [powershell]::Create(); $null = $shell.AddScript('{script}'); $run = $shell.BeginInvoke(); "
+        "$until = (Get-Date).AddSeconds(300); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
+        f"-not (Test-Path '{reached}')) {{ Start-Sleep -Milliseconds 100 }}; "
+        "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }; "
+        "Write-Host \"after [$env:UV_CACHE_DIR$env:PYTHONSAFEPATH$env:VFT_REMOVE_PATH]\""
+    )
+    assert reached.exists()
+    assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
+    assert "The upgrade failed" not in output
+    assert "after []" in output
+    assert healthy()
+    assert machine.identity() == paired
     receiver = machine.listener(8765)
 
     # A re-run where the user says yes but Windows approval is refused still succeeds. The TCP rule
@@ -468,7 +721,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         output = machine.install(f"{refused}& '{INSTALL_SCRIPT}' {flags}")
         assert machine.returncode != 0
         # PowerShell wraps error messages at the console width.
-        assert "Accessisdenied.RunthesamecommandinPowerShellasadministrator." in "".join(output.split())
+        assert "Accessisdenied.RunthesamecommandfromthisaccountinPowerShellasadministrator." in "".join(output.split())
         assert "Removed the Receiver" not in output
         assert machine.task() is not None
         assert (machine.app_dir / "venv" / "Scripts" / "pythonw.exe").is_file()
@@ -497,12 +750,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     # A reinstall on a computer with an NVIDIA driver and Tailscale already in use. CI has no GPU,
     # so this also covers a GPU that turns out to be unusable.
     machine.stub("nvidia-smi", "exit /b 0")
-    serve_status = {
-        "TCP": {"443": {"HTTPS": True}},
-        "Web": {"laptop.example.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}}},
-    }
-    tailscale_calls = machine.stubs / "tailscale.log"
-    machine.stub("tailscale", f'echo %* >> "{tailscale_calls}"\r\necho {json.dumps(serve_status)}')
+    tailscale = FakeTailscale(machine.stubs, serve=root_route())
     output = machine.install()
     assert machine.returncode == 0
     assert "NVIDIA GPU found. The first install downloads about 2.9 GB" in output
@@ -524,7 +772,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         "nvidia-cuda-nvrtc-cu12": "12.9.86",
     }
 
-    # Purge removes everything the Receiver owns and nothing else.
+    # Purge removes everything the Receiver owns, its Tailscale route too, and nothing else.
     shared_cache = Path.home() / ".cache" / "huggingface" / "vft-owner-file"
     shared_cache.parent.mkdir(parents=True, exist_ok=True)
     shared_cache.write_text("owner", encoding="utf-8")
@@ -539,6 +787,8 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "Could not read the Windows Firewall rules: The service cannot be started." in output
     assert "Remove-NetFirewallRule" in output
     assert "its firewall rules may be left." in output.splitlines()[-1]
+    assert "Removed the Tailscale Serve route to this Receiver" in output
+    assert tailscale.serve()["Web"] == {"laptop.example.ts.net:443": {"Handlers": {}}}
     assert not machine.data_dir.exists()
     assert not machine.config_dir.exists()
 
@@ -561,12 +811,36 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert machine.firewall_rules() == []
     assert machine.query("Get-NetFirewallRule -DisplayName vft-owner-rule | ForEach-Object { @{ Name = $_.Name } }")
     assert shared_cache.read_text(encoding="utf-8") == "owner"
-    assert set(tailscale_calls.read_text().split("\n")) <= {"serve status --json ", ""}
+    assert set(tailscale.calls()) == {"status --json", "serve status --json", REMOVE_ROUTE}
+    assert tailscale.calls().count(REMOVE_ROUTE) == 1
 
     # With no firewall rules left, a plain uninstall does not claim to keep any.
     output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall")
     assert machine.returncode == 0
     assert "Windows Firewall rules" not in output
+
+
+@windows_only
+@pytest.mark.skipif("VFT_WINDOWS_INSTALL_E2E" not in os.environ, reason="changes the real user profile")
+def test_a_real_logon_task_of_another_account_is_left_alone(machine: Machine) -> None:
+    owner = "Get-ScheduledTask voice-for-terminal | ForEach-Object { @{ State = \"$($_.State)\"; User = $_.Principal.UserId } }"
+    machine.query(
+        "Register-ScheduledTask -TaskName voice-for-terminal -Action (New-ScheduledTaskAction -Execute cmd.exe) "
+        "-Principal (New-ScheduledTaskPrincipal -UserId S-1-5-19 -LogonType ServiceAccount) | "
+        "ForEach-Object { @{ Name = $_.TaskName } }"
+    )
+    try:
+        before = machine.query(owner)
+        for flags in ("", "-Uninstall", "-Uninstall -Purge"):
+            output = machine.install(f"& '{INSTALL_SCRIPT}' {flags}")
+            assert machine.returncode != 0
+            # PowerShell wraps error messages at the console width.
+            assert "belongstoanotheraccount" in "".join(output.split())
+            assert "Downloading" not in output and "Removed" not in output
+            assert machine.query(owner) == before
+            assert not machine.app_dir.exists()
+    finally:
+        powershell("Unregister-ScheduledTask -TaskName voice-for-terminal -Confirm:$false")
 
 
 # CTranslate2 finds cuBLAS and cuDNN by these file names, so look them up the same way it does.

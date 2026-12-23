@@ -1,0 +1,462 @@
+"""Tests for parts of install.ps1 that need no real Receiver, with fake commands around them.
+
+They run in Windows PowerShell 5.1 and PowerShell 7 on Windows, and on Linux where pwsh is installed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zipfile
+
+import pytest
+
+
+INSTALL_SCRIPT = Path(__file__).resolve().parents[2] / "install.ps1"
+WINDOWS = sys.platform == "win32"
+SHELLS = ["powershell.exe", "pwsh.exe"] if WINDOWS else ["pwsh"]
+pytestmark = pytest.mark.skipif(
+    sys.platform not in {"win32", "linux"} or not shutil.which(SHELLS[-1]), reason="needs PowerShell"
+)
+MY_SID = "S-1-5-21-1-2-3-1001"
+
+
+def quote(value: object) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+class Installer:
+    """install.ps1 for a throwaway profile, with some of its functions replaced."""
+
+    def __init__(self, tmp_path: Path, shell: str) -> None:
+        self.shell = shell
+        self.folder = tmp_path
+        self.profile = tmp_path / "profile"
+        self.app_dir = self.profile / "Local" / "voice-for-terminal" / "app"
+        self.app_dir.mkdir(parents=True)
+        self.script = tmp_path / "install.ps1"
+        self.log = tmp_path / "steps.log"
+        self.reached = tmp_path / "reached"
+        self.env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+        self.env |= {"LOCALAPPDATA": str(self.profile / "Local"), "USERPROFILE": str(self.profile)}
+
+    def replace(self, functions: str) -> None:
+        """Write the installer with `functions` defined after its own, so they win."""
+        start = "    if ($Help) {\n"
+        text = INSTALL_SCRIPT.read_text(encoding="ascii")
+        assert text.count(start) == 1
+        step = f"function Step([string]$Name) {{ Add-Content -LiteralPath {quote(self.log)} -Value $Name }}\n"
+        self.script.write_text(text.replace(start, step + functions + "\n" + start), encoding="ascii")
+
+    def run(self, command: str = "", flags: str = "", cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        self.log.unlink(missing_ok=True)
+        # A file, not a pipe: a program that outlives the time limit would hold a pipe open.
+        output = self.folder / "output.txt"
+        with output.open("wb") as file:
+            result = subprocess.run(
+                [self.shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                 command or f"try {{ & {quote(self.script)} {flags} }} catch {{ Write-Host ('ERROR: ' + $_); exit 1 }}"],
+                env=self.env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=file, stderr=subprocess.STDOUT,
+                timeout=90, check=False,
+            )  # fmt: skip
+        text = output.read_text(encoding="utf-8", errors="replace")
+        print(text)
+        return subprocess.CompletedProcess(result.args, result.returncode, text, "")
+
+    def steps(self) -> Sequence[str]:
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+
+
+@pytest.fixture(params=SHELLS)
+def installer(tmp_path: Path, request: pytest.FixtureRequest) -> Installer:
+    return Installer(tmp_path, shutil.which(request.param) or request.param)
+
+
+# --- A damaged uv.exe ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("right_checksum", [True, False])
+def test_a_uv_that_does_not_run_is_downloaded_again(installer: Installer, right_checksum: bool) -> None:
+    download = installer.folder / "download.zip"
+    with zipfile.ZipFile(download, "w") as archive:
+        archive.writestr("uv.exe", "the new uv")
+        archive.writestr("uvx.exe", "another program")
+    checksum = hashlib.sha256(download.read_bytes()).hexdigest() if right_checksum else "0" * 64
+    uv = installer.app_dir / "uv" / "uv.exe"
+    uv.parent.mkdir()
+    uv.write_bytes(b"half a file")
+    uv.chmod(0o755)
+    installer.replace(
+        f"$UvSha256 = '{checksum}'\n"
+        f"function Invoke-WebRequest {{ param([switch]$UseBasicParsing, $OutFile, $Uri) Step $Uri; Copy-Item {quote(download)} $OutFile }}\n"
+        "function Install-Receiver { Install-Uv }"
+    )
+
+    result = installer.run()
+
+    (address,) = installer.steps()
+    assert "/astral-sh/uv/releases/download/" in address
+    if right_checksum:
+        assert result.returncode == 0
+        assert uv.read_bytes() == b"the new uv"
+        assert [path.name for path in uv.parent.iterdir()] == ["uv.exe"]
+    else:
+        assert result.returncode != 0
+        assert "checksum" in result.stdout
+        assert uv.read_bytes() == b"half a file"
+
+
+# --- The logon task of another account ----------------------------------------------------------
+
+
+OTHER_SID = "S-1-5-21-1-2-3-1002"
+
+
+def fake_task(xml_user: str | None, listed_user: str | None) -> str:
+    """The logon task as Windows shows it: the XML has the registered user, the listing often only a name."""
+    xml = f"<Task><Principals><Principal><UserId>{xml_user}</UserId></Principal></Principals></Task>"
+    export = quote(xml) if xml_user else "throw 'Access is denied.'"
+    return (
+        f"function Get-CurrentSid {{ '{MY_SID}' }}\n"
+        "function Assert-Platform { }\n"
+        "function Get-ScheduledTask { [pscustomobject]@{ TaskName = 'voice-for-terminal'; TaskPath = '\\'; "
+        f"State = 'Running'; Principal = [pscustomobject]@{{ UserId = {quote(listed_user or '')} }} }} }}\n"
+        f"function Export-ScheduledTask {{ {export} }}\n"
+        "function Stop-ScheduledTask { Step 'stop' }\n"
+        "function Unregister-ScheduledTask { Step 'unregister' }\n"
+        "function Install-Uv { Step 'download'; throw 'end of the test' }\n"
+        "function Remove-Tree { Step 'remove' }\n"
+        "function Test-ReceiverFirewallRule { $false }\n"
+    )
+
+
+@pytest.mark.parametrize("flags", ["", "-Uninstall", "-Uninstall -Purge"])
+@pytest.mark.parametrize(
+    ("xml_user", "listed_user", "message"),
+    [
+        (OTHER_SID, "other", "belongs to another account"),
+        (None, OTHER_SID, "belongs to another account"),
+        (None, None, "Could not read which account"),
+        (None, "no-such-account-here", "Could not read which account"),
+    ],
+    ids=["other", "other-without-xml", "no-owner", "unknown-name"],
+)
+def test_the_logon_task_of_another_account_is_left_alone(
+    installer: Installer, flags: str, xml_user: str | None, listed_user: str | None, message: str
+) -> None:
+    installer.replace(fake_task(xml_user, listed_user))
+
+    result = installer.run(flags=flags)
+
+    assert result.returncode != 0
+    assert message in result.stdout
+    assert "nothing was changed" in result.stdout
+    assert "Unregister-ScheduledTask -TaskName 'voice-for-terminal'" in result.stdout
+    assert installer.steps() == []
+
+
+@pytest.mark.parametrize(("xml_user", "listed_user"), [(MY_SID, "me"), (None, MY_SID)], ids=["xml", "listing"])
+def test_the_logon_task_of_the_same_account_is_upgraded_and_removed(
+    installer: Installer, xml_user: str | None, listed_user: str
+) -> None:
+    installer.replace(fake_task(xml_user, listed_user))
+
+    installer.run()
+    assert installer.steps() == ["download"]
+
+    result = installer.run(flags="-Uninstall")
+    assert result.returncode == 0
+    assert installer.steps() == ["unregister", "stop", "remove"]
+
+
+@pytest.mark.parametrize("flags", ["", "-Uninstall", "-Uninstall -Purge"])
+def test_install_and_uninstall_stop_when_windows_hides_the_logon_task(installer: Installer, flags: str) -> None:
+    """A normal window does not list the task of another account, but asking for it by name is refused."""
+    installer.replace(
+        fake_task(MY_SID, "me")
+        + "function Get-ScheduledTask { }\n"
+        + "function New-Object { $folder = New-Module -AsCustomObject { function GetTask { "
+        "throw [UnauthorizedAccessException]'Access is denied.' } }; $global:folder = $folder; "
+        "New-Module -AsCustomObject { function Connect { }; function GetFolder { $global:folder } } }\n"
+    )
+
+    result = installer.run(flags=flags)
+    assert result.returncode != 0
+    assert "Could not read which account" in result.stdout
+    assert "nothing was changed" in result.stdout
+    assert installer.steps() == []
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs real Windows accounts")
+@pytest.mark.parametrize("name", ["$identity.User.Value", "$identity.Name", "($identity.Name -split '\\\\')[-1]"])
+def test_every_way_windows_names_the_current_account_counts_as_the_same(installer: Installer, name: str) -> None:
+    installer.replace(
+        "$identity = [Security.Principal.WindowsIdentity]::GetCurrent()\n"
+        "function Export-ScheduledTask { throw 'Access is denied.' }\n"
+        f"function Get-ReceiverTask {{ [pscustomobject]@{{ Principal = [pscustomobject]@{{ UserId = {name} }} }} }}\n"
+        "function Assert-Platform { }\n"
+        "function Install-Uv { Step 'download'; throw 'end of the test' }\n"
+    )
+
+    installer.run()
+
+    assert installer.steps() == ["download"]
+
+
+# --- The folder of the caller's window ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("flags", ["", "-Uninstall"])
+@pytest.mark.parametrize("ending", ["", "throw 'end of the test'"], ids=["success", "error"])
+def test_the_installer_works_the_same_from_any_folder(installer: Installer, flags: str, ending: str) -> None:
+    folder = installer.folder / "some project"
+    folder.mkdir()
+    report = installer.folder / "python.txt"
+    code = (
+        "import os, sys; lines = [os.getcwd(), os.environ['HF_HOME'], *sys.path]; "
+        "open(sys.argv[1], 'w', encoding='utf-8').write('\\n'.join(lines))"
+    )
+    installer.env.pop("PYTHONSAFEPATH", None)
+    installer.env["HF_HOME"] = "my models"
+    installer.replace(
+        f"function Test-Python {{ & {quote(sys.executable)} -c {quote(code)} {quote(report)}; {ending} }}\n"
+        "function Install-Receiver { Test-Python }\nfunction Uninstall-Receiver { Test-Python }"
+    )
+
+    result = installer.run(
+        f"try {{ & {quote(installer.script)} {flags} }} catch {{ Write-Host \"failed: $_\" }}; "
+        "Write-Host \"after: $PWD [$(Test-Path Env:PYTHONSAFEPATH)] [$env:HF_HOME]\"",
+        cwd=folder,
+    )
+
+    working_folder, models, *search_path = report.read_text(encoding="utf-8").split("\n")
+    assert Path(working_folder).samefile(installer.profile)
+    assert Path(models).is_absolute() and Path(models).parent.samefile(folder)
+    assert "" not in search_path
+    assert not any(Path(entry).samefile(folder) for entry in search_path if Path(entry).exists())
+    assert ("failed: end of the test" in result.stdout) == bool(ending)
+    (after,) = (line for line in result.stdout.splitlines() if line.startswith("after: "))
+    place, settings = after.removeprefix("after: ").split(" [", 1)
+    assert Path(place).samefile(folder)
+    assert settings == "False] [my models]"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs Windows paths")
+@pytest.mark.parametrize("flags", ["", "-Uninstall", "-Uninstall -Purge"])
+@pytest.mark.parametrize("value", [r"\models", r"Z:\models", r"\\example-host\models"])
+def test_windows_environment_paths_keep_their_location(installer: Installer, flags: str, value: str) -> None:
+    folder = installer.folder / "some project"
+    folder.mkdir()
+    names = ("HF_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR")
+    installer.env.update(dict.fromkeys(names, value))
+    report = installer.folder / "paths.json"
+    code = (
+        "import json, os, sys; "
+        f"values = [os.environ[name] for name in {names!r}]; "
+        "open(sys.argv[1], 'w', encoding='utf-8').write(json.dumps(values))"
+    )
+    installer.replace(
+        f"function Test-Python {{ & {quote(sys.executable)} -c {quote(code)} {quote(report)} }}\n"
+        "function Install-Receiver { Test-Python }\nfunction Uninstall-Receiver { Test-Python }"
+    )
+
+    result = installer.run(
+        f"& {quote(installer.script)} {flags}; "
+        "Write-Host \"after: $env:HF_HOME|$env:SSL_CERT_FILE|$env:SSL_CERT_DIR\"",
+        cwd=folder,
+    )
+
+    assert result.returncode == 0
+    expected = str(Path(folder.anchor) / "models") if value == r"\models" else value
+    assert json.loads(report.read_text(encoding="utf-8")) == [expected] * len(names)
+    assert f"after: {value}|{value}|{value}" in result.stdout
+
+
+# --- Programs that write to their error output ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("program", "expected"),
+    [
+        ((sys.executable, 0), "done"),
+        ((sys.executable, 3), "stopped: it failed"),
+        ((None, 0), "stopped: "),
+    ],
+    ids=["success", "failure", "does-not-start"],
+)
+def test_the_exit_code_of_a_program_decides_whether_it_failed(
+    installer: Installer, program: tuple[str | None, int], expected: str
+) -> None:
+    """In a hosted PowerShell, Windows PowerShell 5.1 turns the error output of a program into errors."""
+    path, exit_code = program
+    code = f"import sys; print('progress', file=sys.stderr); sys.exit({exit_code})"
+    installer.replace(
+        "function Install-Receiver { $global:LASTEXITCODE = 0; "
+        f"Invoke-Program 'it failed' {quote(path or installer.folder / 'missing.exe')} @('-c', {quote(code)}); "
+        "Write-Host 'done' }"
+    )
+    script = f"try {{ & {quote(installer.script)} }} catch {{ Write-Host \"stopped: $_\" }}"
+
+    result = installer.run(
+        f"$shell = [powershell]::Create(); $null = $shell.AddScript({quote(script)}); $null = $shell.Invoke(); "
+        "$shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }"
+    )
+
+    assert result.stdout.startswith(expected)
+    assert ("it failed" in result.stdout) == (exit_code != 0)
+
+
+# --- Interrupted and failed upgrades ------------------------------------------------------------
+
+
+def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: bool = False) -> None:
+    """An upgrade of a running Receiver that does `action` at the step `at`; `broken` leaves no working Python."""
+    python = installer.folder / ("python.cmd" if WINDOWS else "python.sh")
+    python.write_text("@echo 3.12.16\n" if WINDOWS else "#!/bin/sh\necho 3.12.16\n", encoding="ascii")
+    python.chmod(0o755)
+    facts = "throw 'the Python is missing'" if broken else (
+        "[pscustomobject]@{ url = 'http://127.0.0.1:1'; port = 1; lan_port = 2; program = 'receiver'; ntfy_topic_url = '' }"
+    )
+    installer.replace(
+        f"$VenvPython = {quote(python)}\n$global:state = 'Running'\n$global:at = '{at}'\n"
+        f"function At($Name) {{ Step $Name; if ($Name -eq $global:at) {{ $global:at = ''; {action} }} }}\n"
+        # A file of its own: Windows PowerShell cannot write a log that another program is reading.
+        f"function Set-Reached {{ $null = New-Item -Force -ItemType File {quote(installer.reached)} }}\n"
+        "function Wait-Here { Set-Reached; Start-Sleep 60 }\n"
+        "function Get-ScheduledTask { [pscustomobject]@{ State = $global:state } }\n"
+        "function Stop-ScheduledTask { Step 'stop'; $global:state = 'Ready' }\n"
+        "function Start-ScheduledTask { At 'start'; $global:state = 'Running' }\n"
+        "function Invoke-Program($Failure, $Program, $Arguments) { At ($Arguments[0..1] -join ' ') }\n"
+        f"function Get-ReceiverFacts {{ {facts} }}\n"
+        "function Read-Host { At 'question'; 'n' }\n"
+        "function Get-ReceiverSource { 'laptop' }\n"
+        "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { At 'health'; Start-Sleep -Milliseconds 300; $true }\n"
+        "function Assert-Platform { }\nfunction Assert-OwnTask { }\nfunction Install-Uv { }\nfunction Initialize-Config { }\n"
+        "function Remove-Tree { }\nfunction Select-StartDictationShortcut { }\nfunction Assert-PortsFree { }\n"
+        "function Register-ReceiverTask { }\nfunction Test-TailscaleRoute { $false }\nfunction Show-Reachability { }\n"
+    )
+
+
+def interrupt(installer: Installer) -> str:
+    """Run the installer and stop it after `Set-Reached`, the way the console does for Ctrl+C."""
+    installer.reached.unlink(missing_ok=True)
+    result = installer.run(
+        "$shell = [powershell]::Create(); "
+        f"$null = $shell.AddScript({quote(f'Get-Content -Raw {quote(installer.script)} | Invoke-Expression')}); "
+        "$run = $shell.BeginInvoke(); "
+        f"$until = (Get-Date).AddSeconds(40); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
+        f"-not (Test-Path {quote(installer.reached)})) {{ Start-Sleep -Milliseconds 100 }}; "
+        "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }"
+    )
+    assert installer.reached.exists()
+    return result.stdout
+
+
+@pytest.mark.parametrize(
+    ("at", "action"),
+    [
+        ("pip install", "Wait-Here"),
+        ("question", "Wait-Here"),
+        ("start", "Wait-Here"),
+        # Ctrl+C also reaches the program that runs, which can end before PowerShell itself stops.
+        ("pip install", "Set-Reached; throw 'uv ended'"),
+    ],
+    ids=["packages", "question", "start", "program-ends-first"],
+)
+def test_an_interrupted_upgrade_starts_the_receiver_again(installer: Installer, at: str, action: str) -> None:
+    fake_upgrade(installer, at, action)
+
+    output = interrupt(installer)
+
+    assert installer.steps()[0] == "stop"
+    assert installer.steps()[-3:] == [at, "start", "health"]
+    assert installer.steps().count("start") == (2 if at == "start" else 1)
+    assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
+    assert "Run this installer again to finish the upgrade." in output
+    assert "failed" not in output
+
+
+def test_an_interrupted_upgrade_that_cannot_start_the_receiver_says_what_to_do(installer: Installer) -> None:
+    fake_upgrade(installer, "pip install", "Wait-Here", broken=True)
+
+    output = interrupt(installer)
+
+    assert "start" not in installer.steps()
+    assert output.count("The Receiver is stopped. Run this installer again to finish the upgrade.") == 1
+    assert "error below" not in output
+
+
+@pytest.mark.parametrize("at", ["pip install", "-m voice_for_terminal.tls", "start"])
+def test_a_failed_upgrade_starts_the_receiver_again_once(installer: Installer, at: str) -> None:
+    fake_upgrade(installer, at, "throw 'no space left'")
+
+    result = installer.run()
+
+    assert result.returncode != 0
+    assert "ERROR: no space left" in result.stdout
+    assert installer.steps().count("start") == (2 if at == "start" else 1)
+    assert installer.steps().count("health") == 1
+    assert result.stdout.count("The upgrade failed, but the installed Receiver is running again.") == 1
+    assert "interrupted" not in result.stdout
+
+
+@pytest.mark.parametrize("action", ["Wait-Here", "throw 'not ready'"], ids=["interrupted", "error"])
+def test_waiting_for_readiness_does_not_restart_the_receiver(installer: Installer, action: str) -> None:
+    fake_upgrade(installer, "health", action)
+
+    if action == "Wait-Here":
+        output = interrupt(installer)
+    else:
+        result = installer.run()
+        assert result.returncode != 0
+        assert "ERROR: not ready" in result.stdout
+        output = result.stdout
+
+    assert installer.steps().count("stop") == 1
+    assert installer.steps().count("start") == 1
+    assert installer.steps().count("health") == 1
+    assert "The upgrade failed" not in output
+    assert "The upgrade was interrupted" not in output
+    assert "Trying to start the installed Receiver again" not in output
+
+
+def test_a_run_after_an_interrupted_package_step_builds_the_environment_again(installer: Installer) -> None:
+    fake_upgrade(installer)
+    assert installer.run().returncode == 0
+    assert "venv --clear" not in installer.steps()
+
+    fake_upgrade(installer, "pip install", "Wait-Here")
+    interrupt(installer)
+    fake_upgrade(installer)
+    for rebuilt in (True, False):
+        assert installer.run().returncode == 0
+        assert ("venv --clear" in installer.steps()) == rebuilt
+
+    # After an error the running Receiver shows that its environment still works, so it is kept.
+    fake_upgrade(installer, "pip install", "throw 'no connection'")
+    assert installer.run().returncode != 0
+    fake_upgrade(installer)
+    assert installer.run().returncode == 0
+    assert "venv --clear" not in installer.steps()
+
+
+def test_a_private_python_that_does_not_run_is_replaced(installer: Installer) -> None:
+    fake_upgrade(installer)
+    broken = installer.folder / "broken.exe"
+    broken.write_bytes(b"half a file")
+    broken.chmod(0o755)
+    text = installer.script.read_text(encoding="ascii")
+    start = "    if ($Help) {\n"
+    changes = f"$VenvPython = {quote(broken)}\nfunction Remove-Tree($Path) {{ Step \"remove $(Split-Path -Leaf $Path)\" }}\n"
+    installer.script.write_text(text.replace(start, changes + start), encoding="ascii")
+
+    installer.run()
+
+    steps = installer.steps()
+    assert steps[steps.index("venv --clear") - 1] == "remove python"

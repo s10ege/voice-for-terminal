@@ -22,8 +22,19 @@ MODEL_DOWNLOAD_SIZE=""
 TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
 TMP_DIR=""
+TTY_INPUT=""
+# Set while an update may have to be undone; see begin_update.
+UPDATE_DIR=""
+# Kept as a literal ~ in compositor configs; the compositor's shell expands it.
+# shellcheck disable=SC2088
+NOTIFY_COMMAND='~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify'
+KEYBIND_BEGIN='>>> voice-for-terminal Start-Dictation shortcut'
+KEYBIND_END='<<< voice-for-terminal Start-Dictation shortcut'
 
 cleanup() {
+  # A second Ctrl+C must not stop this halfway.
+  trap '' HUP INT TERM
+  undo_update
   if [[ -n "$TMP_CONFIG" && -e "$TMP_CONFIG" ]]; then
     rm -f "$TMP_CONFIG"
   fi
@@ -46,6 +57,147 @@ die() {
   exit 1
 }
 
+# The virtualenv runs the Receiver from the source in the install directory, so new source
+# without its new packages would not start. From here until finish_update, a run that ends for
+# any reason puts back the source and the virtualenv from before. All it needs for that is in
+# .previous-version, so after a run that was killed the next one does it first.
+begin_update() {
+  UPDATE_DIR="$1"
+  undo_update
+  trap - HUP INT TERM
+  rm -rf "$1/.finished-update"
+  UPDATE_DIR="$1"
+}
+
+finish_update() {
+  local dir="$UPDATE_DIR"
+
+  UPDATE_DIR=""
+  if [[ -n "$dir" && -d "$dir/.previous-version" ]]; then
+    # Renamed first, so a half-deleted copy is never put back.
+    mv "$dir/.previous-version" "$dir/.finished-update"
+    rm -rf "$dir/.finished-update"
+  fi
+}
+
+undo_update() {
+  local dir="$UPDATE_DIR"
+  local previous="$UPDATE_DIR/.previous-version"
+  local old_commit="" new_commit="" put_back=0
+
+  UPDATE_DIR=""
+  [[ -n "$dir" && -d "$previous" ]] || return 0
+
+  if [[ -f "$previous/new-commit" ]]; then
+    old_commit="$(cat "$previous/old-commit")"
+    new_commit="$(cat "$previous/new-commit")"
+  fi
+  if [[ "$old_commit" != "$new_commit" && "$(git -C "$dir" rev-parse HEAD </dev/null)" == "$new_commit" ]]; then
+    # Goes back the way git goes forward: what the user changed or staged stays as it is.
+    git -C "$dir" update-index -q --refresh </dev/null >/dev/null || true
+    if without_interrupts git -C "$dir" read-tree -m -u HEAD "$old_commit" \
+      && git -C "$dir" update-ref -m "install.sh: undo update" HEAD "$old_commit" </dev/null; then
+      put_back=1
+    else
+      warn "The update did not finish, and the version from before could not be put back. Run: git -C $dir reset --keep $old_commit"
+    fi
+  fi
+  if [[ -d "$previous/source" && -n "$(ls -A "$previous/source")" ]]; then
+    if [[ -e "$previous/source-is-out" ]]; then
+      mkdir -p "$previous/unfinished"
+      move_source "$dir" "$previous/unfinished"
+      rm -f "$previous/source-is-out"
+    fi
+    move_source "$previous/source" "$dir"
+    put_back=1
+  fi
+  if [[ -e "$previous/.venv" || -L "$previous/.venv" ]]; then
+    rm -rf "$dir/.venv"
+    mv "$previous/.venv" "$dir/.venv"
+  fi
+  rm -rf "$previous"
+  if [[ "$put_back" -eq 1 ]]; then
+    info "The update did not finish, so the version from before was put back. Re-run this installer to try again." >&2
+  fi
+}
+
+# Runs a short command that Ctrl+C or a closed terminal must not stop halfway. Git handles
+# those signals itself, so it gets a process group of its own, which they do not reach.
+without_interrupts() {
+  local result=0
+
+  trap '' HUP INT TERM
+  set -m
+  "$@" </dev/null &
+  wait "$!" || result=$?
+  set +m
+  # Inside undo_update the run is ending anyway, and it has to finish first.
+  if [[ -n "$UPDATE_DIR" ]]; then
+    trap - HUP INT TERM
+  fi
+  return "$result"
+}
+
+# Moves a virtualenv that has to be made anew out of the way.
+set_aside_venv() {
+  local install_dir="$1"
+
+  if [[ -e "$install_dir/.venv" || -L "$install_dir/.venv" ]]; then
+    mkdir -p "$install_dir/.previous-version"
+    if [[ -e "$install_dir/.previous-version/.venv" || -L "$install_dir/.previous-version/.venv" ]]; then
+      rm -rf "$install_dir/.venv"
+    else
+      mv "$install_dir/.venv" "$install_dir/.previous-version/.venv"
+    fi
+  fi
+}
+
+# Runs the given install command and checks that the packages load. A virtualenv from before
+# this run in which either fails is made anew once.
+ensure_receiver_packages() {
+  local install_dir="$1"
+  local venv_created="$2"
+  local install_function="$3"
+  local failure="$4"
+  shift 4
+
+  # uv and pip catch Ctrl+C and exit with an ordinary error code, so the script notes it itself.
+  trap 'exit 130' INT
+  if "$@" </dev/null; then
+    # MLX is not in this list: without it the Receiver uses the CPU engine.
+    if "$install_dir/.venv/bin/python" -c 'import voice_for_terminal.server, voice_for_terminal.pair, faster_whisper, onnxruntime' </dev/null; then
+      trap - INT
+      return 0
+    fi
+    failure="The Receiver's packages could not be loaded in the new Python environment. Check the output above and re-run."
+  fi
+  trap - INT
+  if [[ "$venv_created" -eq 1 ]]; then
+    die "$failure"
+  fi
+  info "The Receiver's packages could not be installed or loaded; creating its Python environment anew..."
+  set_aside_venv "$install_dir"
+  "$install_function" "$install_dir"
+}
+
+# Keeps a copy of a working virtualenv, because installing packages changes it in place.
+# Links (Linux) and clones (macOS) make that quick and need almost no space.
+copy_venv() {
+  local venv_dir="$1/.venv"
+  local previous="$1/.previous-version"
+  local quick=-al
+
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    quick=-Rpc
+  fi
+  mkdir -p "$previous"
+  if ! cp "$quick" "$venv_dir" "$previous/venv-copy" 2>/dev/null; then
+    rm -rf "$previous/venv-copy"
+    cp -Rp "$venv_dir" "$previous/venv-copy"
+  fi
+  mv "$previous/venv-copy" "$previous/.venv"
+}
+
 usage() {
   cat <<'EOF'
 /voice for terminal laptop receiver installer (Linux, and macOS 13 or newer)
@@ -65,9 +217,9 @@ Options:
                    so installing again needs no new Pairing.
   --purge          Only with --uninstall: also remove everything else the Receiver
                    owns - that config, certificate and bearer token, and on macOS its
-                   logs and speech model cache, on Linux its benchmark data. The
-                   shared Hugging Face cache, which holds the speech model on Linux,
-                   is kept.
+                   logs and speech model cache, on Linux its benchmark data and the
+                   Start-Dictation keybind this installer added. The shared Hugging
+                   Face cache, which holds the speech model on Linux, is kept.
   -h, --help       Show this help message.
 
 Examples:
@@ -86,10 +238,60 @@ check_user() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     die "Run this installer as your normal user, not root. It installs into ~/.local/share/voice-for-terminal and a per-user login service, and prompts with sudo only if needed."
   fi
+}
+
+# Makes a run work the same from any folder: it continues in the home folder, and Python loads
+# only its own modules. Relative paths from the user still count from the folder they are in.
+work_from_home_folder() {
+  local name repo_url="${VOICE_FOR_TERMINAL_REPO_URL:-}"
+  local paths path separator normalized
 
   if [[ -z "${HOME:-}" ]]; then
     die "HOME is not set."
   fi
+  for name in HOME TMPDIR HF_HOME HF_HUB_CACHE UV_CACHE_DIR PIP_CACHE_DIR; do
+    if [[ -n "${!name:-}" && "${!name}" != [/~]* ]]; then
+      export "$name=$PWD/${!name}"
+    fi
+  done
+  # These can also hold something other than a path, such as a URL.
+  for name in UV_CONFIG_FILE PIP_CONFIG_FILE PIP_CERT \
+    SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO; do
+    if [[ -n "${!name:-}" && "${!name}" != /* && -e "${!name}" ]]; then
+      export "$name=$PWD/${!name}"
+    fi
+  done
+  for name in UV_FIND_LINKS PIP_FIND_LINKS SSL_CERT_DIR; do
+    paths="${!name:-}"
+    [[ -n "$paths" ]] || continue
+    case "$name" in
+      UV_FIND_LINKS) separator=',' ;;
+      PIP_FIND_LINKS)
+        separator=' '
+        paths="${paths//$'\t'/ }"
+        paths="${paths//$'\n'/ }"
+        ;;
+      SSL_CERT_DIR) separator=':' ;;
+    esac
+    normalized=""
+    while :; do
+      path="${paths%%"$separator"*}"
+      if [[ -n "$path" && "$path" != /* && "$path" != *://* && -e "$path" ]]; then
+        path="$PWD/$path"
+      fi
+      normalized="$normalized$path"
+      [[ "$paths" == *"$separator"* ]] || break
+      normalized="$normalized$separator"
+      paths="${paths#*"$separator"}"
+    done
+    export "$name=$normalized"
+  done
+  # Like git, take it for a folder only when there is one (git also adds .git to the name).
+  if [[ -n "$repo_url" && "$repo_url" != /* ]] && [[ -e "$repo_url" || -e "$repo_url.git" ]]; then
+    VOICE_FOR_TERMINAL_REPO_URL="$PWD/$repo_url"
+  fi
+  cd "$HOME" || die "Cannot open your home folder $HOME."
+  export PYTHONSAFEPATH=1
 }
 
 python_is_311_plus() {
@@ -128,21 +330,37 @@ is_tailscale_https_error() {
 }
 
 grant_tailscale_operator() {
-  local current_user
+  local current_user answer=""
   current_user="${USER:-$(id -un)}"
 
   info "Tailscale requires operator permission for '$current_user' to manage 'tailscale serve' without root."
-  info "Running sudo only for: sudo tailscale set --operator=$current_user"
 
   if ! command -v sudo >/dev/null 2>&1; then
     warn "sudo is not installed. Run as root: tailscale set --operator=$current_user"
     return 1
   fi
 
-  if ( exec </dev/null; sudo -n true >/dev/null 2>&1 ); then
-    ( exec </dev/null; sudo tailscale set --operator="$current_user" )
-  elif ( : </dev/tty ) 2>/dev/null; then
-    ( exec </dev/null; sudo tailscale set --operator="$current_user" )
+  info "With it, '$current_user' may from then on manage Tailscale on this computer without sudo. You can take it back with: sudo tailscale set --operator=\"\""
+  find_terminal
+  if [[ -n "$TTY_INPUT" ]]; then
+    printf 'Allow this account to manage Tailscale without sudo? [y/N]: '
+    IFS= read -r answer <"$TTY_INPUT" || answer=""
+  else
+    info "There is no terminal to ask on, so nothing was changed."
+  fi
+  case "$answer" in
+    y|Y|yes|Yes|YES) ;;
+    *)
+      info "To allow it yourself, run: sudo tailscale set --operator=$current_user"
+      return 1
+      ;;
+  esac
+
+  if ( exec </dev/null; sudo -n true >/dev/null 2>&1 ) || ( : </dev/tty ) 2>/dev/null; then
+    if ! ( exec </dev/null; sudo tailscale set --operator="$current_user" ); then
+      warn "That did not work. Run it yourself: sudo tailscale set --operator=$current_user"
+      return 1
+    fi
   else
     warn "Cannot prompt for a sudo password in a non-interactive shell."
     warn "Run: sudo tailscale set --operator=$current_user"
@@ -239,7 +457,13 @@ sync_repository() {
 
   if [[ -d "$install_dir/.git" ]]; then
     info "Upgrading existing /voice for terminal checkout in $install_dir..."
-    if ! git -C "$install_dir" pull --ff-only </dev/null; then
+    begin_update "$install_dir"
+    git -C "$install_dir" fetch </dev/null \
+      || die "Could not download the update for $install_dir. Check your connection and re-run."
+    mkdir "$install_dir/.previous-version"
+    git -C "$install_dir" rev-parse HEAD </dev/null >"$install_dir/.previous-version/old-commit"
+    if ! git -C "$install_dir" rev-parse '@{upstream}' </dev/null >"$install_dir/.previous-version/new-commit" \
+      || ! without_interrupts git -C "$install_dir" -c merge.autoStash=false merge --ff-only '@{upstream}'; then
       die "Could not fast-forward $install_dir. Commit, stash, or remove local changes there and re-run."
     fi
     return 0
@@ -264,12 +488,18 @@ install_python_package() {
   local venv_python="$venv_dir/bin/python"
   local use_uv=0
   local install_spec=""
+  local venv_created=0
 
   if command -v uv >/dev/null 2>&1; then
     use_uv=1
   fi
 
-  if ! python_is_311_plus "$venv_python"; then
+  # Without uv the packages need pip, which is missing when the virtualenv was only half made
+  # or when the system's Python moved to a newer version.
+  if ! python_is_311_plus "$venv_python" \
+    || { [[ "$use_uv" -eq 0 ]] && ! "$venv_python" -m pip --version </dev/null >/dev/null 2>&1; }; then
+    set_aside_venv "$install_dir"
+    venv_created=1
     info "Creating Python virtualenv in $venv_dir..."
     if [[ "$use_uv" -eq 1 ]]; then
       uv venv --python 3.12 "$venv_dir" </dev/null
@@ -278,6 +508,8 @@ install_python_package() {
         die "Failed to create virtualenv with python3 -m venv. Install your distro's python3-venv package or install uv (https://docs.astral.sh/uv/)."
       fi
     fi
+  else
+    copy_venv "$install_dir"
   fi
 
   if has_nvidia_driver; then
@@ -289,10 +521,13 @@ install_python_package() {
   fi
 
   if [[ "$use_uv" -eq 1 ]]; then
-    uv pip install --python "$venv_python" -e "$install_spec" </dev/null
+    set -- uv pip install --python "$venv_python" -e "$install_spec"
   else
-    "$venv_python" -m pip install -e "$install_spec" </dev/null
+    set -- "$venv_python" -m pip install -e "$install_spec"
   fi
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package \
+    "Could not install the Receiver's packages. Check the output above and re-run." \
+    "$@"
 }
 
 ensure_config() {
@@ -389,7 +624,8 @@ PY
 
 receiver_answers() {
   local health_body
-  health_body="$(curl -fsS --max-time 2 "$1" </dev/null 2>/dev/null || true)"
+  # The Receiver is on this computer, so never ask a proxy for it.
+  health_body="$(curl -fsS --noproxy '*' --max-time 2 "$1" </dev/null 2>/dev/null || true)"
   grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"
 }
 
@@ -647,6 +883,7 @@ run_install_linux() {
 
   sync_repository "$repo_url" "$install_dir"
   install_python_package "$install_dir"
+  finish_update
   ensure_config "$install_dir" "$config_dir" "$venv_python"
 
   local local_url
@@ -656,6 +893,12 @@ run_install_linux() {
 
   # Before the service starts, so the installer and the receiver never both create it.
   ensure_certificate "$venv_python" "$config_file"
+
+  local layout
+  layout="$("$venv_python" -m voice_for_terminal.linux_shortcut layout </dev/null || true)"
+  choose_start_dictation_shortcut "$venv_python" "$config_file" voice_for_terminal.linux_shortcut \
+    "${layout:+Keyboard layout: $layout. These shortcuts work on it.}"
+  wire_start_dictation_keybind "$venv_python" "$config_file"
 
   install_systemd_service "$install_dir" "$systemd_dir" "$local_url"
 
@@ -747,16 +990,31 @@ require_macos_install_dir() {
   fi
 }
 
+# Moves every source entry, which is all but .venv, runtime and what an update keeps.
+move_source() {
+  local from="$1"
+  local to="$2"
+  local entry
+
+  for entry in "$from"/* "$from"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    case "${entry##*/}" in
+      .venv|runtime|.previous-version|.finished-update) continue ;;
+    esac
+    mv "$entry" "$to/"
+  done
+}
+
 # Downloads the source as a tarball so a Mac with no git (and so no Xcode tools) can install.
 # Replaces the source tree but keeps .venv and runtime, which hold the private Python.
 sync_source_archive() {
   local archive_url="$1"
   local install_dir="$2"
-  local entry name
 
   if [[ -e "$install_dir" && -n "$(ls -A "$install_dir")" ]]; then
     require_macos_install_dir "$install_dir"
   fi
+  begin_update "$install_dir"
 
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/voice-for-terminal-src.XXXXXX")"
   info "Downloading /voice for terminal source..."
@@ -769,18 +1027,10 @@ sync_source_archive() {
     || die "$archive_url is not a /voice for terminal source archive."
 
   mkdir -p "$install_dir"
-  for entry in "$install_dir"/* "$install_dir"/.[!.]*; do
-    [[ -e "$entry" ]] || continue
-    name="${entry##*/}"
-    case "$name" in
-      .venv|runtime) continue ;;
-    esac
-    rm -rf "$entry"
-  done
-  for entry in "$TMP_DIR/source"/* "$TMP_DIR/source"/.[!.]*; do
-    [[ -e "$entry" ]] || continue
-    mv "$entry" "$install_dir/"
-  done
+  mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
+  move_source "$install_dir" "$install_dir/.previous-version/source"
+  touch "$install_dir/.previous-version/source-is-out"
+  move_source "$TMP_DIR/source" "$install_dir"
 }
 
 # Prints the uv to use. An installed uv is reused; otherwise a pinned one goes into the
@@ -811,6 +1061,7 @@ install_python_package_macos() {
   local venv_dir="$install_dir/.venv"
   local venv_python="$venv_dir/bin/python"
   local uv_bin
+  local venv_created=0
 
   uv_bin="$(ensure_uv "$install_dir")"
   export UV_PYTHON_INSTALL_DIR="$install_dir/runtime/python"
@@ -819,14 +1070,20 @@ install_python_package_macos() {
   if [[ -x "$venv_python" ]] \
     && "$venv_python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' </dev/null >/dev/null 2>&1; then
     info "Keeping the private Python 3.12 runtime in $venv_dir."
+    copy_venv "$install_dir"
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
-    rm -rf "$venv_dir"
+    set_aside_venv "$install_dir"
+    venv_created=1
     UV_PYTHON_PREFERENCE=only-managed "$uv_bin" venv --python 3.12 "$venv_dir" </dev/null
   fi
 
   info "Installing the Receiver..."
-  "$uv_bin" pip install --python "$venv_python" -e "$install_dir/laptop" </dev/null
+  # Newest versions can lack a wheel for Intel or macOS 13, and building one needs compilers.
+  # uv still installs the Receiver itself from its folder: the option does not cover -e.
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package_macos \
+    "Could not install the Receiver's packages. If uv says above that it found no solution, some package has no ready-made version for this Mac, and this installer never builds packages from source. Otherwise check your connection and re-run." \
+    "$uv_bin" pip install --python "$venv_python" --only-binary :all: -e "$install_dir/laptop"
 }
 
 xml_escape() {
@@ -966,6 +1223,7 @@ wait_for_health_macos() {
   local timeout_sec="$2"
   local interval_sec="$3"
   local log_file="$4"
+  local pair_bin="$5"
   local health_url="${local_url}/health"
   local port="${local_url##*:}"
   local domain deadline agent_info state pid last_exit listeners
@@ -1006,7 +1264,7 @@ wait_for_health_macos() {
     fi
 
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
-      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: tail -f $log_file"
+      die "Timed out after ${timeout_sec}s waiting for $health_url. On first launch, the Whisper model download may still be running; check progress with: tail -f $log_file. When the receiver is up, pair your iPhone with: $pair_bin"
     fi
 
     sleep "$interval_sec"
@@ -1049,36 +1307,57 @@ guide_accessibility() {
   fi
 }
 
+# Sets TTY_INPUT to the terminal to ask on, also when the script itself is piped in
+# (curl | bash); empty when there is none, so nothing ever blocks.
+find_terminal() {
+  TTY_INPUT=""
+  if [[ -t 0 ]]; then
+    TTY_INPUT=/dev/stdin
+  elif [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
+    TTY_INPUT=/dev/tty
+  fi
+}
+
+config_value() {
+  "$1" -c 'import sys; from voice_for_terminal.config import load_config; print(getattr(load_config(sys.argv[1]), sys.argv[2]).strip())' "$2" "$3" </dev/null
+}
+
+warn_if_no_ntfy_topic() {
+  if [[ -z "$(config_value "$1" "$2" ntfy_topic_url || true)" ]]; then
+    warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $2, for example \"https://ntfy.sh/replace-with-unguessable-topic\" (subscribe to that topic in the ntfy app on your iPhone)."
+  fi
+}
+
 # Offer a keyboard shortcut that sends the "speak now" notification. The choice is saved once in
 # config.toml as `start_dictation_shortcut` (empty means none) and kept on every later run.
+# $3 is the Python module that lists the choices, $4 describes the keyboard layout.
 choose_start_dictation_shortcut() {
   local venv_python="$1"
   local config_file="$2"
-  local choices default input="" layout answer chosen="" line value label topic
+  local module="$3"
+  local layout_note="$4"
+  local choices default answer chosen="" line value label
   local values=()
 
   if grep -Eq '^[[:space:]]*start_dictation_shortcut[[:space:]]*=' "$config_file"; then
     info "Start-Dictation shortcut: keeping the choice saved in $config_file."
     return 0
   fi
-  if ! choices="$("$venv_python" -m voice_for_terminal.hotkey choices </dev/null)" || [[ -z "$choices" ]]; then
+  if ! choices="$("$venv_python" -m "$module" choices </dev/null)" || [[ -z "$choices" ]]; then
     warn "Could not list Start-Dictation shortcuts, so none is set. Set start_dictation_shortcut in $config_file to add one."
     return 0
   fi
   default="${choices%%$'\t'*}"
-
-  # Ask on the terminal, also when the script itself is piped in (curl | bash); never block otherwise.
-  if [[ -t 0 ]]; then
-    input=/dev/stdin
-  elif [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
-    input=/dev/tty
+  if [[ ! -w "$config_file" ]]; then
+    warn "$config_file is not writable, so no Start-Dictation shortcut was saved. Add this line to it and re-run this installer: start_dictation_shortcut = \"$default\""
+    return 0
   fi
 
-  if [[ -n "$input" ]]; then
-    layout="$(defaults read com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID 2>/dev/null </dev/null || true)"
+  find_terminal
+  if [[ -n "$TTY_INPUT" ]]; then
     printf '\n'
-    info "Start a Dictation from this Mac with a keyboard shortcut (it sends the 'speak now' notification)."
-    [[ -n "$layout" ]] && info "Keyboard layout: ${layout##*.}. These shortcuts use letter keys that exist on it."
+    info "Start a Dictation from this computer with a keyboard shortcut (it sends the 'speak now' notification)."
+    [[ -n "$layout_note" ]] && info "$layout_note"
     while IFS= read -r line; do
       value="${line%%$'\t'*}"
       label="${line#*$'\t'}"
@@ -1092,7 +1371,7 @@ choose_start_dictation_shortcut() {
     printf '  s) Skip - no shortcut\n'
     while [[ -z "$chosen" ]]; do
       printf 'Choose [Enter = default]: '
-      if ! IFS= read -r answer <"$input"; then
+      if ! IFS= read -r answer <"$TTY_INPUT"; then
         answer=""
       fi
       case "$answer" in
@@ -1118,10 +1397,143 @@ choose_start_dictation_shortcut() {
   fi
   printf '\nstart_dictation_shortcut = "%s"\n' "$chosen" >>"$config_file"
   info "Start-Dictation shortcut: $chosen (saved in $config_file)."
-  topic="$("$venv_python" -c 'import sys; from voice_for_terminal.config import load_config; print(load_config(sys.argv[1]).ntfy_topic_url.strip())' "$config_file" </dev/null || true)"
-  if [[ -z "$topic" ]]; then
-    warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $config_file."
+}
+
+# Succeeds when the file holds a complete managed keybind block.
+has_keybind_block() {
+  [[ -f "$1" ]] && grep -qF -- "$KEYBIND_BEGIN" "$1" && grep -qF -- "$KEYBIND_END" "$1"
+}
+
+# Replaces the managed block of a file with $2, or removes it when $2 is empty. Every other
+# line is kept, and the file is written in place so a symlinked config stays a symlink.
+rewrite_keybind_block() {
+  local file="$1"
+  local block="$2"
+
+  TMP_CONFIG="$(mktemp)"
+  BLOCK="$block" BEGIN_MARK="$KEYBIND_BEGIN" END_MARK="$KEYBIND_END" awk '
+    !inside && index($0, ENVIRON["BEGIN_MARK"]) { inside = 1; held = $0; next }
+    inside {
+      held = held "\n" $0
+      if (index($0, ENVIRON["END_MARK"])) {
+        inside = 0
+        if (ENVIRON["BLOCK"] != "") print ENVIRON["BLOCK"]
+      }
+      next
+    }
+    { print }
+    END { if (inside) print held }
+  ' "$file" >"$TMP_CONFIG"
+  cat "$TMP_CONFIG" >"$file"
+  rm -f "$TMP_CONFIG"
+  TMP_CONFIG=""
+}
+
+remove_keybind_blocks() {
+  local keybind_file
+  for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
+    if ! has_keybind_block "$keybind_file"; then
+      continue
+    elif [[ ! -w "$keybind_file" ]]; then
+      warn "$keybind_file is not writable. Edit it to remove the voice-for-terminal Start-Dictation shortcut block."
+    else
+      rewrite_keybind_block "$keybind_file" ""
+      info "Removed the Start-Dictation keybind from $keybind_file."
+    fi
+  done
+}
+
+is_hyprland_or_unknown_session() {
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_CURRENT_DESKTOP:-}" ]]; then
+    return 0
   fi
+  case ":${XDG_CURRENT_DESKTOP}:" in
+    *:[Hh][Yy][Pp][Rr][Ll][Aa][Nn][Dd]:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Puts the saved shortcut into Omarchy's or Hyprland's config, removes managed blocks when
+# explicitly cleared, or says what to bind.
+wire_start_dictation_keybind() {
+  local venv_python="$1"
+  local config_file="$2"
+  local shortcut keys mods key label combo file="" comment="" line="" block answer=""
+
+  shortcut="$("$venv_python" - "$config_file" <<'PY'
+import pathlib, sys, tomllib
+from voice_for_terminal.config import load_config
+
+path = pathlib.Path(sys.argv[1]).expanduser()
+cfg = load_config(path)
+if "start_dictation_shortcut" not in tomllib.loads(path.read_text(encoding="utf-8")):
+    sys.exit(3)
+print(cfg.start_dictation_shortcut.strip())
+PY
+)" || return 0
+  if [[ -z "$shortcut" ]]; then
+    remove_keybind_blocks
+    return 0
+  fi
+  if ! keys="$("$venv_python" -m voice_for_terminal.linux_shortcut keys "$shortcut" </dev/null)"; then
+    warn "No keybind was set up. Fix start_dictation_shortcut in $config_file and re-run this installer."
+    return 0
+  fi
+  IFS=$'\t' read -r mods key label <<<"$keys"
+  combo="${mods// / + } + $key"
+
+  if is_hyprland_or_unknown_session; then
+    if command -v omarchy-clipboard-paste-text >/dev/null 2>&1 && [[ -f "$HOME/.config/hypr/bindings.lua" ]]; then
+      file="$HOME/.config/hypr/bindings.lua"
+      comment="--"
+      line="o.bind(\"$combo\", \"/voice for terminal nudge\", \"$NOTIFY_COMMAND\")"
+    elif [[ -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+      # Current Hyprland loads hyprland.lua and ignores a leftover hyprland.conf.
+      info "Hyprland uses $HOME/.config/hypr/hyprland.lua, which this installer does not edit."
+    elif [[ -f "$HOME/.config/hypr/hyprland.conf" ]]; then
+      file="$HOME/.config/hypr/hyprland.conf"
+      comment="#"
+      line="bind = $mods, $key, exec, $NOTIFY_COMMAND"
+    fi
+  fi
+
+  if [[ -n "$file" ]]; then
+    block="$comment $KEYBIND_BEGIN (managed by install.sh) >>>"$'\n'"$line"$'\n'"$comment $KEYBIND_END <<<"
+    if ! has_keybind_block "$file" &&
+      grep -Eq '^[[:space:]]*(o\.(re)?bind|bind[a-z]*[[:space:]]*=).*voice-for-terminal-notify' "$file"; then
+      info "$file already runs voice-for-terminal-notify from a binding of your own, so it was left alone."
+    elif [[ ! -w "$file" ]]; then
+      warn "$file is not writable, so the Start-Dictation keybind was not saved there."
+      file=""
+    elif has_keybind_block "$file"; then
+      rewrite_keybind_block "$file" "$block"
+      info "Start-Dictation keybind: $combo in $file."
+    else
+      find_terminal
+      answer="n"
+      if [[ -n "$TTY_INPUT" ]]; then
+        printf 'Add the keybind %s to %s? [Y/n]: ' "$combo" "$file"
+        IFS= read -r answer <"$TTY_INPUT" || answer="n"
+      fi
+      case "$answer" in
+        ""|y|Y|yes|Yes)
+          # Keep the block on its own lines when the file does not end with a newline.
+          if [[ -n "$(tail -c 1 "$file")" ]]; then
+            printf '\n' >>"$file"
+          fi
+          printf '%s\n' "$block" >>"$file"
+          info "Start-Dictation keybind: added $combo to $file."
+          ;;
+        *) file="" ;;
+      esac
+    fi
+  fi
+
+  if [[ -z "$file" ]]; then
+    info "To start a Dictation with a key press, bind $label in your compositor config to this command:"
+    info "  $HOME${NOTIFY_COMMAND#\~}"
+  fi
+  warn_if_no_ntfy_topic "$venv_python" "$config_file"
 }
 
 run_install_macos() {
@@ -1150,6 +1562,7 @@ run_install_macos() {
 
   sync_source_archive "$archive_url" "$install_dir"
   install_python_package_macos "$install_dir"
+  finish_update
   ensure_config "$install_dir" "$config_dir" "$venv_python"
 
   local local_url
@@ -1158,7 +1571,17 @@ run_install_macos() {
   fi
 
   ensure_certificate "$venv_python" "$config_file"
-  choose_start_dictation_shortcut "$venv_python" "$config_file"
+
+  local layout saved=0
+  layout="$(defaults read com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID 2>/dev/null </dev/null || true)"
+  if grep -Eq '^[[:space:]]*start_dictation_shortcut[[:space:]]*=' "$config_file"; then
+    saved=1
+  fi
+  choose_start_dictation_shortcut "$venv_python" "$config_file" voice_for_terminal.hotkey \
+    "${layout:+Keyboard layout: ${layout##*.}. These shortcuts use letter keys that exist on it.}"
+  if [[ "$saved" -eq 0 && -n "$(config_value "$venv_python" "$config_file" start_dictation_shortcut || true)" ]]; then
+    warn_if_no_ntfy_topic "$venv_python" "$config_file"
+  fi
 
   explain_incoming_connections
   install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url" "$config_file"
@@ -1171,9 +1594,9 @@ run_install_macos() {
 
   guide_accessibility "$venv_python" "$install_dir/runtime"
 
-  wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file"
-
   local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
+  wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file" "$pair_bin"
+
   local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
   show_expected_speed "$speed_bin" "$config_file" "HF_HOME=\"$HF_HOME\" HF_HUB_CACHE=\"$HF_HUB_CACHE\" $speed_bin"
 
@@ -1215,18 +1638,48 @@ print_uninstall_commands() {
   printf 'Full removal: bash %s/install.sh --uninstall --purge   (removes those too)\n' "$install_dir"
 }
 
+# Prints the full path a link points to, also when the link itself is relative.
+link_target() {
+  local target
+
+  target="$(readlink "$1")"
+  (
+    cd -P "$(dirname "$1")"
+    cd -P "$(dirname "$target")"
+    printf '%s/%s\n' "${PWD%/}" "$(basename "$target")"
+  )
+}
+
 # Removes the directory when the first argument is 1, otherwise reports that it was kept.
+# Nothing behind a link is deleted, so the message names what a link pointed to.
 remove_or_keep_dir() {
   local remove="$1"
   local dir="$2"
   local contents="$3"
+  local target entry linked=""
 
   if [[ ! -e "$dir" ]]; then
+    if [[ "$remove" -eq 1 && -L "$dir" ]]; then
+      rm -f "$dir"
+      info "Removed the link $dir. The folder it pointed to is not there."
+    fi
     return 0
   fi
-  if [[ "$remove" -eq 1 ]]; then
+  if [[ "$remove" -eq 1 && -L "$dir" ]]; then
+    target="$(cd -P "$dir" && pwd)"
+    rm -f "$dir"
+    warn "Removed only the link $dir. The folder behind it, $target, was kept. It still holds: $contents. Delete that folder yourself if you no longer need it."
+  elif [[ "$remove" -eq 1 ]]; then
+    for entry in "$dir"/* "$dir"/.[!.]*; do
+      if [[ -L "$entry" && -e "$entry" ]]; then
+        linked+="$entry was a link. What it points to was kept: $(link_target "$entry")"$'\n'
+      fi
+    done
     rm -rf "$dir"
     info "Removed $dir ($contents)."
+    while IFS= read -r entry; do
+      [[ -z "$entry" ]] || warn "$entry"
+    done <<<"$linked"
   else
     info "Kept $dir ($contents)."
   fi
@@ -1402,6 +1855,16 @@ run_uninstall() {
     remove_or_keep_dir "$purge" "$HOME/Library/Logs/voice-for-terminal" "logs"
   else
     remove_or_keep_dir "$purge" "$HOME/.cache/voice-for-terminal" "downloaded benchmark data"
+    if [[ "$purge" -eq 1 ]]; then
+      remove_keybind_blocks
+    else
+      local keybind_file
+      for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
+        if has_keybind_block "$keybind_file"; then
+          info "Kept the Start-Dictation keybind in $keybind_file."
+        fi
+      done
+    fi
     info "The speech model stays in the Hugging Face cache (normally $HOME/.cache/huggingface), which other apps may share. Logs stay in the systemd journal."
   fi
   if [[ "$purge" -eq 0 ]]; then
@@ -1448,6 +1911,7 @@ main() {
     exit 2
   fi
 
+  work_from_home_folder
   if [[ "$uninstall" -eq 1 ]]; then
     run_uninstall "$purge"
   else

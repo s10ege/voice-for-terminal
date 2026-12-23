@@ -24,7 +24,16 @@ import time
 
 import pytest
 
-from test_install_script import INSTALL_SCRIPT, REPO_ROOT, SPEED_ESTIMATE, InstallerHarness, _write_exec
+from test_install_script import (
+    INSTALL_SCRIPT,
+    REPO_ROOT,
+    SPEED_ESTIMATE,
+    InstallerHarness,
+    _drop_receiver_dependency,
+    _keep_receiver_dependency_unavailable,
+    _project_folder,
+    _write_exec,
+)
 from voice_for_terminal import tls
 from voice_for_terminal.config import load_config
 
@@ -81,7 +90,7 @@ class MacHarness(InstallerHarness):
     def plist(self) -> Path:
         return self.home / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
-    def make_archive(self, version: str = "1") -> None:
+    def make_archive(self, version: str = "1", extra: str | None = None) -> None:
         """Pack the files install.sh needs into a GitHub-style source tarball."""
         staging = self.tmp_path / "archive-src" / "voice-for-terminal-main"
         shutil.rmtree(staging.parent, ignore_errors=True)
@@ -89,6 +98,8 @@ class MacHarness(InstallerHarness):
         for name in ("config.example.toml", "pyproject.toml"):
             shutil.copy2(REPO_ROOT / "laptop" / name, staging / "laptop" / name)
         (staging / "VERSION").write_text(f"{version}\n", encoding="utf-8")
+        if extra is not None:
+            (staging / extra).write_text("new\n", encoding="utf-8")
         (staging / ".hidden-file").write_text("x\n", encoding="utf-8")
         with tarfile.open(self.archive, "w:gz") as tar:
             tar.add(staging, arcname="voice-for-terminal-main")
@@ -240,6 +251,8 @@ exec "{base}" "$@"
             stdin=subprocess.DEVNULL,
             start_new_session=True,
             timeout=60,
+            # A test run started in the background ignores Ctrl+C, and its children would too.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
 
     def run(self, *, piped: bool = False, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -275,7 +288,7 @@ def test_fresh_macos_install_provisions_private_python_service_and_pairing(tmp_p
     assert any(c.startswith("uv-installed UV_UNMANAGED_INSTALL=") for c in calls)
     assert any(c.startswith("curl -LsSf https://astral.sh/uv/0.12.22/install.sh") for c in calls)
     assert f"uv venv --python 3.12 {venv}" in calls
-    assert f"uv pip install --python {venv_python} -e {h.install_dir / 'laptop'}" in calls
+    assert f"uv pip install --python {venv_python} --only-binary :all: -e {h.install_dir / 'laptop'}" in calls
     uv_env = [c for c in calls if c.startswith("uv-env ")]
     assert uv_env == [] or all(
         f"UV_PYTHON_INSTALL_DIR={h.install_dir / 'runtime' / 'python'}" in c for c in uv_env
@@ -377,6 +390,43 @@ def test_macos_13_is_accepted(tmp_path: Path) -> None:
     res = h.run()
 
     assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "arm64"])
+def test_macos_install_and_upgrade_never_build_packages_from_source(tmp_path: Path, machine: str) -> None:
+    h = _mac(tmp_path, macos_version="13.7", machine=machine)
+
+    for _ in ("install", "upgrade"):
+        res = h.run()
+        assert res.returncode == 0, res.stderr
+        installs = [c for c in h.calls() if c.startswith("uv pip ")]
+        assert len(installs) == 1
+        assert " --only-binary :all: " in installs[0]
+        h.log_file.unlink()
+
+
+def test_macos_without_a_complete_set_of_ready_made_packages_stops_with_one_clear_line(tmp_path: Path) -> None:
+    h = _mac(tmp_path, macos_version="13.7", machine="x86_64")
+    h.set_uv(enabled=True)
+    _write_exec(
+        h.bin_dir / "uv",
+        f"""#!/usr/bin/env bash
+if [[ "$1" == pip ]]; then
+  echo "error: No solution found when resolving dependencies" >&2
+  exit 1
+fi
+exec "{h.bin_dir / 'uv-base'}" "$@"
+""",
+    )
+
+    res = h.run()
+
+    assert res.returncode != 0
+    errors = [line for line in res.stderr.splitlines() if "ERROR:" in line]
+    assert len(errors) == 1
+    assert "some package has no ready-made version for this Mac" in errors[0]
+    assert not h.config_dir.exists()
+    assert not h.plist.exists()
 
 
 def test_macos_without_a_desktop_session_is_refused(tmp_path: Path) -> None:
@@ -575,7 +625,7 @@ def test_launch_agent_that_cannot_be_loaded_is_an_error(tmp_path: Path) -> None:
     assert "launchctl could not load" in res.stderr
 
 
-def test_health_timeout_names_the_log(tmp_path: Path) -> None:
+def test_health_timeout_names_the_log_and_the_pairing_command(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     h.set_curl(ok_after=0)
 
@@ -584,6 +634,232 @@ def test_health_timeout_names_the_log(tmp_path: Path) -> None:
     assert res.returncode != 0
     assert "Timed out after 1s" in res.stderr
     assert "tail -f " in res.stderr
+    pair_bin = h.install_dir / ".venv" / "bin" / "voice-for-terminal-pair"
+    assert f"pair your iPhone with: {pair_bin}" in res.stderr
+    assert pair_bin.is_file()
+
+
+@pytest.mark.parametrize("ending", ["fail", "interrupt"])
+def test_macos_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
+    tmp_path: Path, ending: str
+) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    (h.install_dir / "laptop" / "old_module.py").write_text("old\n", encoding="utf-8")
+    h.make_archive(version="2", extra="new_module.py")
+    before = _source_tree(h)
+    (h.install_dir / ".venv" / "old-package").touch()
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert _source_tree(h) == before
+    assert not (h.install_dir / ".previous-version").exists()
+    assert "The update did not finish, so the version from before was put back." in res.stderr
+    assert not any(c.startswith("launchctl bootout") for c in h.calls())
+    assert (h.install_dir / ".venv" / "old-package").exists()
+
+    h.package_step.unlink()
+    again = h.run()
+    assert again.returncode == 0, again.stderr
+    assert (h.install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+    assert (h.install_dir / "new_module.py").is_file()
+    assert not (h.install_dir / "laptop" / "old_module.py").exists()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+@pytest.mark.parametrize("move", range(1, 9))
+def test_macos_update_interrupted_while_it_swaps_the_source_puts_the_old_version_back(
+    tmp_path: Path, move: int
+) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    h.make_archive(version="2", extra="new_module.py")
+    before = _source_tree(h)
+    count = h.state_dir / "moves"
+    count.write_text("0", encoding="utf-8")
+    real_mv = shutil.which("mv")
+    h.remove_bin("mv")
+    # Ctrl+C right after the given move: three old entries go out, then four new ones come in.
+    _write_exec(
+        h.bin_dir / "mv",
+        f"""#!/usr/bin/env bash
+"{real_mv}" "$@" || exit
+n=$(( $(cat "{count}") + 1 ))
+echo "$n" > "{count}"
+if [[ "$n" -eq {move} ]]; then
+  kill -INT 0
+  sleep 5
+fi
+""",
+    )
+
+    res = h.run()
+
+    if move < 8:
+        assert res.returncode != 0
+        assert _source_tree(h) == before
+        assert "was put back" in res.stderr
+    assert (h.install_dir / ".venv" / "bin" / "python").is_file()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+@pytest.mark.parametrize("failure", ["packages", "download", "extraction"])
+def test_macos_pending_update_recovers_before_installation(tmp_path: Path, failure: str) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    before = _source_tree(h)
+    (h.install_dir / ".venv" / "old-package").touch()
+    h.make_archive(version="2", extra="new_module.py")
+    h.package_step.write_text("kill", encoding="utf-8")
+    assert h.run().returncode != 0
+    if failure == "packages":
+        h.package_step.write_text("fail", encoding="utf-8")
+    elif failure == "download":
+        h.package_step.unlink()
+        _write_exec(h.bin_dir / "curl", "#!/usr/bin/env bash\nexit 22\n")
+    else:
+        h.package_step.unlink()
+        h.archive.write_text("not an archive\n", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert _source_tree(h) == before
+    assert (h.install_dir / ".venv" / "old-package").exists()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_macos_receiver_dependencies_are_usable_after_environment_repair(tmp_path: Path, available: bool) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h)
+    runtime = h.install_dir / "runtime" / "python"
+    runtime.mkdir(exist_ok=True)
+    marker = runtime / "interpreter"
+    marker.write_text("private runtime\n", encoding="utf-8")
+    if not available:
+        _keep_receiver_dependency_unavailable(h)
+    h.make_archive(version="2")
+    before = _source_tree(h)
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert (res.returncode == 0) is available, res.stderr
+    assert (h.install_dir / ".venv" / "old-environment").exists() is (not available)
+    assert marker.read_text(encoding="utf-8") == "private runtime\n"
+    assert not (h.install_dir / ".venv" / ".venv").exists()
+    assert not (h.install_dir / ".previous-version").exists()
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == 1
+    if available:
+        assert (h.install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+        python = h.install_dir / ".venv" / "bin" / "python"
+        assert subprocess.run([str(python), "-c", "import voice_for_terminal.server"], capture_output=True).returncode == 0
+    else:
+        assert _source_tree(h) == before
+        assert "could not be loaded in the new Python environment" in res.stderr
+        assert not any(c.startswith("launchctl bootout ") for c in h.calls())
+
+
+@pytest.mark.parametrize(("ending", "creations"), [("fail-old", 1), ("fail", 1), ("caught-interrupt", 0)])
+def test_macos_failed_package_install_makes_the_environment_anew_once(
+    tmp_path: Path, ending: str, creations: int
+) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    (h.install_dir / ".venv" / "old-environment").touch()
+    h.make_archive(version="2")
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    repaired = ending == "fail-old"
+    assert (res.returncode == 0) is repaired, res.stderr
+    assert (h.install_dir / ".venv" / "old-environment").exists() is (not repaired)
+    assert (h.install_dir / "VERSION").read_text(encoding="utf-8") == ("2\n" if repaired else "1\n")
+    assert not (h.install_dir / ".previous-version").exists()
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == creations
+    assert ("some package has no ready-made version for this Mac" in res.stderr) is (ending == "fail")
+
+
+def test_macos_first_install_checks_dependencies_once(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    _keep_receiver_dependency_unavailable(h)
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "could not be loaded in the new Python environment" in res.stderr
+    assert "was put back" not in res.stderr
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == 1
+
+
+def test_macos_second_interrupt_does_not_stop_putting_the_old_version_back(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    before = _source_tree(h)
+    h.make_archive(version="2", extra="new_module.py")
+    h.package_step.write_text("interrupt", encoding="utf-8")
+    real_rm = shutil.which("rm")
+    h.remove_bin("rm")
+    _write_exec(
+        h.bin_dir / "rm",
+        f'''#!/usr/bin/env bash
+if [[ "$*" == *voice-for-terminal-src.* ]]; then
+  kill -INT 0
+  sleep 1
+fi
+exec "{real_rm}" "$@"
+''',
+    )
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert _source_tree(h) == before
+
+
+def _source_tree(h: MacHarness) -> dict[str, str]:
+    return {
+        str(path.relative_to(h.install_dir)): path.read_text(encoding="utf-8")
+        for path in sorted(h.install_dir.rglob("*"))
+        if path.is_file() and path.relative_to(h.install_dir).parts[0] not in {".venv", "runtime"}
+    }
+
+
+def test_macos_failed_first_install_does_not_mention_an_old_version(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "was put back" not in res.stderr
+    h.package_step.unlink()
+    assert h.run().returncode == 0
+
+
+@pytest.mark.parametrize("ending", [None, "fail"])
+def test_macos_virtualenv_whose_python_is_gone_is_replaced_or_put_back(tmp_path: Path, ending: str | None) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    venv = h.install_dir / ".venv"
+    (venv / "bin" / "python").unlink()
+    (venv / "bin" / "python").symlink_to(tmp_path / "removed-python")
+    (venv / "old-environment").touch()
+    if ending:
+        h.package_step.write_text(ending, encoding="utf-8")
+
+    res = h.run()
+
+    assert (res.returncode == 0) is (ending is None), res.stderr
+    assert (venv / "old-environment").exists() is (ending is not None)
+    assert not (h.install_dir / ".previous-version").exists()
 
 
 def test_tailscale_not_signed_in_leaves_pairing_on_wifi_only(tmp_path: Path) -> None:
@@ -776,6 +1052,64 @@ def test_uninstall_purge_removes_everything_the_receiver_owns(
         assert "sudo ufw status numbered" in res.stdout + res.stderr
 
 
+def test_purge_names_the_folders_behind_links_and_keeps_them(
+    installed: tuple[InstallerHarness, dict[Path, str]],
+) -> None:
+    h, _unrelated = installed
+    config_dir = h.home / ".config" / "voice-for-terminal"
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    real_config = h.home / "dotfiles" / "voice"
+    real_install = h.home / "big-disk" / "voice"
+    for link, real in ((config_dir, real_config), (install_dir, real_install)):
+        real.parent.mkdir()
+        link.rename(real)
+        link.symlink_to(real)
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode == 0, res.stderr
+    assert not config_dir.is_symlink() and not install_dir.is_symlink()
+    assert (real_config / "config.toml").is_file()
+    assert (real_install / "laptop").is_dir()
+    assert f"Removed {config_dir} (" not in res.stdout
+    assert f"Removed {install_dir} (" not in res.stdout
+    output = res.stdout + res.stderr
+    assert f"Removed only the link {config_dir}. The folder behind it, {real_config}, was kept" in output
+    assert "It still holds: config, certificate and bearer token." in output
+    assert f"Removed only the link {install_dir}. The folder behind it, {real_install}, was kept" in output
+
+
+def test_purge_names_linked_files_inside_the_config_folder(
+    installed: tuple[InstallerHarness, dict[Path, str]],
+) -> None:
+    h, _unrelated = installed
+    config_dir = h.home / ".config" / "voice-for-terminal"
+    real_file = h.home / "dotfiles" / "config.toml"
+    real_file.parent.mkdir()
+    (config_dir / "config.toml").rename(real_file)
+    (config_dir / "config.toml").symlink_to(Path("..") / ".." / "dotfiles" / "config.toml")
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode == 0, res.stderr
+    assert not config_dir.exists()
+    assert load_config(real_file).token
+    assert f"{config_dir / 'config.toml'} was a link. What it points to was kept: {real_file}" in res.stdout + res.stderr
+
+
+def test_purge_removes_a_link_whose_folder_is_gone(tmp_path: Path) -> None:
+    h = _linux(tmp_path)
+    config_dir = h.home / ".config" / "voice-for-terminal"
+    config_dir.parent.mkdir()
+    config_dir.symlink_to(tmp_path / "gone")
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode == 0, res.stderr
+    assert not config_dir.is_symlink()
+    assert f"Removed the link {config_dir}. The folder it pointed to is not there." in res.stdout
+
+
 @pytest.mark.parametrize("flavor", ["macos", "linux"])
 def test_uninstall_keeps_other_tailscale_paths_and_ports(tmp_path: Path, flavor: str) -> None:
     h = _mac(tmp_path) if flavor == "macos" else _linux(tmp_path)
@@ -869,6 +1203,29 @@ def test_uninstall_refuses_a_directory_that_is_not_the_receiver(tmp_path: Path, 
     assert res.returncode != 0
     assert "does not look like a /voice for terminal install" in res.stderr
     assert (install_dir / "precious.txt").read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize("flavor", ["macos", "linux"])
+def test_install_and_uninstall_work_the_same_from_any_folder(tmp_path: Path, flavor: str) -> None:
+    h = _mac(tmp_path) if flavor == "macos" else _linux(tmp_path)
+    h.set_uv(enabled=True)
+    project = _project_folder(h)
+    (project / "temporary").mkdir()
+
+    for args in ((), (), ("--uninstall",)):
+        res = subprocess.run(
+            [str(h.bin_dir / "bash"), str(INSTALL_SCRIPT), *args],
+            text=True,
+            capture_output=True,
+            env=h.env({"TMPDIR": "temporary"}),
+            cwd=project,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            timeout=60,
+        )
+        assert res.returncode == 0, res.stderr
+
+    assert "Removed the Tailscale Serve route to this Receiver" in res.stdout
 
 
 def test_purge_without_uninstall_is_a_usage_error(tmp_path: Path) -> None:

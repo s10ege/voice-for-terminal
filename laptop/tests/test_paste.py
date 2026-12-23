@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import subprocess
 import threading
 import time
+import traceback
 from typing import Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,7 +19,7 @@ from voice_for_terminal.paste import (
     sanitize_for_paste,
     select_paste_backend,
 )
-from voice_for_terminal.win32 import Foreground
+from voice_for_terminal.win32 import Foreground, Win32Error
 
 
 def test_sanitize_removes_newlines_and_preserves_turkish_utf8() -> None:
@@ -25,6 +28,41 @@ def test_sanitize_removes_newlines_and_preserves_turkish_utf8() -> None:
     assert "\n" not in cleaned
     assert "\r" not in cleaned
     assert cleaned == "Merhaba dünya, Claude Code'da branch'i rebase et! Şimdi çalıştır."
+
+
+CONTROL_CHARACTERS = [chr(code) for code in (*range(0x20), *range(0x7F, 0xA0), 0x2028, 0x2029)]
+
+
+@pytest.mark.parametrize("platform,tools", [
+    ("linux", {OMARCHY_PASTE_CMD: "/fake/omarchy"}), ("linux", {"wl-copy": "/fake/wl-copy", "wtype": "/fake/wtype"}),
+    ("darwin", {}), ("win32", {}),
+], ids=["omarchy", "wayland", "macos", "windows"])
+def test_pasted_text_holds_printable_characters_on_every_backend(platform: str, tools: dict[str, str]) -> None:
+    pasted: list[str] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> None:
+        if "input" in kwargs:
+            pasted.append(kwargs["input"].decode("utf-8"))  # type: ignore[union-attr]
+        elif "--universal" in cmd:
+            pasted.append(cmd[-1])
+
+    desktop = Mock()
+    desktop.set_clipboard_text.side_effect = pasted.append
+    desktop.foreground.return_value = Foreground("terminal.exe")
+    text = "".join(f"a{character}b" for character in CONTROL_CHARACTERS)
+
+    paste_text(text, which=tools.get, run=fake_run, sleep=lambda _: None, platform=platform,
+               desktop=desktop, keyboard=Mock())
+
+    assert set(pasted) == {"a b" * len(CONTROL_CHARACTERS)}
+
+
+@pytest.mark.parametrize("text", [
+    "Şimdi çalıştır: ığüşöç İ", "naïve café e\u0301", "日本語 한국어 العربية עברית हिन्दी", "👩\u200d💻 👍🏽 ❤\ufe0f 🇹🇷",
+    "می\u200cخواهم", "a\u00a0b\u202fc", "\u200fשלום\u200e", "~/code $(x) `y` | \\ \"z\"",
+])
+def test_sanitize_keeps_ordinary_text_as_it_is(text: str) -> None:
+    assert sanitize_for_paste(text) == text
 
 
 def test_select_paste_backend_prefers_omarchy() -> None:
@@ -119,6 +157,73 @@ def test_paste_wraps_subprocess_failure() -> None:
     bins = {OMARCHY_PASTE_CMD: "/usr/bin/omarchy-clipboard-paste-text"}
     with pytest.raises(PasteError, match="omarchy universal paste failed"):
         paste_text("hello", which=bins.get, run=failing_run, platform="linux")
+
+
+TRANSCRIPT = "gizli dünya passphrase"
+
+
+def _assert_hides_the_transcript(error: PasteError) -> None:
+    # The printed traceback includes the chained errors, as logger.exception would log them.
+    printed = str(error) + "".join(traceback.format_exception(error))
+    for word in TRANSCRIPT.split():
+        assert word not in printed
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (lambda cmd: subprocess.CalledProcessError(3, cmd, output=TRANSCRIPT, stderr=TRANSCRIPT), "exit code 3"),
+        (lambda cmd: subprocess.TimeoutExpired(cmd, 5.0), "no answer within 5 seconds"),
+        (lambda cmd: FileNotFoundError(errno.ENOENT, "No such file or directory", cmd[0]), "No such file or directory"),
+    ],
+    ids=["failed", "timed-out", "missing"],
+)
+@pytest.mark.parametrize(
+    ("platform", "tool"),
+    [("linux", OMARCHY_PASTE_CMD), ("linux", "wl-copy"), ("linux", "wtype"), ("darwin", "pbcopy")],
+)
+def test_failed_paste_command_names_tool_and_reason_but_not_the_transcript(
+    platform: str, tool: str, failure: Callable[[list[str]], Exception], reason: str
+) -> None:
+    def failing_run(cmd: list[str], **_kwargs: object) -> None:
+        if cmd[0].endswith(f"/{tool}"):
+            # Every tool fails as if it got the Transcript as an argument, so none can start leaking it.
+            raise failure(cmd if TRANSCRIPT in cmd else [*cmd, TRANSCRIPT])
+
+    with pytest.raises(PasteError) as error:
+        paste_text(
+            TRANSCRIPT,
+            which=lambda name: None if name == OMARCHY_PASTE_CMD and name != tool else f"/fake/{name}",
+            run=failing_run,
+            sleep=lambda _: None,
+            platform=platform,
+            keyboard=Mock(),
+        )
+
+    assert f"{tool}: {reason}" in str(error.value)
+    _assert_hides_the_transcript(error.value)
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (Win32Error("opening the clipboard failed (Windows error 5)"), "opening the clipboard failed (Windows error 5)"),
+        (PermissionError(errno.EACCES, "Access is denied"), "Access is denied"),
+    ],
+)
+@pytest.mark.parametrize("step", ["set_clipboard_text", "send_chord"])
+def test_failed_windows_paste_names_the_reason_but_not_the_transcript(step: str, failure: OSError, reason: str) -> None:
+    desktop = Mock()
+    desktop.foreground.return_value = Foreground("")
+    # A chained error that holds the Transcript must not be printed either.
+    failure.__cause__ = ValueError(TRANSCRIPT)
+    getattr(desktop, step).side_effect = failure
+
+    with pytest.raises(PasteError) as error:
+        paste_text(TRANSCRIPT, sleep=lambda _: None, platform="win32", desktop=desktop)
+
+    assert str(error.value) == f"Windows paste failed: {reason}"
+    _assert_hides_the_transcript(error.value)
 
 
 class FakeWaylandRunner:

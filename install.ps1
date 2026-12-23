@@ -36,6 +36,7 @@ param(
     $VenvDir = Join-Path $AppDir 'venv'
     $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
     $PairExe = Join-Path $VenvDir 'Scripts\voice-for-terminal-pair.exe'
+    $UnfinishedMark = Join-Path $AppDir 'packages-unfinished'  # There while the environment may be half made.
 
     function Write-Info([string]$Message) {
         Write-Host "[/voice for terminal] $Message"
@@ -57,13 +58,14 @@ Uninstall:
   & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge
 
 Options:
-  -Uninstall         Remove the Receiver: its logon task, private Python and all installed packages.
+  -Uninstall         Remove the Receiver: its logon task, private Python, all installed packages and
+                     its Tailscale Serve route when that still points at this Receiver.
                      Keeps the config, certificate and bearer token, so a reinstall needs no new
                      Pairing. Also keeps the downloaded speech models, the logs and the
                      Receiver's Windows Firewall rules.
   -Uninstall -Purge  Remove everything the Receiver owns, including the speech models, config,
                      certificate, bearer token, logs and its Windows Firewall rules. Never touches
-                     your GPU driver, other Python installs, shared caches or Tailscale.
+                     your GPU driver, other Python installs, shared caches or other Tailscale routes.
   -Help              Show this help message.
 
 Environment overrides:
@@ -72,9 +74,16 @@ Environment overrides:
 "@
     }
 
+    # Runs a program, whose exit code alone says whether it failed. Windows PowerShell can turn its error
+    # output, such as the progress of uv, into errors. Only a program that does not start is an error here.
+    function Invoke-Native([string]$Program, [string[]]$Arguments) {
+        $ErrorActionPreference = 'Continue'
+        try { & $Program @Arguments } catch { throw }
+    }
+
     # Runs a program and stops the installer when it fails.
     function Invoke-Program([string]$FailureMessage, [string]$Program, [string[]]$Arguments) {
-        & $Program @Arguments
+        Invoke-Native $Program $Arguments
         if ($LASTEXITCODE -ne 0) {
             throw $FailureMessage
         }
@@ -117,6 +126,61 @@ Environment overrides:
         Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     }
 
+    function Get-CurrentSid {
+        [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    }
+
+    # Returns nothing when the account cannot be read. The task's XML has the SID it was registered with;
+    # the task object often has only a name, which can be the same for a local and a domain account.
+    function Get-TaskOwnerSid($Task) {
+        $user = try {
+            ([xml](Export-ScheduledTask -TaskName $Task.TaskName -TaskPath $Task.TaskPath -ErrorAction Stop)).Task.Principals.Principal.UserId
+        }
+        catch { }
+        if (-not $user) {
+            $user = $Task.Principal.UserId
+        }
+        if ($user -like 'S-1-*') {
+            return $user
+        }
+        try { ([Security.Principal.NTAccount]$user).Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+    }
+
+    # A normal window does not list a task it may not read, but Windows refuses it by name.
+    function Test-HiddenTask {
+        try {
+            $service = New-Object -ComObject Schedule.Service
+            $service.Connect()
+            $null = $service.GetFolder('\').GetTask($TaskName)
+        }
+        catch {
+            return $_.Exception.GetBaseException().HResult -eq 0x80070005  # Access is denied.
+        }
+        return $false
+    }
+
+    # The task has one name for the whole PC, and the Receivers of two accounts could not share their ports.
+    # So a task of another account, or of an unknown one, stops the installer before it changes anything.
+    function Assert-OwnTask {
+        $tasks = @(Get-ReceiverTask)
+        $owners = @($tasks | ForEach-Object { "$(Get-TaskOwnerSid $_)" })
+        # A hidden task has no readable owner.
+        if (-not $tasks -and (Test-HiddenTask)) {
+            $owners = @('')
+        }
+        foreach ($owner in $owners) {
+            if ($owner -eq (Get-CurrentSid)) {
+                continue
+            }
+            $problem = 'Could not read which account the logon task of the Receiver belongs to, so nothing was changed. Run this command from the account that installed the Receiver, or in PowerShell as administrator if that is this account.'
+            if ($owner) {
+                $name = try { ([Security.Principal.SecurityIdentifier]$owner).Translate([Security.Principal.NTAccount]).Value } catch { $owner }
+                $problem = "The Receiver on this PC belongs to another account ($name), so nothing was changed. Only one account can have it: upgrade or uninstall it from that account."
+            }
+            throw "$problem If that account no longer exists, first run this line in PowerShell as administrator: Unregister-ScheduledTask -TaskName '$TaskName'"
+        }
+    }
+
     function Stop-Receiver {
         if ((Get-ReceiverTask).State -eq 'Running') {
             Stop-ScheduledTask -TaskName $TaskName -ErrorAction Stop
@@ -136,8 +200,12 @@ Environment overrides:
         if (Test-Path -LiteralPath $Path) {
             # rmdir removes links without following them, and \\?\ allows paths over 260 characters.
             $env:VFT_REMOVE_PATH = "\\?\$Path"
-            & "$env:SystemRoot\System32\cmd.exe" /d /v:on /c rmdir /s /q '"!VFT_REMOVE_PATH!"'
-            $env:VFT_REMOVE_PATH = $null
+            try {
+                Invoke-Native "$env:SystemRoot\System32\cmd.exe" @('/d', '/v:on', '/c', 'rmdir', '/s', '/q', '"!VFT_REMOVE_PATH!"')
+            }
+            finally {
+                $env:VFT_REMOVE_PATH = $null
+            }
             if (Test-Path -LiteralPath $Path) {
                 throw "Could not remove $Path. Close programs that use it and try again."
             }
@@ -145,7 +213,9 @@ Environment overrides:
     }
 
     function Install-Uv {
-        if ((Test-Path $Uv) -and ("$(& $Uv --version)" -like "uv $UvVersion*")) {
+        # A damaged file does not start, which counts like a missing one.
+        $found = try { if (Test-Path $Uv) { Invoke-Native $Uv @('--version') } } catch { }
+        if ("$found" -like "uv $UvVersion*") {
             return
         }
         Write-Info "Downloading uv $UvVersion, which sets up a private Python..."
@@ -157,8 +227,11 @@ Environment overrides:
             Remove-Item -LiteralPath $zip
             throw 'The uv download does not match its expected checksum. Run the installer again.'
         }
-        Expand-Archive -LiteralPath $zip -DestinationPath $uvDir -Force -ErrorAction Stop
-        Remove-Item -LiteralPath $zip
+        # Unpacked aside first, so a half-written file never has the final name.
+        $unpacked = Join-Path $uvDir 'unpacked'
+        Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force -ErrorAction Stop
+        Move-Item -LiteralPath (Join-Path $unpacked 'uv.exe') -Destination $Uv -Force
+        Remove-Item -LiteralPath $zip, $unpacked -Recurse
     }
 
     # Downloads the Receiver's source and returns the folder of its package.
@@ -175,9 +248,15 @@ Environment overrides:
     }
 
     function Install-ReceiverPackage([string]$LaptopDir, [bool]$UseCuda) {
-        $found = if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' }
-        if ($found -ne $PythonVersion) {
+        # A package step that was cut off can leave half a package that looks installed, so start afresh.
+        $unfinished = Test-Path -LiteralPath $UnfinishedMark
+        $null = New-Item -ItemType File -Force -Path $UnfinishedMark
+        $found = try { if (Test-Path $VenvPython) { Invoke-Native $VenvPython @('-c', 'import platform; print(platform.python_version())') } } catch { }
+        if ($unfinished -or $found -ne $PythonVersion) {
             Write-Info "Creating a private Python $PythonVersion environment in $VenvDir..."
+            if (-not $found) {
+                Remove-Tree $PythonDir  # It may be damaged, and uv would use it again as it is.
+            }
             Invoke-Program 'Could not create the private Python environment. Check the output above and try again.' `
                 $Uv @('venv', '--clear', '--managed-python', '--python', $PythonVersion, $VenvDir)
         }
@@ -186,6 +265,7 @@ Environment overrides:
         $package = if ($UseCuda) { "$LaptopDir[cuda]" } else { $LaptopDir }
         Invoke-Program 'Could not install the Receiver. Check the output above and try again.' `
             $Uv @('pip', 'install', '--python', $VenvPython, '--reinstall-package', 'voice-for-terminal-laptop', $package)
+        Remove-Item -LiteralPath $UnfinishedMark
 
         Initialize-Config (Join-Path $LaptopDir 'config.example.toml')
         Remove-Tree (Join-Path $AppDir 'source')
@@ -234,7 +314,7 @@ print(json.dumps({
     'program': os.path.realpath(os.path.join(sys.base_prefix, 'pythonw.exe')),
 }))
 '@
-        $json = & $VenvPython -c $code $ConfigFile
+        $json = Invoke-Native $VenvPython @('-c', $code, $ConfigFile)
         if ($LASTEXITCODE -ne 0) {
             throw "The Receiver cannot use $ConfigFile. Fix the problem above and run the installer again."
         }
@@ -360,7 +440,7 @@ print(json.dumps({
             Write-Info "Start-Dictation shortcut: keeping the choice saved in $ConfigFile."
             return
         }
-        $choices = @(& $VenvPython -m voice_for_terminal.hotkey choices)
+        $choices = @(Invoke-Native $VenvPython @('-m', 'voice_for_terminal.hotkey', 'choices'))
         if ($LASTEXITCODE -ne 0 -or -not $choices) {
             Write-Warn "Could not list Start-Dictation shortcuts, so none is set. Set start_dictation_shortcut in $ConfigFile to add one."
             return
@@ -420,7 +500,7 @@ print(json.dumps({
     }
 
     function Register-ReceiverTask {
-        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $user = Get-CurrentSid
         $action = New-ScheduledTaskAction -Execute (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $AppDir `
             -Argument "-m voice_for_terminal.windows_task --log-file `"$LogFile`" --config `"$ConfigFile`"" -ErrorAction Stop
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user -ErrorAction Stop
@@ -457,10 +537,9 @@ print(json.dumps({
         }
     }
 
-    function Start-Receiver([string]$Url, [int]$Port) {
+    function Wait-Receiver([string]$Url, [int]$Port) {
         $timeout = if ($env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT) { [int]$env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT } else { 300 }
         Write-Info "Starting the Receiver and waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
-        Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
         $started = Get-Date
         $lastRunning = $started
         while ($true) {
@@ -484,19 +563,30 @@ print(json.dumps({
         }
     }
 
-    # After a failed upgrade: brings the installed Receiver back if it still works. Never fatal.
-    function Restore-Receiver {
-        Write-Warn 'The upgrade failed. Trying to start the installed Receiver again...'
+    # After a failed or interrupted upgrade: brings the installed Receiver back if it still works. Never fatal.
+    # It runs in `finally` after Ctrl+C, where output to the pipeline would end it: use only Write-Host here.
+    function Restore-Receiver([bool]$Interrupted) {
+        $what = if ($Interrupted) { 'The upgrade was interrupted' } else { 'The upgrade failed' }
+        Write-Warn "$what. Trying to start the installed Receiver again..."
         try {
+            Stop-Receiver  # The interruption may have come before everything from the private folder had stopped.
             $facts = Get-ReceiverFacts
             Assert-PortsFree @($facts.port, $facts.lan_port)
-            Start-Receiver $facts.url $facts.port
-            Write-Warn 'The upgrade failed, but the installed Receiver is running again.'
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+            Wait-Receiver $facts.url $facts.port
+            if ($Interrupted) {
+                Write-Warn "$what, but the installed Receiver is running again. Run this installer again to finish the upgrade."
+                return
+            }
+            # It runs, so the next upgrade can keep its environment.
+            Remove-Item -LiteralPath $UnfinishedMark -ErrorAction SilentlyContinue
+            Write-Warn "$what, but the installed Receiver is running again."
         }
         catch {
             Write-Warn "The installed Receiver did not become ready: $($_.Exception.Message)"
             if ((Get-ReceiverTask).State -ne 'Running') {
-                Write-Warn 'The Receiver is stopped. Running this installer again fixes it, once the error below is solved.'
+                $next = if ($Interrupted) { 'Run this installer again to finish the upgrade.' } else { 'Running this installer again fixes it, once the error below is solved.' }
+                Write-Warn "The Receiver is stopped. $next"
             }
         }
     }
@@ -512,7 +602,7 @@ try:
 except PairError:
     sys.exit(1)
 '@
-        & $VenvPython -c $code $ConfigFile
+        Invoke-Native $VenvPython @('-c', $code, $ConfigFile)
         return $LASTEXITCODE -eq 0
     }
 
@@ -555,6 +645,7 @@ except PairError:
 
     function Install-Receiver {
         Assert-Platform
+        Assert-OwnTask
 
         $useCuda = Test-NvidiaGpu
         if ($useCuda) {
@@ -570,6 +661,8 @@ except PairError:
         $laptopDir = Get-ReceiverSource
 
         $isUpgrade = [bool](Get-ReceiverTask)
+        $done = $false
+        $failed = $false
         try {
             Stop-Receiver
             Install-ReceiverPackage $laptopDir $useCuda
@@ -587,18 +680,32 @@ except PairError:
 
             Register-ReceiverTask
             Assert-PortsFree @($facts.port, $facts.lan_port)
+            Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+            $done = $true
         }
         catch {
-            $failure = $_
-            if ($isUpgrade) {
-                Restore-Receiver
-            }
-            throw $failure
+            $failed = $true
+            throw
         }
-        Start-Receiver $facts.url $facts.port
+        finally {
+            # Ctrl+C runs only this block, an error both.
+            if ($isUpgrade -and -not $done) {
+                # Ctrl+C can end the running program first, which looks like an error, and stop PowerShell a
+                # moment later. Wait for that: the inner `finally` is then safe from it.
+                $settled = $false
+                try {
+                    Start-Sleep -Seconds 1
+                    $settled = $true
+                }
+                finally {
+                    Restore-Receiver (-not ($failed -and $settled))
+                }
+            }
+        }
+        Wait-Receiver $facts.url $facts.port
 
         Write-Info 'Timing the sample Clip to estimate how long a Dictation takes to become a Transcript here...'
-        & $VenvPython -m voice_for_terminal.speed --config $ConfigFile
+        Invoke-Native $VenvPython @('-m', 'voice_for_terminal.speed', '--config', $ConfigFile)
         if ($LASTEXITCODE -ne 0) {
             Write-Warn 'Could not measure the expected speed. Run this installer again to retry.'
         }
@@ -622,16 +729,116 @@ except PairError:
         Show-Reachability $sameWifi (Test-TailscaleRoute) $facts
     }
 
+    # Removes only a background Tailscale Serve root handler that still proxies to this Receiver, by the
+    # rules of remove_tailscale_serve_route in install.sh. Returns $true when a check or removal failed. Never fatal.
+    function Remove-TailscaleRoute {
+        $tailscale = Get-Command tailscale -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $tailscale) {
+            return $false
+        }
+        # No double quotes: Windows PowerShell does not pass them on to programs.
+        $code = @'
+import json, subprocess, sys, tempfile
+from voice_for_terminal.config import load_config
+from voice_for_terminal.pair import format_local_target
+
+def tailscale(*arguments):
+    # Files, not pipes: a child that outlives the time limit would hold a pipe open.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        code = subprocess.run([sys.argv[2], *arguments], stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=10).returncode
+        out.seek(0)
+        err.seek(0)
+        if code != 0:
+            raise RuntimeError(err.read().decode('utf-8', 'replace').strip() or f'tailscale failed (exit {code})')
+        return out.read()
+
+def has_root_to_receiver(scope):
+    return any(
+        host_port.endswith(':443') and web.get('Handlers', {}).get('/', {}).get('Proxy') == target
+        for host_port, web in scope.get('Web', {}).items()
+    )
+
+verdict = 'unchecked'
+try:
+    if json.loads(tailscale('status', '--json')).get('BackendState') != 'Running':
+        verdict = 'stopped'
+    else:
+        config = load_config(sys.argv[1])
+        target = format_local_target(config.host, config.port)
+        serve = json.loads(tailscale('serve', 'status', '--json')) or {}
+        if has_root_to_receiver(serve):
+            verdict = 'failed'
+            tailscale('serve', '--https=443', '--set-path=/', 'off')
+            verdict = 'removed'
+        elif any(has_root_to_receiver(scope) for scope in serve.get('Foreground', {}).values()):
+            verdict = 'foreground'
+        else:
+            verdict = 'none'
+except Exception as exc:
+    print(exc, file=sys.stderr)
+print(verdict)
+'@
+        # Windows PowerShell can turn a program's error output into errors, which must not stop the uninstall.
+        $ErrorActionPreference = 'Continue'
+        $verdict = ''
+        if (Test-Path -LiteralPath $VenvPython) {
+            try {
+                $verdict = & $VenvPython -c $code $ConfigFile $tailscale.Source
+            }
+            catch {
+                Write-Warn "The Receiver's Python did not run: $($_.Exception.Message)"
+            }
+        }
+        else {
+            $verdict = 'no-python'
+        }
+
+        switch ("$verdict") {
+            'removed' {
+                Write-Info 'Removed the Tailscale Serve route to this Receiver (other paths and ports were kept).'
+                return $false
+            }
+            'foreground' {
+                Write-Warn 'The Tailscale Serve route to this Receiver runs in the foreground; stop the process that owns it. Nothing was changed.'
+                return $false
+            }
+            'none' {
+                Write-Info 'No Tailscale Serve root route points at this Receiver, so Tailscale was left alone.'
+                return $false
+            }
+            'stopped' {
+                Write-Info 'Tailscale is not running or signed in, so its Serve routes were left alone. If you set one up, see tailscale serve status.'
+                return $false
+            }
+            'failed' {
+                Write-Warn 'Could not remove the Tailscale Serve route. To remove it, run this line in PowerShell as administrator:'
+            }
+            'no-python' {
+                Write-Info "The Receiver's Python is already gone, so its Tailscale Serve route was not checked. If tailscale serve status still shows a / route on port 443 to this Receiver, run this line in PowerShell as administrator:"
+            }
+            default {
+                Write-Warn 'Could not check the Tailscale Serve route, so it was left alone. If tailscale serve status shows a / route on port 443 to this Receiver, run this line in PowerShell as administrator:'
+            }
+        }
+        Write-Host ''
+        Write-Host '  tailscale serve --https=443 --set-path=/ off'
+        Write-Host ''
+        return "$verdict" -ne 'no-python'
+    }
+
     function Uninstall-Receiver {
+        Assert-OwnTask
         if (Get-ReceiverTask) {
             try {
                 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
             }
             catch {
-                throw "Could not remove the Receiver's logon task, so nothing was removed: $($_.Exception.Message) Run the same command in PowerShell as administrator."
+                throw "Could not remove the Receiver's logon task, so nothing was removed: $($_.Exception.Message) Run the same command from this account in PowerShell as administrator."
             }
         }
         Stop-Receiver
+        # Before the files: the check needs the private Python and the config.
+        $routeLeft = Remove-TailscaleRoute
         Remove-Tree $AppDir
         if (-not $Purge) {
             Write-Info 'Removed the Receiver, its logon task and its private Python.'
@@ -664,7 +871,8 @@ except PairError:
             Write-Host "  $(Get-FirewallRemoveCommand)"
             Write-Host ''
         }
-        Write-Info "Removed the Receiver and everything it owned$exception. Your GPU driver, other Python installs, shared caches and Tailscale were not touched."
+        $routeNote = if ($routeLeft) { ' Its Tailscale Serve route may be left; see the command above.' }
+        Write-Info "Removed the Receiver and everything it owned$exception.$routeNote Your GPU driver, other Python installs and shared caches were not touched."
     }
 
     if ($Help) {
@@ -678,11 +886,20 @@ except PairError:
     # Settings for the programs started below, put back afterwards because the session may be the user's own.
     $settings = @{
         PYTHONUTF8                 = '1'  # Lets the QR code print when the output goes to a file.
+        PYTHONSAFEPATH             = '1'  # Python loads only installed modules, so any folder works the same.
         UV_PYTHON_INSTALL_DIR      = $PythonDir
         UV_PYTHON_INSTALL_REGISTRY = '0'
         UV_CACHE_DIR               = Join-Path $AppDir 'uv-cache'
         UV_NO_CONFIG               = '1'
     }
+    # The programs run in the user's own folder, so relative paths from the caller's folder become full ones.
+    foreach ($name in 'HF_HOME', 'SSL_CERT_FILE', 'SSL_CERT_DIR') {
+        $path = [Environment]::ExpandEnvironmentVariables("$([Environment]::GetEnvironmentVariable($name))")
+        if ($path -and $path -notmatch '^([a-z]:[\\/]|[\\/]{2})') {
+            $settings[$name] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
+        }
+    }
+    Push-Location -LiteralPath $env:USERPROFILE
     $previous = @{}
     foreach ($name in $settings.Keys) {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -697,7 +914,9 @@ except PairError:
     finally {
         [Net.ServicePointManager]::SecurityProtocol = $previousProtocol
         foreach ($name in $previous.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $previous[$name])
+            # Not SetEnvironmentVariable: from PowerShell 7.5 on it leaves an empty variable instead of none.
+            Set-Item -LiteralPath "Env:$name" -Value $previous[$name]
         }
+        Pop-Location -ErrorAction SilentlyContinue  # An uninstall may have removed the caller's folder.
     }
 }

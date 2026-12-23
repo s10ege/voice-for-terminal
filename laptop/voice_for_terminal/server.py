@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+from concurrent.futures import Future
+import contextlib
 import hmac
-from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
 import logging
 import os
+import re
 import signal
 import socket
-import socketserver
 import ssl
 import sys
 import threading
 import time
 from typing import Callable, Protocol
-from urllib.parse import urlsplit
+
+from tornado.http1connection import HTTP1ServerConnection
+from tornado.httpserver import HTTPServer
+from tornado.iostream import IOStream
+from tornado.netutil import bind_sockets
+from tornado.web import Application, RequestHandler, stream_request_body
 
 from voice_for_terminal.config import Config, ConfigError, load_config
 from voice_for_terminal.discovery import LanAdvertiser
@@ -26,18 +31,22 @@ from voice_for_terminal.hotkey import register_start_dictation
 from voice_for_terminal.macos import MacMainLoop
 from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
-from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
+from voice_for_terminal.transcribe import AudioDecodeError, AudioTooLongError, TranscriptionError
 from voice_for_terminal.win32 import WinHotkeys
+from voice_for_terminal.windows_task import MAX_LOG_BYTES
 from voice_for_terminal.wordlist import WordLists
 
 
 logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
-TLS_HANDSHAKE_TIMEOUT = 10.0
 LAN_IDLE_TIMEOUT = 60.0
-CLOSE_DRAIN_TIMEOUT = 1.0
 REQUEST_HEADER_TIMEOUT = 10.0
+# For everything but an accepted Clip. Leaves room for a slow phone's /health check (10 s), the headers
+# of its upload (10 s) and the rest of a body that is refused (60 s).
+CONNECTION_TIMEOUT = 90.0
 MAX_CONNECTIONS = 32
+# A phone holds one or two at a time, so several phones behind one address still fit.
+MAX_CONNECTIONS_PER_ADDRESS = 16
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -48,20 +57,85 @@ class Transcriber(Protocol):
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str: ...
 
 
-class _PayloadTooLarge(Exception):
-    pass
+class _LogHandler(logging.StreamHandler):
+    """Log to stderr. When that is a log file, keep it and one older part at MAX_LOG_BYTES each or less.
+
+    launchd opens the log on macOS and the logon task on Windows, so the file is emptied, not replaced.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        super().emit(record)
+        # A log that cannot be shortened must not stop the Receiver.
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            log_fd = self.stream.fileno()
+            log = os.fstat(log_fd)
+            if log.st_size > MAX_LOG_BYTES:
+                if log.st_nlink == 0:  # Deleted while in use: there is no file to keep a part of.
+                    os.ftruncate(log_fd, 0)
+                else:
+                    self._start_over(log_fd)
+
+    def _start_over(self, log_fd: int) -> None:
+        path = self.stream.name
+        if sys.platform == "darwin":  # launchd passes an open file without its name.
+            import fcntl
+
+            path = os.fsdecode(fcntl.fcntl(log_fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, "rb") as log, open(f"{path}.1", "wb") as older:
+                log.seek(-MAX_LOG_BYTES, os.SEEK_END)
+                older.write(log.read(MAX_LOG_BYTES))
+        finally:
+            os.ftruncate(log_fd, 0)
+            os.lseek(log_fd, 0, os.SEEK_SET)
 
 
-class _BadRequest(Exception):
-    pass
+def _log_request(handler: RequestHandler) -> None:
+    """Log the method, status and start of the path, never the query."""
+    status = handler.get_status()
+    level = logging.INFO if status < 400 else logging.WARNING if status < 500 else logging.ERROR
+    path = handler.request.path[:100].encode("ascii", "backslashreplace").decode("ascii")
+    logger.log(level, "%d %.16s %s", status, handler.request.method, path)
 
 
-class VoiceForTerminalServer(ThreadingHTTPServer):
-    """Threaded stdlib HTTP server holding receiver state."""
+def _shorten(record: logging.LogRecord) -> bool:
+    """Keep Tornado's reason in plain ASCII, without the header values and queries it puts after that."""
+    message = record.getMessage()
+    end = r"[?\n]"
+    if message.startswith("Malformed HTTP"):
+        end += r"|['\"]|(?<=Only integer Content-Length is allowed)|(?<=Unsupported Transfer-Encoding)"
+    message = re.split(end, message, maxsplit=1)[0].rstrip(": ")
+    record.msg, record.args = message.encode("ascii", "backslashreplace").decode("ascii")[:200], None
+    return True
 
-    daemon_threads = True
-    # On Windows this option lets two programs share a port, so a stale Receiver could keep answering.
-    allow_reuse_address = os.name == "posix"
+
+class _CappedHTTPServer(HTTPServer):
+    def handle_stream(self, stream: IOStream, address: tuple) -> None:
+        receiver: VoiceForTerminalServer = self.request_callback.settings["receiver"]
+        # Tornado tracks these even while their TLS handshake is still pending.
+        if len(self._connections) >= receiver.max_connections:
+            logger.info("Connection dropped: too many open connections")
+            stream.close()
+            return
+        # Tailscale passes on the connections of all phones from this computer's own address.
+        if address[0] != "127.0.0.1" and MAX_CONNECTIONS_PER_ADDRESS <= sum(
+            connection.context.remote_ip == address[0] for connection in self._connections
+        ):
+            logger.info("Connection dropped: too many open connections from one address")
+            stream.close()
+            return
+        receiver.start_deadline(stream)
+        super().handle_stream(stream, address)
+
+    def on_close(self, server_conn: HTTP1ServerConnection) -> None:
+        self.request_callback.settings["receiver"].cancel_deadline(server_conn.stream)
+        super().on_close(server_conn)
+
+
+class VoiceForTerminalServer:
+    """Receiver state and lifecycle; Tornado owns connections and HTTP."""
 
     def __init__(
         self,
@@ -76,254 +150,219 @@ class VoiceForTerminalServer(ThreadingHTTPServer):
         word_lists: WordLists | None = None,
         max_connections: int = MAX_CONNECTIONS,
         request_header_timeout: float = REQUEST_HEADER_TIMEOUT,
+        body_idle_timeout: float | None = None,
+        connection_timeout: float = CONNECTION_TIMEOUT,
     ) -> None:
-        self._connection_slots = threading.BoundedSemaphore(max_connections)
-        self._request_header_timeout = request_header_timeout
-        self._awaiting_request: dict[socket.socket, float] = {}
-        self._awaiting_lock = threading.Lock()
-        self._watchdog_stop = threading.Event()
-        self._watchdog = threading.Thread(
-            target=self._close_overdue_connections, name="request-timeout", daemon=True
-        )
         self.token = token
         self.word_lists = word_lists
         self.transcriber = transcriber
         self.paste_enabled = paste_enabled
         self.paster = paster
         self.max_body_bytes = max_body_bytes
+        self.max_connections = max_connections
         self.ssl_context = ssl_context
-        super().__init__(server_address, VoiceForTerminalHandler)
-        self._watchdog.start()
+        self.request_header_timeout = request_header_timeout
+        self.body_idle_timeout = LAN_IDLE_TIMEOUT if body_idle_timeout is None else body_idle_timeout
+        self.connection_timeout = connection_timeout
+        self._deadlines: dict[IOStream, asyncio.TimerHandle] = {}
+        # Tornado avoids SO_REUSEADDR on Windows, where it permits two owners of a port.
+        self._sockets = bind_sockets(server_address[1], server_address[0], family=socket.AF_INET)
+        self.server_address = self._sockets[0].getsockname()
+        self._lock = threading.Lock()
+        self._loop = asyncio.new_event_loop()
+        self._stop = asyncio.Event()
+        self._closed = threading.Event()
+        self._started = False
+
+    def serve_forever(self) -> None:
+        with self._lock:
+            if self._closed.is_set():
+                return
+            self._started = True
+
+        async def serve() -> None:
+            application = Application([(r".*", VoiceForTerminalHandler)], receiver=self, log_function=_log_request)
+            for name in ("tornado.general", "tornado.application"):
+                logging.getLogger(name).addFilter(_shorten)
+            server = _CappedHTTPServer(
+                application, ssl_options=self.ssl_context,
+                idle_connection_timeout=self.request_header_timeout,
+                # Enforce the Clip limit in the route so refused clients can read their JSON error.
+                max_body_size=sys.maxsize, body_timeout=None, chunk_size=65536,
+            )
+            server.add_sockets(self._sockets)
+            try:
+                await self._stop.wait()
+            finally:
+                server.stop()
+                await server.close_all_connections()
+
+        try:
+            with asyncio.Runner(loop_factory=lambda: self._loop) as runner:
+                runner.run(serve())
+        finally:
+            self._closed.set()
+
+    def start_deadline(self, stream: IOStream) -> None:
+        """Close the connection after `connection_timeout`, whatever it does, unless a Clip is accepted on it."""
+        self.cancel_deadline(stream)
+        self._deadlines[stream] = self._loop.call_later(self.connection_timeout, stream.close)
+
+    def cancel_deadline(self, stream: IOStream) -> None:
+        if deadline := self._deadlines.pop(stream, None):
+            deadline.cancel()
+
+    def shutdown(self) -> None:
+        try:
+            self._loop.call_soon_threadsafe(self._stop.set)
+        except RuntimeError:
+            pass
 
     def server_close(self) -> None:
-        self._watchdog_stop.set()
-        super().server_close()
-
-    def request_received(self, request: socket.socket) -> None:
-        with self._awaiting_lock:
-            self._awaiting_request.pop(request, None)
-
-    def _close_overdue_connections(self) -> None:
-        # Each connection has one fixed deadline from accept to its first request's headers.
-        interval = min(0.5, self._request_header_timeout / 4)
-        while not self._watchdog_stop.wait(interval):
-            now = time.monotonic()
-            with self._awaiting_lock:
-                overdue = [r for r, deadline in self._awaiting_request.items() if deadline <= now]
-                for request in overdue:
-                    del self._awaiting_request[request]
-            for request in overdue:
-                logger.info("Connection closed: request not completed in time")
-                try:
-                    # Bypass SSLSocket.shutdown so the handler thread's blocked read ends cleanly.
-                    socket.socket.shutdown(request, socket.SHUT_RDWR)
-                except OSError:
-                    pass
-
-    def server_bind(self) -> None:
-        # HTTPServer.server_bind resolves the bind address with getfqdn(), which can stall for
-        # seconds on 0.0.0.0 when reverse DNS is slow; the name is never used.
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
-
-    def get_request(self) -> tuple[socket.socket, object]:
-        conn, addr = super().get_request()
-        if self.ssl_context is not None:
-            # The handshake runs in the handler thread so a stalled client cannot block accept().
-            conn = self.ssl_context.wrap_socket(
-                conn, server_side=True, do_handshake_on_connect=False
-            )
-        return conn, addr
-
-    def process_request(self, request: socket.socket, client_address: object) -> None:
-        # Connections past the cap are closed here, before a handler thread is started.
-        if not self._connection_slots.acquire(blocking=False):
-            logger.info("Connection from %s dropped: too many open connections", client_address)
-            self.shutdown_request(request)
-            return
-        with self._awaiting_lock:
-            self._awaiting_request[request] = time.monotonic() + self._request_header_timeout
-        try:
-            super().process_request(request, client_address)
-        except BaseException:
-            self.request_received(request)
-            self._connection_slots.release()
-            raise
-
-    def process_request_thread(self, request: socket.socket, client_address: object) -> None:
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            self.request_received(request)
-            self._connection_slots.release()
-
-    def handle_error(self, request: object, client_address: object) -> None:
-        exc = sys.exc_info()[1]
-        if isinstance(exc, (ssl.SSLError, ConnectionError, TimeoutError)):
-            logger.info("Connection from %s dropped: %s", client_address, exc)
-            return
-        super().handle_error(request, client_address)
+        with self._lock:
+            if not self._started:
+                for sock in self._sockets:
+                    sock.close()
+                self._loop.close()
+                self._closed.set()
+        self._closed.wait(timeout=2)
 
 
-class VoiceForTerminalHandler(BaseHTTPRequestHandler):
-    """Request handler for GET /health and POST /dictate."""
+@stream_request_body
+class VoiceForTerminalHandler(RequestHandler):
+    """The two routes, their checks and a progress-based Clip read limit."""
 
-    protocol_version = "HTTP/1.1"
-    server: VoiceForTerminalServer
+    def initialize(self) -> None:
+        self.receiver: VoiceForTerminalServer = self.settings["receiver"]
+        self._body = bytearray()
+        self._idle_timer: asyncio.TimerHandle | None = None
+        self._rejection: tuple[int, str] | None = None
+        self._language: str | None = None
 
-    def setup(self) -> None:
-        self._request_body_unread = False
-        if isinstance(self.request, ssl.SSLSocket):
-            self.request.settimeout(TLS_HANDSHAKE_TIMEOUT)
-            self.request.do_handshake()
-            self.request.settimeout(LAN_IDLE_TIMEOUT)
-        super().setup()
+    def prepare(self) -> None:
+        headers = self.request.headers
+        if self.request.method == "POST":
+            scheme, _, supplied = headers.get("Authorization", "").partition(" ")
+            languages = headers.get_list(LANGUAGE_HEADER)
+            lengths = headers.get_list("Content-Length")
+            length = lengths[0] if lengths else None
+            try:
+                size = int(length or "0")
+            except ValueError:
+                size = 0  # Tornado rejects malformed framing before calling post().
+            if self.request.path != "/dictate":
+                self._rejection = (404, "not found")
+            elif scheme.lower() != "bearer" or not hmac.compare_digest(
+                supplied.encode("latin-1"), self.receiver.token.encode("utf-8")
+            ):
+                self._rejection = (401, "unauthorized")
+            elif len(languages) > 1:
+                self._rejection = (400, f"multiple {LANGUAGE_HEADER} headers")
+            elif languages and languages[0].strip(" \t") not in LANGUAGE_HEADER_VALUES:
+                self._rejection = (400, f"unsupported {LANGUAGE_HEADER} value")
+            elif length is None:
+                self._rejection = (400, "missing Content-Length header")
+            elif size <= 0:
+                self._rejection = (400, "empty body")
+            elif size > self.receiver.max_body_bytes:
+                self._rejection = (413, "body exceeds 25 MB limit")
+            if languages:
+                self._language = languages[0].strip(" \t")
+            if self._rejection is None:
+                # From here the idle timer watches the upload, and the Transcript may take minutes.
+                self.receiver.cancel_deadline(self.request.connection.stream)
+        self._reset_idle_timer()
 
-    def parse_request(self) -> bool:
-        try:
-            return super().parse_request()
-        finally:
-            self.server.request_received(self.request)
-
-    def finish(self) -> None:
-        super().finish()
-        if not self._request_body_unread:
-            return
-        # Closing a socket with unread request bytes resets the connection, which can discard a
-        # rejection before the client reads it. End our side, then read until the client closes.
-        deadline = time.monotonic() + CLOSE_DRAIN_TIMEOUT
-        try:
-            self.request.shutdown(socket.SHUT_WR)
-            while (remaining := deadline - time.monotonic()) > 0:
-                self.request.settimeout(remaining)
-                if not self.request.recv(65536):
-                    break
-        except OSError:
-            pass  # The client is already gone or never closed; the server closes the socket next.
-
-    def log_message(self, format: str, *args: object) -> None:
-        logger.info("%s - %s", self.address_string(), format % args)
-
-    def _send_json(
-        self,
-        status: HTTPStatus,
-        payload: dict[str, object],
-        *,
-        close: bool = False,
-    ) -> None:
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        if close:
-            self.close_connection = True
-        self.send_response(status.value, status.phrase)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        if close:
-            self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _is_authorized(self) -> bool:
-        header = self.headers.get("Authorization", "")
-        scheme, sep, supplied = header.partition(" ")
-        if not sep or scheme.lower() != "bearer" or not supplied:
-            return False
-        return hmac.compare_digest(
-            supplied.encode("latin-1"), self.server.token.encode("utf-8")
+    def _reset_idle_timer(self) -> None:
+        self._cancel_idle_timer()
+        self._idle_timer = asyncio.get_running_loop().call_later(
+            self.receiver.body_idle_timeout, self.request.connection.stream.close
         )
 
-    def _parse_language_header(self) -> str | None:
-        values = self.headers.get_all(LANGUAGE_HEADER)
-        if not values:
-            return None
-        if len(values) > 1:
-            raise _BadRequest(f"multiple {LANGUAGE_HEADER} headers")
-        language = values[0].strip(" \t")
-        if language not in LANGUAGE_HEADER_VALUES:
-            raise _BadRequest(f"unsupported {LANGUAGE_HEADER} value")
-        return language
+    def on_finish(self) -> None:
+        self._cancel_idle_timer()
 
-    def _read_request_body(self) -> bytes:
-        raw_length = self.headers.get("Content-Length")
-        if raw_length is None:
-            raise _BadRequest("missing Content-Length header")
+    def on_connection_close(self) -> None:
+        self._cancel_idle_timer()
+        super().on_connection_close()
+
+    def _cancel_idle_timer(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def data_received(self, chunk: bytes) -> None:
+        if self.request.method == "POST" and self._rejection is None:
+            self._body.extend(chunk)
+            self._reset_idle_timer()
+
+    def get(self) -> None:
+        self._cancel_idle_timer()
+        if self.request.path == "/health":
+            self.write({"ok": True})
+        else:
+            self.set_status(404)
+            self.write({"error": "not found"})
+
+    async def post(self) -> None:
+        self._cancel_idle_timer()
+        if self._rejection is not None:
+            status, error = self._rejection
+            self.set_status(status)
+            self.set_header("Connection", "close")
+            # Tornado does not close the connection for this header, so close it once the reply is sent.
+            stream = self.request.connection.stream
+            self.finish({"error": error}).add_done_callback(lambda _: stream.close())
+            return
+        future: Future[tuple[int, dict[str, str]]] = Future()
+        future.set_running_or_notify_cancel()
+
+        def run() -> None:
+            try:
+                future.set_result(self._dictate())
+            except BaseException as exc:
+                future.set_exception(exc)
+
+        threading.Thread(target=run, name="dictation", daemon=True).start()
         try:
-            length = int(raw_length.strip())
-        except ValueError as exc:
-            raise _BadRequest("invalid Content-Length header") from exc
-        if length < 0:
-            raise _BadRequest("invalid Content-Length header")
-        if length == 0:
-            raise _BadRequest("empty body")
-        if length > self.server.max_body_bytes:
-            raise _PayloadTooLarge("body exceeds 25 MB limit")
+            status, payload = await asyncio.wrap_future(future)
+        finally:
+            stream = self.request.connection.stream
+            if not stream.closed():
+                self.receiver.start_deadline(stream)
+        self.set_status(status)
+        self.write(payload)
 
-        body = self.rfile.read(length)
-        self._request_body_unread = False
-        if len(body) != length or not body:
-            raise _BadRequest("incomplete request body")
-        return body
-
-    def do_GET(self) -> None:
-        path = urlsplit(self.path).path
-        if path == "/health":
-            self._send_json(HTTPStatus.OK, {"ok": True})
-            return
-        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
-
-    def do_POST(self) -> None:
-        self._request_body_unread = self.headers.get("Content-Length", "").strip() != "0"
-        path = urlsplit(self.path).path
-        if path != "/dictate":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"}, close=True)
-            return
-
-        if not self._is_authorized():
-            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"}, close=True)
-            return
-
-        try:
-            language = self._parse_language_header()
-            body = self._read_request_body()
-        except _PayloadTooLarge as exc:
-            self._send_json(
-                HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)}, close=True
-            )
-            return
-        except _BadRequest as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, close=True)
-            return
-
+    def _dictate(self) -> tuple[int, dict[str, str]]:
+        server = self.receiver
         started = time.perf_counter()
         try:
             options: dict[str, str] = {}
-            if self.server.word_lists is not None:
-                options["initial_prompt"] = self.server.word_lists.prompt()
-            raw_text = self.server.transcriber.transcribe(body, language=language, **options)
+            if server.word_lists is not None:
+                options["initial_prompt"] = server.word_lists.prompt()
+            raw_text = server.transcriber.transcribe(bytes(self._body), language=self._language, **options)
+        except AudioTooLongError as exc:
+            logger.warning("Rejected a Clip (%d bytes): %s", len(self._body), exc)
+            return 400, {"error": str(exc)}
         except AudioDecodeError as exc:
-            logger.warning("Rejected undecodable audio (%d bytes): %s", len(body), exc)
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "undecodable audio"})
-            return
-        except (TranscriptionError, Exception) as exc:
+            logger.warning("Rejected undecodable audio (%d bytes): %s", len(self._body), exc)
+            return 400, {"error": "undecodable audio"}
+        except Exception as exc:
             logger.exception("Transcription failed: %s", exc)
-            self._send_json(
-                HTTPStatus.SERVICE_UNAVAILABLE, {"error": "transcription failed"}
-            )
-            return
+            return 503, {"error": "transcription failed"}
 
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         text = sanitize_for_paste(raw_text)
-        if self.server.word_lists is not None:
-            text = self.server.word_lists.expand(text)
+        if server.word_lists is not None:
+            text = server.word_lists.expand(text)
         logger.info("Dictate completed in %.0f ms (%d chars)", elapsed_ms, len(text))
-
-        if self.server.paste_enabled and text:
+        if server.paste_enabled and text and not server._stop.is_set():
             try:
-                backend = self.server.paster(text)
+                backend = server.paster(text)
                 logger.info("Pasted transcript via %s backend", backend)
             except PasteError as exc:
                 logger.error("Paste failed (still returning transcript): %s", exc)
-
-        self._send_json(HTTPStatus.OK, {"text": text})
+        return 200, {"text": text}
 
 
 def create_server(
@@ -382,7 +421,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _serve_beside_main_loop(server: ThreadingHTTPServer, config: Config, stop: threading.Event) -> None:
+def _serve_beside_main_loop(server: VoiceForTerminalServer, config: Config, stop: threading.Event) -> None:
     """Serve HTTP on a thread: the global shortcut, and macOS keyboard layouts, need the main one."""
     def _serve() -> None:
         try:
@@ -408,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[_LogHandler()],
     )
 
     try:

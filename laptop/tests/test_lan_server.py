@@ -11,18 +11,24 @@ from pathlib import Path
 import signal
 import socket
 import ssl
+import sys
 import threading
 import time
 
 import pytest
+from test_server import wait_for_health
 
 from voice_for_terminal import server as server_module, tls
 from voice_for_terminal.config import Config
-from voice_for_terminal.server import VoiceForTerminalServer, create_lan_server
+from voice_for_terminal.server import LANGUAGE_HEADER, VoiceForTerminalServer, create_lan_server
 
 
 class StubTranscriber:
+    def __init__(self) -> None:
+        self.received: list[bytes] = []
+
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
+        self.received.append(audio_bytes)
         return "merhaba Claude Code"
 
 
@@ -107,19 +113,41 @@ def test_dictate_still_requires_the_bearer_token_over_https(identity: tls.TlsIde
         assert (status, payload) == (200, {"text": "merhaba Claude Code"})
 
 
-def test_rejection_reaches_a_client_that_is_still_uploading_over_https(
-    identity: tls.TlsIdentity,
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+@pytest.mark.parametrize("case,status", [("token", 401), ("language", 400), ("duplicate", 400),
+                                         ("size", 413), ("route", 404), ("chunked", 400)])
+def test_rejection_reaches_a_client_that_is_still_uploading(
+    identity: tls.TlsIdentity, secure: bool, case: str, status: int,
 ) -> None:
-    # Larger than the socket buffers, so the upload only completes if the server keeps reading.
-    body = b"x" * (16 * 1024 * 1024)
-    with running_lan_server(identity) as server:
-        status, payload = https_request(
-            server, trusting(identity), identity.hostname, "POST", "/dictate", body=body,
-            headers={"Content-Type": "audio/mp4", "Authorization": "Bearer wrong"},
-        )
-
-    assert status == 401
-    assert "error" in payload
+    body = b"x" * (16 * 1024 * 1024)  # Larger than the socket buffers.
+    with capped_lan_server(identity, max_connections=1, secure=secure) as server:
+        server.max_body_bytes = 1024
+        pasted: list[str] = []
+        server.paste_enabled, server.paster = True, pasted.append
+        conn = http.client.HTTPConnection(Config().host, server.server_address[1], timeout=5)
+        if secure:
+            conn.sock = _socket(identity, server)
+        try:
+            conn.putrequest("POST", "/missing" if case == "route" else "/dictate")
+            conn.putheader("Authorization", "Bearer wrong" if case == "token" else "Bearer lan-secret")
+            if case in ("language", "duplicate"):
+                conn.putheader(LANGUAGE_HEADER, "yue" if case == "language" else "tr")
+            if case == "duplicate":
+                conn.putheader(LANGUAGE_HEADER, "en")
+            conn.putheader("Transfer-Encoding" if case == "chunked" else "Content-Length",
+                           "chunked" if case == "chunked" else str(len(body)))
+            conn.endheaders()
+            conn.send((f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n") if case == "chunked" else body)
+            # A second reader keeps the client from closing first, so EOF can only come from the server.
+            with conn.sock.makefile("rb") as after_reply:
+                response = conn.getresponse()
+                assert response.status == status
+                assert "error" in json.loads(response.read())
+                assert after_reply.read(1) == b""  # Times out before the 10 s header timeout.
+            assert server.transcriber.received == pasted == []
+        finally:
+            conn.close()
+        _wait_for_health(server, identity if secure else None)
 
 
 def test_a_client_pinned_to_a_different_certificate_is_rejected(
@@ -157,17 +185,15 @@ def test_a_stalled_client_does_not_block_other_clients(identity: tls.TlsIdentity
 
 @contextmanager
 def capped_lan_server(
-    identity: tls.TlsIdentity, max_connections: int, request_header_timeout: float | None = None
+    identity: tls.TlsIdentity, max_connections: int, request_header_timeout: float = 10,
+    *, secure: bool = True, body_idle_timeout: float = 60, connection_timeout: float = 90,
+    transcriber: StubTranscriber | None = None,
 ) -> Iterator[VoiceForTerminalServer]:
-    extra = {} if request_header_timeout is None else {"request_header_timeout": request_header_timeout}
     server = VoiceForTerminalServer(
-        ("127.0.0.1", 0),
-        token="lan-secret",
-        transcriber=StubTranscriber(),
-        paste_enabled=False,
-        ssl_context=tls.server_ssl_context(identity),
-        max_connections=max_connections,
-        **extra,
+        ("127.0.0.1", 0), token="lan-secret", transcriber=transcriber or StubTranscriber(), paste_enabled=False,
+        ssl_context=tls.server_ssl_context(identity) if secure else None,
+        max_connections=max_connections, request_header_timeout=request_header_timeout,
+        body_idle_timeout=body_idle_timeout, connection_timeout=connection_timeout,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -196,8 +222,9 @@ def test_connections_past_the_cap_are_closed_without_starting_more_threads(
                     assert extra.recv(1) == b""
                 except ConnectionError:
                     pass
-                assert f"Connection from {extra.getsockname()} dropped" in caplog.text
-            assert len(set(threading.enumerate()) - threads_before) == 2
+                assert "Connection dropped: too many open connections" in caplog.text
+            # Windows may start one shared Tornado selector thread, never one per connection.
+            assert len(set(threading.enumerate()) - threads_before) <= int(sys.platform == "win32")
         finally:
             for sock in held + excess:
                 sock.close()
@@ -235,43 +262,64 @@ def test_health_and_dictate_succeed_while_other_connections_are_open_up_to_the_c
 
 def test_slots_are_released_when_connections_close(identity: tls.TlsIdentity) -> None:
     with capped_lan_server(identity, max_connections=1) as server:
-        port = server.server_address[1]
-        trust = trusting(identity)
-        held = socket.create_connection(("127.0.0.1", port), timeout=5)
-        held.close()
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                status, payload = https_request(server, trust, identity.hostname, "GET", "/health")
-                break
-            except (OSError, http.client.HTTPException):
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.1)
-        assert (status, payload) == (200, {"ok": True})
+        socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5).close()
+        _wait_for_health(server, identity)
 
 
-def test_an_idle_connection_after_the_handshake_is_dropped(
-    identity: tls.TlsIdentity, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+def test_a_stalled_upload_is_closed_and_its_slot_released(identity: tls.TlsIdentity, secure: bool) -> None:
+    with capped_lan_server(identity, max_connections=1, secure=secure, body_idle_timeout=0.2) as server:
+        with _socket(identity, server, secure) as conn:
+            conn.sendall(b"POST /dictate HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer lan-secret\r\n"
+                         b"Content-Length: 10\r\n\r\naaaaa")
+            assert _closed_by_server(conn)
+        assert server.transcriber.received == []
+        _wait_for_health(server, identity if secure else None)
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+@pytest.mark.parametrize("head", [
+    b"POST /dictate HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer wrong\r\nTransfer-Encoding: chunked\r\n\r\n",
+    b"PUT /health HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+    b"POST x HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+], ids=["refused-post", "non-post", "target-without-slash"])
+def test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot(
+    identity: tls.TlsIdentity, secure: bool, head: bytes,
 ) -> None:
-    monkeypatch.setattr(server_module, "LAN_IDLE_TIMEOUT", 0.2)
-    with running_lan_server(identity) as server:
-        raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
-        idle = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
+    with capped_lan_server(identity, max_connections=1, secure=secure, body_idle_timeout=0.2) as server:
+        with _socket(identity, server, secure) as conn:
+            conn.sendall(head)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                try:
+                    conn.sendall(b"1\r\na\r\n")
+                except (ssl.SSLError, OSError):
+                    break
+                time.sleep(0.05)
+            else:
+                pytest.fail("trickled body stayed open past deadline")
+        assert server.transcriber.received == []
+        _wait_for_health(server, identity if secure else None)
+
+
+def test_unsupported_method_on_keep_alive_does_not_leak_idle_timer(identity: tls.TlsIdentity) -> None:
+    with capped_lan_server(identity, max_connections=1, secure=False, request_header_timeout=5, body_idle_timeout=0.15) as server:
+        conn = http.client.HTTPConnection(*server.server_address, timeout=2)
         try:
-            try:
-                received = idle.recv(1)
-            except (ssl.SSLError, ConnectionError):
-                received = b""
+            conn.request("HEAD", "/health")
+            resp = conn.getresponse()
+            assert resp.status == 405 and resp.read() == b""
+            time.sleep(0.25)
+            conn.request("GET", "/health")
+            resp = conn.getresponse()
+            assert (resp.status, json.loads(resp.read())) == (200, {"ok": True})
         finally:
-            idle.close()
-
-    assert received == b""
+            conn.close()
 
 
-def _secure_socket(identity: tls.TlsIdentity, server: VoiceForTerminalServer) -> ssl.SSLSocket:
+def _socket(identity: tls.TlsIdentity, server: VoiceForTerminalServer, secure: bool = True) -> socket.socket:
     raw = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
-    return trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
+    return trusting(identity).wrap_socket(raw, server_hostname=identity.hostname) if secure else raw
 
 
 def _closed_by_server(sock: socket.socket) -> bool:
@@ -281,69 +329,32 @@ def _closed_by_server(sock: socket.socket) -> bool:
         return True
 
 
-def _wait_for_health(server: VoiceForTerminalServer, identity: tls.TlsIdentity) -> None:
-    deadline = time.monotonic() + 10
-    while True:
-        try:
-            status, payload = https_request(
-                server, trusting(identity), identity.hostname, "GET", "/health"
-            )
-            break
-        except (OSError, http.client.HTTPException):
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.05)
-    assert (status, payload) == (200, {"ok": True})
+def _wait_for_health(server: VoiceForTerminalServer, identity: tls.TlsIdentity | None = None) -> None:
+    req = (lambda: https_request(server, trusting(identity), identity.hostname, "GET", "/health")) if identity else None
+    wait_for_health(server.server_address, request=req)
 
 
-def test_a_connection_that_never_starts_the_handshake_is_closed_and_its_slot_released(
-    identity: tls.TlsIdentity,
+@pytest.mark.parametrize("secure,request_stage", [(True, "handshake"), (True, "request"),
+                                                  (True, "headers"), (False, "request"), (False, "headers")])
+def test_unfinished_connections_are_closed_and_their_slots_released(
+    identity: tls.TlsIdentity, secure: bool, request_stage: str,
 ) -> None:
-    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.3) as server:
-        silent = socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5)
-        try:
-            assert _closed_by_server(silent)
-        finally:
-            silent.close()
-        _wait_for_health(server, identity)
-
-
-def test_a_connection_that_completes_the_handshake_but_sends_no_request_is_closed(
-    identity: tls.TlsIdentity,
-) -> None:
-    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.3) as server:
-        secure = _secure_socket(identity, server)
-        try:
-            assert _closed_by_server(secure)
-        finally:
-            secure.close()
-        _wait_for_health(server, identity)
-
-
-def test_a_connection_that_sends_its_request_headers_too_slowly_is_closed(
-    identity: tls.TlsIdentity,
-) -> None:
-    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.4) as server:
-        secure = _secure_socket(identity, server)
-        try:
-            closed = False
-            for byte in b"GET /health HTTP/1.1\r\nHost: x\r\nX-Slow: " + b"a" * 100:
-                try:
-                    secure.sendall(bytes([byte]))
-                except (ssl.SSLError, OSError):
-                    closed = True
-                    break
-                time.sleep(0.05)
-            assert closed or _closed_by_server(secure)
-        finally:
-            secure.close()
-        _wait_for_health(server, identity)
+    with capped_lan_server(identity, max_connections=1, secure=secure, request_header_timeout=0.3) as server:
+        with _socket(identity, server, secure and request_stage != "handshake") as conn:
+            if request_stage == "headers":
+                for byte in b"GET /health HTTP/1.1\r\nHost: x\r\nX-Slow: " + b"a" * 20:
+                    try:
+                        conn.sendall(bytes([byte]))
+                    except (ssl.SSLError, OSError):
+                        break
+                    time.sleep(0.05)
+            assert _closed_by_server(conn)
+        _wait_for_health(server, identity if secure else None)
 
 
 def test_a_slow_upload_that_keeps_sending_is_not_cut_off(identity: tls.TlsIdentity) -> None:
-    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.4) as server:
-        secure = _secure_socket(identity, server)
-        try:
+    with capped_lan_server(identity, max_connections=1, request_header_timeout=0.4, body_idle_timeout=0.4) as server:
+        with _socket(identity, server) as secure:
             secure.sendall(
                 b"POST /dictate HTTP/1.1\r\nHost: x\r\nContent-Type: audio/mp4\r\n"
                 b"Authorization: Bearer lan-secret\r\nContent-Length: 10\r\n\r\n"
@@ -357,11 +368,145 @@ def test_a_slow_upload_that_keeps_sending_is_not_cut_off(identity: tls.TlsIdenti
                 if not chunk:
                     break
                 response += chunk
-        finally:
-            secure.close()
 
     assert response.startswith(b"HTTP/1.1 200")
     assert b"merhaba Claude Code" in response
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+def test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released(
+    identity: tls.TlsIdentity, secure: bool,
+) -> None:
+    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=1) as server:
+        with _socket(identity, server, secure) as conn:
+            conn.settimeout(3)
+            deadline = time.monotonic() + 8
+            with pytest.raises(OSError) as closed:
+                while time.monotonic() < deadline:
+                    conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n" * 200)
+            assert not isinstance(closed.value, TimeoutError)
+            _wait_for_health(server, identity if secure else None)
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+def test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released(
+    identity: tls.TlsIdentity, secure: bool,
+) -> None:
+    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=2) as server:
+        conn = http.client.HTTPConnection("127.0.0.1")
+        started = time.monotonic()
+        conn.sock = _socket(identity, server, secure)
+        conn.auto_open = 0
+        try:
+            with pytest.raises((http.client.HTTPException, OSError)):
+                while time.monotonic() - started < 8:
+                    conn.request("GET", "/health")
+                    assert json.loads(conn.getresponse().read()) == {"ok": True}
+                    time.sleep(0.05)
+            assert time.monotonic() - started >= 1.9
+        finally:
+            conn.close()
+        _wait_for_health(server, identity if secure else None)
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+def test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline(identity: tls.TlsIdentity, secure: bool) -> None:
+    class SlowTranscriber(StubTranscriber):
+        def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
+            time.sleep(2.2)
+            return super().transcribe(audio_bytes)
+
+    with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=2,
+                           transcriber=SlowTranscriber()) as server:
+        conn = http.client.HTTPConnection("127.0.0.1")
+        conn.sock = _socket(identity, server, secure)
+        conn.auto_open = 0  # Every request has to use this one connection.
+        try:
+            conn.request("GET", "/health")
+            assert json.loads(conn.getresponse().read()) == {"ok": True}
+            conn.putrequest("POST", "/dictate")
+            conn.putheader("Authorization", "Bearer lan-secret")
+            conn.putheader("Content-Length", "6")
+            conn.endheaders()
+            for _ in range(6):
+                time.sleep(0.4)
+                conn.send(b"a")
+            response = conn.getresponse()
+            assert (response.status, json.loads(response.read())) == (200, {"text": "merhaba Claude Code"})
+            conn.request("GET", "/health")
+            assert json.loads(conn.getresponse().read()) == {"ok": True}
+        finally:
+            conn.close()
+        assert server.transcriber.received == [b"aaaaaa"]
+
+
+def test_deadlines_end_with_their_connections(identity: tls.TlsIdentity) -> None:
+    with capped_lan_server(identity, max_connections=8) as server:
+        for _ in range(5):
+            _wait_for_health(server, identity)
+        deadline = time.monotonic() + 5
+        while server._deadlines and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server._deadlines == {}
+
+
+@pytest.fixture
+def client_addresses(monkeypatch: pytest.MonkeyPatch) -> dict[int, str]:
+    """Client port -> the address the Receiver sees, because tests can only connect from this computer."""
+    addresses: dict[int, str] = {}
+    handle_stream = server_module._CappedHTTPServer.handle_stream
+    monkeypatch.setattr(
+        server_module._CappedHTTPServer, "handle_stream",
+        lambda self, stream, address: handle_stream(self, stream, (addresses.get(address[1], address[0]), address[1])),
+    )
+    return addresses
+
+
+@pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
+def test_one_address_leaves_connections_for_others(
+    identity: tls.TlsIdentity, secure: bool, client_addresses: dict[int, str],
+) -> None:
+    def connect(address: str | None) -> socket.socket:
+        raw = socket.socket()
+        raw.settimeout(5)
+        raw.bind(("127.0.0.1", 0))
+        if address:
+            client_addresses[raw.getsockname()[1]] = address
+        raw.connect(("127.0.0.1", server.server_address[1]))
+        return raw
+
+    def answers_health(raw: socket.socket) -> bool:
+        conn = http.client.HTTPConnection("127.0.0.1")
+        try:
+            conn.sock = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname) if secure else raw
+            opened.append(conn.sock)  # Still open after this check.
+            conn.request("GET", "/health")
+            return conn.getresponse().status == 200
+        except (http.client.HTTPException, OSError):
+            return False
+
+    opened: list[socket.socket] = []
+    with capped_lan_server(identity, max_connections=32, secure=secure) as server:
+        try:
+            for _ in range(15):
+                opened.append(connect("192.0.2.10"))
+            assert answers_health(connect("192.0.2.10"))
+            assert not answers_health(connect("192.0.2.10"))
+            assert answers_health(connect("192.0.2.11"))
+        finally:
+            for sock in opened:
+                sock.close()
+
+
+def test_every_connection_may_come_from_this_computer(identity: tls.TlsIdentity) -> None:
+    # Tailscale passes every phone's connection on from 127.0.0.1.
+    with capped_lan_server(identity, max_connections=32, secure=False) as server:
+        held = [socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=5) for _ in range(31)]
+        try:
+            _wait_for_health(server)
+        finally:
+            for sock in held:
+                sock.close()
 
 
 def _free_port() -> int:
