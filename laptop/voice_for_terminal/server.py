@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 from concurrent.futures import Future
+import contextlib
 import hmac
 import logging
+import os
 import signal
 import socket
 import ssl
@@ -29,6 +31,7 @@ from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 from voice_for_terminal.win32 import WinHotkeys
+from voice_for_terminal.windows_task import MAX_LOG_BYTES
 from voice_for_terminal.wordlist import WordLists
 
 
@@ -45,6 +48,51 @@ LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
 class Transcriber(Protocol):
     # `initial_prompt` is passed only when word lists are configured.
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str: ...
+
+
+class _LogHandler(logging.StreamHandler):
+    """Log to stderr. When that is a log file, keep it and one older part at MAX_LOG_BYTES each or less.
+
+    launchd opens the log on macOS and the logon task on Windows, so the file is emptied, not replaced.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        super().emit(record)
+        # A log that cannot be shortened must not stop the Receiver.
+        with contextlib.suppress(AttributeError, OSError, ValueError):
+            log_fd = self.stream.fileno()
+            if os.fstat(log_fd).st_size > MAX_LOG_BYTES:
+                self._start_over(log_fd)
+
+    def _start_over(self, log_fd: int) -> None:
+        path = self.stream.name
+        if sys.platform == "darwin":  # launchd passes an open file without its name.
+            import fcntl
+
+            path = os.fsdecode(fcntl.fcntl(log_fd, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+        if not os.path.isfile(path):
+            return
+        try:
+            with open(path, "rb") as log, open(f"{path}.1", "wb") as older:
+                log.seek(-MAX_LOG_BYTES, os.SEEK_END)
+                older.write(log.read(MAX_LOG_BYTES))
+        finally:
+            os.ftruncate(log_fd, 0)
+            os.lseek(log_fd, 0, os.SEEK_SET)
+
+
+def _log_request(handler: RequestHandler) -> None:
+    """Log the method, status and start of the path, never the query."""
+    status = handler.get_status()
+    level = logging.INFO if status < 400 else logging.WARNING if status < 500 else logging.ERROR
+    path = handler.request.path[:100].encode("ascii", "backslashreplace").decode("ascii")
+    logger.log(level, "%d %.16s %s", status, handler.request.method, path)
+
+
+def _shorten(record: logging.LogRecord) -> bool:
+    """Tornado quotes a request it cannot read, so keep only the start of its messages."""
+    record.msg, record.args = record.getMessage()[:200], None
+    return True
 
 
 class _CappedHTTPServer(HTTPServer):
@@ -101,7 +149,9 @@ class VoiceForTerminalServer:
             self._started = True
 
         async def serve() -> None:
-            application = Application([(r".*", VoiceForTerminalHandler)], receiver=self)
+            application = Application([(r".*", VoiceForTerminalHandler)], receiver=self, log_function=_log_request)
+            for name in ("tornado.general", "tornado.application"):
+                logging.getLogger(name).addFilter(_shorten)
             server = _CappedHTTPServer(
                 application, ssl_options=self.ssl_context,
                 idle_connection_timeout=self.request_header_timeout,
@@ -345,6 +395,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[_LogHandler()],
     )
 
     try:

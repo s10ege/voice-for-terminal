@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 import http.client
+import io
 import json
 import logging
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -18,6 +20,7 @@ from typing import Callable
 import faster_whisper
 import pytest
 
+from voice_for_terminal import server as server_module
 from voice_for_terminal.paste import PasteError, paste_text
 from voice_for_terminal.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
@@ -100,6 +103,58 @@ def test_health_requires_no_auth() -> None:
         status, payload = _request(addr, "GET", "/health")
         assert status == 200
         assert payload == {"ok": True}
+
+
+def test_request_log_lines_hold_the_method_status_and_a_short_path(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    long = "x" * 60_000
+    with running_server() as (addr, _stub, _pasted):
+        assert _request(addr, "GET", "/health")[0] == 200
+        assert _request(addr, "GET", f"/health?name={long}")[0] == 200
+        assert _request(addr, "GET", f"/{long}")[0] == 404
+        assert _request(addr, "POST", f"/dictate?name={long}", body=b"a")[0] == 401
+        with socket.create_connection(addr, timeout=5) as conn:  # http.client cannot send these.
+            conn.sendall(b"GET /\x9b\xff HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert conn.recv(4096).startswith(b"HTTP/1.1 404")
+            conn.sendall(long.encode() + b" /health HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert conn.recv(4096).startswith(b"HTTP/1.1 405")
+        with socket.create_connection(addr, timeout=5) as conn:
+            conn.sendall(b"GET /health HTTP/1.1\r\nHost: " + b"\xff" * 60_000 + b"\r\n\r\n")
+            assert conn.recv(4096).startswith(b"HTTP/1.1 400")
+
+    lines = [record.getMessage() for record in caplog.records if record.name != "asyncio"]
+    assert lines[:4] == ["200 GET /health", "200 GET /health", "404 GET /" + "x" * 99, "401 POST /dictate"]
+    assert lines[4:6] == ["404 GET /\\x9b\\xff", "405 xxxxxxxxxxxxxxxx /health"]
+    assert lines[6].startswith("Malformed HTTP message from 127.0.0.1: Invalid Host header")
+    assert max(map(len, lines)) <= 300
+
+
+def test_the_log_file_stays_small_while_the_receiver_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server_module, "MAX_LOG_BYTES", 2000, raising=False)
+    log_file, older = tmp_path / "receiver.log", tmp_path / "receiver.log.1"
+    log_file.write_bytes(b"from an earlier version\n" * 1000)
+    # Opened the way launchd and the Windows logon task do: append only.
+    with open(log_file, "a", encoding="utf-8", buffering=1) as stream:
+        handler = server_module._LogHandler(stream)
+        log = logging.Logger("test")
+        log.addHandler(handler)
+        for number in range(500):
+            log.info("line %d", number)
+            assert log_file.stat().st_size <= 2000
+            assert older.stat().st_size <= 2000
+    kept = (older.read_text(encoding="utf-8") + log_file.read_text(encoding="utf-8")).splitlines()
+    assert kept[-150:] == [f"line {number}" for number in range(350, 500)]
+
+
+@pytest.mark.parametrize("stream", [None, io.StringIO()], ids=["no-stream", "not-a-file"])
+def test_the_log_handler_accepts_a_stream_that_is_no_file(
+    stream: io.StringIO | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    server_module._LogHandler(stream).handle(logging.makeLogRecord({"msg": "hello"}))
+    assert stream is None or stream.getvalue() == "hello\n"
 
 
 def test_unknown_routes_return_404() -> None:

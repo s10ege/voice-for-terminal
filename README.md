@@ -251,7 +251,7 @@ The installer:
 - Refuses to replace a git checkout or unrelated files in `~/.local/share/voice-for-terminal`.
 - Downloads the source and installs [`uv`](https://docs.astral.sh/uv/) if you have none (into `~/.local/share/voice-for-terminal/runtime/uv`, no change to your shell profile). `uv` then provides a private Python 3.12 (`~/.local/share/voice-for-terminal/runtime/python`) and the Receiver's virtualenv (`~/.local/share/voice-for-terminal/.venv`).
 - Creates `~/.config/voice-for-terminal/config.toml` with a generated bearer token and the Receiver's certificate once, as on Linux.
-- Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log`, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
+- Starts the Receiver at login with a per-user LaunchAgent (`~/Library/LaunchAgents/voice-for-terminal.plist`, log in `~/Library/Logs/voice-for-terminal/receiver.log` with one older part in `receiver.log.1`, about 5 MB each at most, speech model cache in `~/Library/Caches/voice-for-terminal`). It then checks that the restarted LaunchAgent itself is running, and that it, not a stale process on the port, answers `/health`, before reporting ready.
 - Explains the incoming-connections prompt macOS may show the first time your iPhone connects: choose **Allow**. If you chose **Deny**, open **System Settings > Network > Firewall > Options** and allow incoming connections for the Python listed there. The installer itself changes no firewall setting on a Mac.
 - Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python and your earlier choice still applies. If an upgrade has to change the Python, macOS needs your permission once more: the installer names the old and the new entry, and you switch the old one off and the new one on.
 - Offers a shortcut that sends a 'speak now' notification to your iPhone (up to five choices plus Skip, `Cmd+Ctrl+V` by default) and saves it as `start_dictation_shortcut` in `config.toml`; re-running keeps your choice, and a run with no terminal available uses the default (the `curl | bash` command above still asks you in Terminal). The Receiver registers it globally and pressing it sends the 'speak now' notification, so it needs `ntfy_topic_url` (the Receiver log says so when it is empty).
@@ -385,7 +385,7 @@ Both also remove the Receiver's Tailscale route, but only when the background co
 | Config, bearer token and certificate | `%USERPROFILE%\.config\voice-for-terminal` |
 | Private Python and packages | `%LOCALAPPDATA%\voice-for-terminal\app` |
 | Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` (or your own `HF_HOME`, which is never removed) |
-| Log | `%LOCALAPPDATA%\voice-for-terminal\logs\receiver.log` |
+| Log | `%LOCALAPPDATA%\voice-for-terminal\logs\receiver.log`, and one older part in `receiver.log.1`; about 5 MB each at most |
 | Logon task | `voice-for-terminal` in Task Scheduler |
 
 ## Receiver Setup (Linux / Wayland / Hyprland)
