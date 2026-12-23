@@ -479,6 +479,7 @@ def test_one_address_leaves_connections_for_others(
         conn = http.client.HTTPConnection("127.0.0.1")
         try:
             conn.sock = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname) if secure else raw
+            opened.append(conn.sock)  # Still open after this check.
             conn.request("GET", "/health")
             return conn.getresponse().status == 200
         except (http.client.HTTPException, OSError):
@@ -489,12 +490,9 @@ def test_one_address_leaves_connections_for_others(
         try:
             for _ in range(15):
                 opened.append(connect("192.0.2.10"))
-            opened.append(connect("192.0.2.10"))
-            assert answers_health(opened[-1])
-            opened.append(connect("192.0.2.10"))
-            assert not answers_health(opened[-1])
-            opened.append(connect("192.0.2.11"))
-            assert answers_health(opened[-1])
+            assert answers_health(connect("192.0.2.10"))
+            assert not answers_health(connect("192.0.2.10"))
+            assert answers_health(connect("192.0.2.11"))
         finally:
             for sock in opened:
                 sock.close()
