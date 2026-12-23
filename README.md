@@ -370,7 +370,9 @@ Get-Content -Tail 50 "$env:LOCALAPPDATA\voice-for-terminal\logs\receiver.log"
 - `-Uninstall` removes the Receiver, its logon task and its private Python. It keeps your Pairing settings and word list, so a reinstall needs no new Pairing. It also keeps the speech models, the logs and the firewall rules.
 - `-Uninstall -Purge` also removes all of those, including your global word list with its snippets (`dictionary.txt`; copy it elsewhere first if you want to keep it). Windows asks for administrator approval once if there are firewall rules to remove.
 
-Neither touches your GPU driver, other Python installs, shared caches or Tailscale. A `tailscale serve` route you made stays until you remove it yourself.
+Neither touches your GPU driver, other Python installs or shared caches.
+
+Both also remove the Receiver's Tailscale route, but only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator. If you use Anywhere, run the `tailscale serve` command again after a reinstall.
 
 ### Files on Windows
 
