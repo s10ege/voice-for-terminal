@@ -5,7 +5,7 @@ import Foundation
 protocol LiveActivityManaging: AnyObject {
     var areActivitiesEnabled: Bool { get }
     func startListening(startedAt: Date) async throws
-    func updateUploading(startedAt: Date) async
+    func updateUploading(startedAt: Date, message: String?) async
     func finishSent(_ state: DictationActivityAttributes.ContentState) async
     func finishFailed(startedAt: Date, message: String, alert: Bool) async
     func endImmediately() async
@@ -48,19 +48,28 @@ final class LiveActivityManager: LiveActivityManaging {
     }
 
     func startListening(startedAt: Date) async throws {
-        let attributes = DictationActivityAttributes(sessionID: UUID().uuidString)
-        let content = Self.content(for: .listening(startedAt: startedAt))
-        currentActivity = try Activity<DictationActivityAttributes>.request(
-            attributes: attributes,
-            content: content,
+        try start(.listening(startedAt: startedAt))
+    }
+
+    private func start(_ state: DictationActivityAttributes.ContentState) throws {
+        currentActivity = try Activity.request(
+            attributes: DictationActivityAttributes(sessionID: UUID().uuidString),
+            content: Self.content(for: state),
             pushType: nil
         )
     }
 
-    func updateUploading(startedAt: Date) async {
-        guard let activity = currentActivity else { return }
-        let content = Self.content(for: .uploading(startedAt: startedAt))
-        await activity.update(content)
+    func updateUploading(startedAt: Date, message: String?) async {
+        var state = DictationActivityAttributes.ContentState.uploading(startedAt: startedAt)
+        if let message {
+            state.detail = message
+            // Send Again normally has no activity. A press during it needs one until the result.
+            if currentActivity == nil, areActivitiesEnabled {
+                try? start(state)
+                return
+            }
+        }
+        await currentActivity?.update(Self.content(for: state))
     }
 
     func finishSent(_ state: DictationActivityAttributes.ContentState) async {

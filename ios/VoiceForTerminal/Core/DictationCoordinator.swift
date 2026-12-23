@@ -2,13 +2,18 @@ import AVFoundation
 import Foundation
 import UIKit
 
-enum VoiceForTerminalError: Error, LocalizedError {
+enum VoiceForTerminalError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
     case liveActivitiesDisabled
     case microphonePermissionRequired
     case notConfigured
+    case stillSending
 
-    var errorDescription: String? {
+    var errorDescription: String? { String(localized: localizedStringResource) }
+
+    var localizedStringResource: LocalizedStringResource {
         switch self {
+        case .stillSending:
+            return "Still sending the last Clip. Press again when it is done."
         case .liveActivitiesDisabled:
             return "Enable Live Activities for /voice for terminal in iOS Settings."
         case .microphonePermissionRequired:
@@ -160,6 +165,12 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func toggleDictation() async throws {
+        if isUploading {
+            let error = VoiceForTerminalError.stillSending
+            dictationErrorMessage = error.localizedDescription
+            await liveActivityManager.updateUploading(startedAt: Date(), message: error.localizedDescription)
+            throw error
+        }
         if isRecording {
             await stopAndUpload()
         } else {
@@ -409,7 +420,7 @@ final class DictationCoordinator: ObservableObject {
         uploadTask = request
 
         if updateLiveActivity {
-            await liveActivityManager.updateUploading(startedAt: startedAt)
+            await liveActivityManager.updateUploading(startedAt: startedAt, message: nil)
         }
 
         do {
@@ -417,18 +428,14 @@ final class DictationCoordinator: ObservableObject {
             removeUnsentClip(fileName: fileURL.lastPathComponent)
             lastStatusMessage = interrupted ? "Interrupted, sent what was recorded. \(transcript)" : "Sent: \(transcript)"
             finishUpload()
-            if updateLiveActivity {
-                let state = interrupted
-                    ? DictationActivityAttributes.ContentState(phase: .interrupted, startedAt: startedAt, detail: "Sent what was recorded.")
-                    : .sent(startedAt: startedAt, preview: transcript)
-                await liveActivityManager.finishSent(state)
-            }
+            let state = interrupted
+                ? DictationActivityAttributes.ContentState(phase: .interrupted, startedAt: startedAt, detail: "Sent what was recorded.")
+                : .sent(startedAt: startedAt, preview: transcript)
+            await liveActivityManager.finishSent(state)
         } catch {
             lastStatusMessage = (interrupted ? "Interrupted. " : "") + error.localizedDescription
             finishUpload()
-            if updateLiveActivity {
-                await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
-            }
+            await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
         }
     }
 
@@ -445,6 +452,9 @@ final class DictationCoordinator: ObservableObject {
     /// new upload may start while that end is still pending.
     private func finishUpload() {
         isUploading = false
+        if dictationErrorMessage == VoiceForTerminalError.stillSending.localizedDescription {
+            dictationErrorMessage = nil
+        }
         uploadingClipID = nil
         uploadTask = nil
         pruneUnsentClips()

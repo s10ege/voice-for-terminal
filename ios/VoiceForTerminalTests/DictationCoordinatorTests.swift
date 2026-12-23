@@ -90,6 +90,7 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
 
     private(set) var startListeningCount = 0
     private(set) var updateUploadingCount = 0
+    private(set) var uploadMessage: String?
     private(set) var finishSentCount = 0
     private(set) var finishFailedCount = 0
     private(set) var endImmediatelyCount = 0
@@ -108,8 +109,9 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
         }
     }
 
-    func updateUploading(startedAt: Date) async {
+    func updateUploading(startedAt: Date, message: String?) async {
         updateUploadingCount += 1
+        uploadMessage = message
     }
 
     func finishSent(_ state: DictationActivityAttributes.ContentState) async {
@@ -1158,9 +1160,12 @@ final class DictationCoordinatorTests: XCTestCase {
             } catch {
                 XCTAssertEqual(error.localizedDescription, "Still sending the last Clip. Press again when it is done.")
                 XCTAssertTrue(error is any CustomLocalizedStringResourceConvertible)
+                XCTAssertEqual(fixture.liveActivity.uploadMessage, error.localizedDescription)
+                XCTAssertEqual(coordinator.dictationErrorMessage, error.localizedDescription)
             }
             gate.open()
             await upload.value
+            XCTAssertNil(coordinator.dictationErrorMessage)
             XCTAssertEqual(fixture.recorder.startCount, 1)
             XCTAssertEqual(fixture.transport.requestCount, attempt)
         }

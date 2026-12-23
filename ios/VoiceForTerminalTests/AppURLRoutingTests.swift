@@ -103,7 +103,7 @@ private final class MockURLTestLiveActivityManager: LiveActivityManaging {
         startListeningCount += 1
     }
 
-    func updateUploading(startedAt: Date) async {
+    func updateUploading(startedAt: Date, message: String?) async {
         uploadingCount += 1
     }
 
