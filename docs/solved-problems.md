@@ -160,3 +160,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: confirmation failures used a Settings-only error while setup displayed connection status.
 - Fix: confirmation failures now set the connection status shared by Settings and setup; only successful health checks enable Done.
 - Stops it: both screens consume the same `ConnectionStatus`; `SetupFlowTests.testOnlyAConnectedStatusMovesTheFlowOn` covers completion gating for failures and both routes.
+
+## The Lock Screen of the Simulator ignores the status bar time
+- Went wrong: the App Store picture of the Lock Screen showed the real time and an iOS notification, although `simctl status_bar override` had set 9:41.
+- Cause: the override changes only the status bar; the large clock is the clock of the Mac. A new Simulator also gets a notification from iOS itself.
+- Fix: [#114](https://github.com/s10ege/voice-for-terminal/issues/114). The job sets the clock of the Mac shortly before 9:41 for that one test and puts it back; the test clears notifications first.
+- Stops it: `test3LockScreen` in `ios/VoiceForTerminalUITests/AppStoreScreenshotTests.swift` fails unless the Lock Screen shows 9:41, the Live Activity and no notification.

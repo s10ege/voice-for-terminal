@@ -89,27 +89,70 @@ final class AppStoreScreenshotTests: XCTestCase {
         alert.buttons["Cancel"].tap()
     }
 
-    /// Last, because it leaves the Simulator locked.
+    /// The Lock Screen shows the clock of the Mac, not the time set for the status bar. The job sets that
+    /// clock to a few minutes before 9:41 and runs this test on its own, which waits for the minute to start.
     @MainActor
     func test3LockScreen() throws {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let app = try launchPaired()
-        startDictation(in: app)
+        XCTAssertTrue(app.buttons["dictateButton"].waitForExistence(timeout: 60))
 
-        // The first press locks, the second one wakes the Lock Screen. XCTest has no public call for this button.
+        lockAndWake()
+        clearNotifications(in: springboard)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+
+        try waitUntilNineFortyOne()
+        startDictation(in: app)
+        lockAndWake()
+        let isShown = springboard.staticTexts["Listening"].waitForExistence(timeout: 30)
+        try save("3-lock-screen")
+
+        print("Lock Screen elements:\n\(springboard.debugDescription)")
+        XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
+        XCTAssertTrue(
+            springboard.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '9:41'")).firstMatch.exists,
+            "The Lock Screen clock does not show 9:41"
+        )
+        XCTAssertFalse(notification(in: springboard).exists, "A notification is on the Lock Screen")
+    }
+
+    /// The first press locks, the second one wakes the Lock Screen. XCTest has no public call for this button.
+    @MainActor
+    private func lockAndWake() {
         let lockButton = NSSelectorFromString("pressLockButton")
         XCUIDevice.shared.perform(lockButton)
         Thread.sleep(forTimeInterval: 2)
         XCUIDevice.shared.perform(lockButton)
+        Thread.sleep(forTimeInterval: 1)
+    }
 
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let listening = springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Listening'")).firstMatch
-        let isShown = listening.waitForExistence(timeout: 30)
-        // iOS asks once below the first Live Activity whether the app may show them.
-        let allow = springboard.buttons["Allow"]
-        if allow.exists { allow.tap() }
-        print("Lock Screen elements:\n\(springboard.debugDescription)")
-        XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
-        try save("3-lock-screen")
+    /// iOS itself sends one on a new Simulator. Its label starts with the app and how long ago it came.
+    @MainActor
+    private func notification(in springboard: XCUIApplication) -> XCUIElement {
+        springboard.buttons.matching(NSPredicate(format: "label CONTAINS ' ago, ' OR label CONTAINS 'now, '")).firstMatch
+    }
+
+    @MainActor
+    private func clearNotifications(in springboard: XCUIApplication) {
+        let notification = notification(in: springboard)
+        for _ in 0..<3 where notification.waitForExistence(timeout: 5) {
+            notification.swipeLeft()
+            let clear = springboard.buttons["Clear"]
+            if clear.waitForExistence(timeout: 5) { clear.tap() }
+        }
+    }
+
+    private func waitUntilNineFortyOne() throws {
+        while true {
+            let time = Calendar.current.dateComponents([.hour, .minute], from: Date())
+            let minutes = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+            if minutes == 9 * 60 + 41 { return }
+            guard (9 * 60 + 30..<9 * 60 + 41).contains(minutes) else {
+                XCTFail("Set the clock of the Mac to a few minutes before 9:41 first")
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
     }
 }
