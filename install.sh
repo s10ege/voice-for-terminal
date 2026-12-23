@@ -25,8 +25,6 @@ TMP_DIR=""
 TTY_INPUT=""
 # Set while an update may have to be undone; see begin_update.
 UPDATE_DIR=""
-UPDATE_COMMIT=""
-UPDATE_SOURCE_OUT=0
 # Kept as a literal ~ in compositor configs; the compositor's shell expands it.
 # shellcheck disable=SC2088
 NOTIFY_COMMAND='~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify'
@@ -34,13 +32,15 @@ KEYBIND_BEGIN='>>> voice-for-terminal Start-Dictation shortcut'
 KEYBIND_END='<<< voice-for-terminal Start-Dictation shortcut'
 
 cleanup() {
+  # A second Ctrl+C must not stop this halfway.
+  trap '' HUP INT TERM
+  undo_update
   if [[ -n "$TMP_CONFIG" && -e "$TMP_CONFIG" ]]; then
     rm -f "$TMP_CONFIG"
   fi
   if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
     rm -rf "$TMP_DIR"
   fi
-  undo_update
 }
 trap cleanup EXIT
 
@@ -59,10 +59,13 @@ die() {
 
 # The virtualenv runs the Receiver from the source in the install directory, so new source
 # without its new packages would not start. From here until finish_update, a run that ends for
-# any reason puts back the source and the virtualenv it replaced. What it moves out of the way
-# waits in .previous-version.
+# any reason puts back the source and the virtualenv from before. All it needs for that is in
+# .previous-version, so after a run that was killed the next one does it first.
 begin_update() {
-  rm -rf "$1/.previous-version"
+  UPDATE_DIR="$1"
+  undo_update
+  trap - HUP INT TERM
+  rm -rf "$1/.finished-update"
   UPDATE_DIR="$1"
 }
 
@@ -70,33 +73,40 @@ finish_update() {
   local dir="$UPDATE_DIR"
 
   UPDATE_DIR=""
-  if [[ -n "$dir" ]]; then
-    rm -rf "$dir/.previous-version"
+  if [[ -n "$dir" && -d "$dir/.previous-version" ]]; then
+    # Renamed first, so a half-deleted copy is never put back.
+    mv "$dir/.previous-version" "$dir/.finished-update"
+    rm -rf "$dir/.finished-update"
   fi
 }
 
 undo_update() {
   local dir="$UPDATE_DIR"
   local previous="$UPDATE_DIR/.previous-version"
-  local put_back=0
+  local old_commit="" new_commit="" put_back=0
 
-  [[ -n "$dir" ]] || return 0
   UPDATE_DIR=""
-  # A second Ctrl+C must not stop this halfway.
-  trap '' HUP INT TERM
+  [[ -n "$dir" && -d "$previous" ]] || return 0
 
-  if [[ -n "$UPDATE_COMMIT" && "$(git -C "$dir" rev-parse HEAD </dev/null)" != "$UPDATE_COMMIT" ]]; then
-    # --keep leaves the user's own changes in the checkout alone.
-    if git -C "$dir" reset --quiet --keep "$UPDATE_COMMIT" </dev/null; then
+  if [[ -f "$previous/new-commit" ]]; then
+    old_commit="$(cat "$previous/old-commit")"
+    new_commit="$(cat "$previous/new-commit")"
+  fi
+  if [[ "$old_commit" != "$new_commit" && "$(git -C "$dir" rev-parse HEAD </dev/null)" == "$new_commit" ]]; then
+    # Goes back the way git goes forward: what the user changed or staged stays as it is.
+    git -C "$dir" update-index -q --refresh </dev/null >/dev/null || true
+    if without_interrupts git -C "$dir" read-tree -m -u HEAD "$old_commit" \
+      && git -C "$dir" update-ref -m "install.sh: undo update" HEAD "$old_commit" </dev/null; then
       put_back=1
     else
-      warn "The update did not finish, and the version from before could not be put back. Run: git -C $dir reset --keep $UPDATE_COMMIT"
+      warn "The update did not finish, and the version from before could not be put back. Run: git -C $dir reset --keep $old_commit"
     fi
   fi
   if [[ -d "$previous/source" && -n "$(ls -A "$previous/source")" ]]; then
-    if [[ "$UPDATE_SOURCE_OUT" -eq 1 ]]; then
-      mkdir "$previous/unfinished"
+    if [[ -e "$previous/source-is-out" ]]; then
+      mkdir -p "$previous/unfinished"
       move_source "$dir" "$previous/unfinished"
+      rm -f "$previous/source-is-out"
     fi
     move_source "$previous/source" "$dir"
     put_back=1
@@ -111,6 +121,23 @@ undo_update() {
   fi
 }
 
+# Runs a short command that Ctrl+C or a closed terminal must not stop halfway. Git handles
+# those signals itself, so it gets a process group of its own, which they do not reach.
+without_interrupts() {
+  local result=0
+
+  trap '' HUP INT TERM
+  set -m
+  "$@" </dev/null &
+  wait "$!" || result=$?
+  set +m
+  # Inside undo_update the run is ending anyway, and it has to finish first.
+  if [[ -n "$UPDATE_DIR" ]]; then
+    trap - HUP INT TERM
+  fi
+  return "$result"
+}
+
 # Moves a virtualenv that has to be made anew out of the way.
 set_aside_venv() {
   local install_dir="$1"
@@ -119,6 +146,24 @@ set_aside_venv() {
     mkdir -p "$install_dir/.previous-version"
     mv "$install_dir/.venv" "$install_dir/.previous-version/.venv"
   fi
+}
+
+# Keeps a copy of a working virtualenv, because installing packages changes it in place.
+# Links (Linux) and clones (macOS) make that quick and need almost no space.
+copy_venv() {
+  local venv_dir="$1/.venv"
+  local previous="$1/.previous-version"
+  local quick=-al
+
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    quick=-Rpc
+  fi
+  mkdir -p "$previous"
+  if ! cp "$quick" "$venv_dir" "$previous/venv-copy" 2>/dev/null; then
+    rm -rf "$previous/venv-copy"
+    cp -Rp "$venv_dir" "$previous/venv-copy"
+  fi
+  mv "$previous/venv-copy" "$previous/.venv"
 }
 
 usage() {
@@ -171,8 +216,15 @@ work_from_home_folder() {
   if [[ -z "${HOME:-}" ]]; then
     die "HOME is not set."
   fi
-  for name in HOME TMPDIR HF_HOME HF_HUB_CACHE; do
+  for name in HOME TMPDIR HF_HOME HF_HUB_CACHE UV_CACHE_DIR PIP_CACHE_DIR; do
     if [[ -n "${!name:-}" && "${!name}" != [/~]* ]]; then
+      export "$name=$PWD/${!name}"
+    fi
+  done
+  # These can also hold something other than a path, such as a URL.
+  for name in UV_CONFIG_FILE UV_FIND_LINKS PIP_CONFIG_FILE PIP_FIND_LINKS PIP_CERT \
+    SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE GIT_SSL_CAINFO; do
+    if [[ -n "${!name:-}" && "${!name}" != /* && -e "${!name}" ]]; then
       export "$name=$PWD/${!name}"
     fi
   done
@@ -246,10 +298,11 @@ grant_tailscale_operator() {
       ;;
   esac
 
-  if ( exec </dev/null; sudo -n true >/dev/null 2>&1 ); then
-    ( exec </dev/null; sudo tailscale set --operator="$current_user" )
-  elif ( : </dev/tty ) 2>/dev/null; then
-    ( exec </dev/null; sudo tailscale set --operator="$current_user" )
+  if ( exec </dev/null; sudo -n true >/dev/null 2>&1 ) || ( : </dev/tty ) 2>/dev/null; then
+    if ! ( exec </dev/null; sudo tailscale set --operator="$current_user" ); then
+      warn "That did not work. Run it yourself: sudo tailscale set --operator=$current_user"
+      return 1
+    fi
   else
     warn "Cannot prompt for a sudo password in a non-interactive shell."
     warn "Run: sudo tailscale set --operator=$current_user"
@@ -347,8 +400,12 @@ sync_repository() {
   if [[ -d "$install_dir/.git" ]]; then
     info "Upgrading existing /voice for terminal checkout in $install_dir..."
     begin_update "$install_dir"
-    UPDATE_COMMIT="$(git -C "$install_dir" rev-parse --verify --quiet HEAD </dev/null || true)"
-    if ! git -C "$install_dir" pull --ff-only </dev/null; then
+    git -C "$install_dir" fetch </dev/null \
+      || die "Could not download the update for $install_dir. Check your connection and re-run."
+    mkdir "$install_dir/.previous-version"
+    git -C "$install_dir" rev-parse HEAD </dev/null >"$install_dir/.previous-version/old-commit"
+    if ! git -C "$install_dir" rev-parse '@{upstream}' </dev/null >"$install_dir/.previous-version/new-commit" \
+      || ! without_interrupts git -C "$install_dir" -c merge.autoStash=false merge --ff-only '@{upstream}'; then
       die "Could not fast-forward $install_dir. Commit, stash, or remove local changes there and re-run."
     fi
     return 0
@@ -391,6 +448,8 @@ install_python_package() {
         die "Failed to create virtualenv with python3 -m venv. Install your distro's python3-venv package or install uv (https://docs.astral.sh/uv/)."
       fi
     fi
+  else
+    copy_venv "$install_dir"
   fi
 
   if has_nvidia_driver; then
@@ -868,7 +927,7 @@ require_macos_install_dir() {
   fi
 }
 
-# Moves every source entry, which is all but .venv, runtime and .previous-version.
+# Moves every source entry, which is all but .venv, runtime and what an update keeps.
 move_source() {
   local from="$1"
   local to="$2"
@@ -877,7 +936,7 @@ move_source() {
   for entry in "$from"/* "$from"/.[!.]*; do
     [[ -e "$entry" ]] || continue
     case "${entry##*/}" in
-      .venv|runtime|.previous-version) continue ;;
+      .venv|runtime|.previous-version|.finished-update) continue ;;
     esac
     mv "$entry" "$to/"
   done
@@ -907,7 +966,7 @@ sync_source_archive() {
   begin_update "$install_dir"
   mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
   move_source "$install_dir" "$install_dir/.previous-version/source"
-  UPDATE_SOURCE_OUT=1
+  touch "$install_dir/.previous-version/source-is-out"
   move_source "$TMP_DIR/source" "$install_dir"
 }
 
@@ -947,6 +1006,7 @@ install_python_package_macos() {
   if [[ -x "$venv_python" ]] \
     && "$venv_python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' </dev/null >/dev/null 2>&1; then
     info "Keeping the private Python 3.12 runtime in $venv_dir."
+    copy_venv "$install_dir"
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
     set_aside_venv "$install_dir"
@@ -1512,6 +1572,18 @@ print_uninstall_commands() {
   printf 'Full removal: bash %s/install.sh --uninstall --purge   (removes those too)\n' "$install_dir"
 }
 
+# Prints the full path a link points to, also when the link itself is relative.
+link_target() {
+  local target
+
+  target="$(readlink "$1")"
+  (
+    cd -P "$(dirname "$1")"
+    cd -P "$(dirname "$target")"
+    printf '%s/%s\n' "${PWD%/}" "$(basename "$target")"
+  )
+}
+
 # Removes the directory when the first argument is 1, otherwise reports that it was kept.
 # Nothing behind a link is deleted, so the message names what a link pointed to.
 remove_or_keep_dir() {
@@ -1521,6 +1593,10 @@ remove_or_keep_dir() {
   local target entry linked=""
 
   if [[ ! -e "$dir" ]]; then
+    if [[ "$remove" -eq 1 && -L "$dir" ]]; then
+      rm -f "$dir"
+      info "Removed the link $dir. The folder it pointed to is not there."
+    fi
     return 0
   fi
   if [[ "$remove" -eq 1 && -L "$dir" ]]; then
@@ -1530,7 +1606,7 @@ remove_or_keep_dir() {
   elif [[ "$remove" -eq 1 ]]; then
     for entry in "$dir"/* "$dir"/.[!.]*; do
       if [[ -L "$entry" && -e "$entry" ]]; then
-        linked+="$entry was a link. What it points to was kept: $(readlink "$entry")"$'\n'
+        linked+="$entry was a link. What it points to was kept: $(link_target "$entry")"$'\n'
       fi
     done
     rm -rf "$dir"

@@ -248,3 +248,14 @@ def test_question_without_a_terminal_has_no_answer() -> None:
         timeout=30,
     )
     assert result.stdout == "None\n", result.stderr
+
+
+def test_reason_is_written_out_before_the_question(ufw_plan: firewall.FirewallPlan) -> None:
+    written = io.BytesIO()
+    out = io.TextIOWrapper(io.BufferedWriter(written), encoding="utf-8")
+
+    def ask(_question: str) -> bool:
+        assert b"ufw firewall is active" in written.getvalue()
+        return False
+
+    firewall.open_port(ufw_plan, out=out, ask=ask)

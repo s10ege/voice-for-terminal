@@ -163,6 +163,8 @@ def open_port(
             f"({', '.join(LAN_RANGES)}). This needs sudo.",
             file=out,
         )
+        # The question goes straight to the terminal, so the reason must not wait in a buffer.
+        out.flush()
         answer = ask("Open the port now with sudo?")
         if answer:
             runner = run_root or _run_sudo

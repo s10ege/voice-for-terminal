@@ -646,6 +646,7 @@ def test_macos_update_that_stops_before_its_packages_are_in_puts_the_old_version
     (h.install_dir / "laptop" / "old_module.py").write_text("old\n", encoding="utf-8")
     h.make_archive(version="2", extra="new_module.py")
     before = _source_tree(h)
+    (h.install_dir / ".venv" / "old-package").touch()
     h.package_step.write_text(ending, encoding="utf-8")
     h.log_file.unlink()
 
@@ -656,6 +657,7 @@ def test_macos_update_that_stops_before_its_packages_are_in_puts_the_old_version
     assert not (h.install_dir / ".previous-version").exists()
     assert "The update did not finish, so the version from before was put back." in res.stderr
     assert not any(c.startswith("launchctl bootout") for c in h.calls())
+    assert (h.install_dir / ".venv" / "old-package").exists()
 
     h.package_step.unlink()
     again = h.run()
@@ -700,6 +702,48 @@ fi
         assert "was put back" in res.stderr
     assert (h.install_dir / ".venv" / "bin" / "python").is_file()
     assert not (h.install_dir / ".previous-version").exists()
+
+
+def test_macos_update_after_a_killed_one_still_knows_the_version_from_before(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    before = _source_tree(h)
+    (h.install_dir / ".venv" / "old-package").touch()
+    h.make_archive(version="2", extra="new_module.py")
+    h.package_step.write_text("kill", encoding="utf-8")
+    assert h.run().returncode != 0
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert _source_tree(h) == before
+    assert (h.install_dir / ".venv" / "old-package").exists()
+
+
+def test_macos_second_interrupt_does_not_stop_putting_the_old_version_back(tmp_path: Path) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    before = _source_tree(h)
+    h.make_archive(version="2", extra="new_module.py")
+    h.package_step.write_text("interrupt", encoding="utf-8")
+    real_rm = shutil.which("rm")
+    h.remove_bin("rm")
+    _write_exec(
+        h.bin_dir / "rm",
+        f'''#!/usr/bin/env bash
+if [[ "$*" == *voice-for-terminal-src.* ]]; then
+  kill -INT 0
+  sleep 1
+fi
+exec "{real_rm}" "$@"
+''',
+    )
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert _source_tree(h) == before
 
 
 def _source_tree(h: MacHarness) -> dict[str, str]:
@@ -965,7 +1009,7 @@ def test_purge_names_linked_files_inside_the_config_folder(
     real_file = h.home / "dotfiles" / "config.toml"
     real_file.parent.mkdir()
     (config_dir / "config.toml").rename(real_file)
-    (config_dir / "config.toml").symlink_to(real_file)
+    (config_dir / "config.toml").symlink_to(Path("..") / ".." / "dotfiles" / "config.toml")
 
     res = _uninstall(h, "--purge")
 
@@ -973,6 +1017,19 @@ def test_purge_names_linked_files_inside_the_config_folder(
     assert not config_dir.exists()
     assert load_config(real_file).token
     assert f"{config_dir / 'config.toml'} was a link. What it points to was kept: {real_file}" in res.stdout + res.stderr
+
+
+def test_purge_removes_a_link_whose_folder_is_gone(tmp_path: Path) -> None:
+    h = _linux(tmp_path)
+    config_dir = h.home / ".config" / "voice-for-terminal"
+    config_dir.parent.mkdir()
+    config_dir.symlink_to(tmp_path / "gone")
+
+    res = _uninstall(h, "--purge")
+
+    assert res.returncode == 0, res.stderr
+    assert not config_dir.is_symlink()
+    assert f"Removed the link {config_dir}. The folder it pointed to is not there." in res.stdout
 
 
 @pytest.mark.parametrize("flavor", ["macos", "linux"])

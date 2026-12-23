@@ -30,6 +30,7 @@ INSTALL_SCRIPT = REPO_ROOT / "install.sh"
 # Real host coreutils safe to expose inside the isolated test PATH.
 CORE_BINARIES = (
     "awk",
+    "basename",
     "bash",
     "cat",
     "chmod",
@@ -243,11 +244,17 @@ esac
 
     @property
     def package_step(self) -> Path:
-        """Write "fail" or "interrupt" here to end the next package install that way."""
+        """Write "fail", "interrupt" or "kill" here to end the next package install that way.
+
+        Like a real one that ends halfway, it has by then removed a package that was there.
+        """
         return self.state_dir / "package-step"
 
     def package_step_stub(self) -> str:
-        return f"""case "$(cat "{self.package_step}" 2>/dev/null)" in
+        package = self.home / ".local" / "share" / "voice-for-terminal" / ".venv" / "old-package"
+        return f"""[[ ! -e "{self.package_step}" ]] || rm -f "{package}"
+case "$(cat "{self.package_step}" 2>/dev/null)" in
+  kill) kill -KILL 0 ;;
   fail) echo "error: Failed to fetch the package index" >&2; exit 1 ;;
   interrupt) kill -INT 0; sleep 5; exit 1 ;;  # what Ctrl+C does: every process of the run gets it
 esac"""
@@ -1013,6 +1020,18 @@ def test_tailscale_operator_permission_is_not_granted_without_a_yes(
     assert "/voice for terminal laptop receiver is ready." in res.stdout
 
 
+def test_tailscale_command_is_printed_when_sudo_fails_after_a_yes(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="needs-operator")
+    _write_exec(h.bin_dir / "sudo", '#!/usr/bin/env bash\n[[ "$*" == "-n true" ]]\n')
+
+    res = h.run_with_terminal("\ny\n")
+
+    assert res.returncode == 0, res.stderr
+    assert "That did not work. Run it yourself: sudo tailscale set --operator=testuser" in res.stderr
+    assert "Tailscale is set up too" not in res.stdout
+
+
 def test_tailscale_that_already_may_serve_asks_nothing(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
 
@@ -1567,6 +1586,77 @@ def _head(checkout: Path) -> str:
     ).stdout.strip()
 
 
+def _changes(checkout: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(checkout), "status", "--porcelain"], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def test_update_after_a_killed_one_still_knows_the_version_from_before(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    (install_dir / ".venv" / "old-package").touch()
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+    h.package_step.write_text("kill", encoding="utf-8")
+    assert h.run().returncode != 0
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "1\n"
+    assert (install_dir / ".venv" / "old-package").exists()
+    h.package_step.unlink()
+    assert h.run().returncode == 0
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+
+
+def test_update_interrupted_while_git_writes_files_leaves_no_mix(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    (h.origin / ".gitattributes").write_text("VERSION filter=slow\n", encoding="utf-8")
+    h.commit_to_origin("attributes")
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    # Ctrl+C reaches the processes in the installer's own group while git writes the new files.
+    slow = _write_exec(
+        h.state_dir / "slow",
+        f'#!/usr/bin/env bash\nkill -INT -- "-$(cat "{h.state_dir}/group")"\nsleep 1\ncat\n',
+    )
+    subprocess.run(["git", "-C", str(install_dir), "config", "filter.slow.smudge", str(slow)], check=True)
+    early_check = (h.bin_dir / "systemctl").read_text(encoding="utf-8")
+    # The installer is its group's leader and the parent of this early check.
+    _write_exec(
+        h.bin_dir / "systemctl",
+        early_check.replace("#!/usr/bin/env bash\n", f'#!/usr/bin/env bash\necho "$PPID" > "{h.state_dir}/group"\n', 1),
+    )
+    for name in "abc":
+        (h.origin / name).write_text("new\n", encoding="utf-8")
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+
+    h.run()
+
+    assert _changes(install_dir) == "?? .venv/\n"
+
+
+def test_update_with_autostash_does_not_mix_in_conflicting_changes(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    subprocess.run(["git", "-C", str(install_dir), "config", "merge.autoStash", "true"], check=True)
+    (install_dir / "VERSION").write_text("mine\n", encoding="utf-8")
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "Could not fast-forward" in res.stderr
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "mine\n"
+
+
 @pytest.mark.parametrize("uv", [True, False])
 @pytest.mark.parametrize("ending", ["fail", "interrupt"])
 def test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
@@ -1583,6 +1673,8 @@ def test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
     (install_dir / "staged.txt").write_text("mine\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(install_dir), "add", "staged.txt"], check=True)
     (install_dir / "own.txt").write_text("mine\n", encoding="utf-8")
+    changes = _changes(install_dir)
+    (install_dir / ".venv" / "old-package").touch()
     (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
     (h.origin / "laptop" / "new_module.py").write_text("import something_new\n", encoding="utf-8")
     h.commit_to_origin("v2")
@@ -1598,6 +1690,8 @@ def test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
     assert example.read_text(encoding="utf-8").endswith("# my note\n")
     assert (install_dir / "staged.txt").read_text(encoding="utf-8") == "mine\n"
     assert (install_dir / "own.txt").read_text(encoding="utf-8") == "mine\n"
+    assert _changes(install_dir) == changes
+    assert (install_dir / ".venv" / "old-package").exists()
     assert not (install_dir / ".previous-version").exists()
     assert "The update did not finish, so the version from before was put back." in res.stderr
     # The Receiver that still runs is left alone.
@@ -1782,6 +1876,22 @@ def test_relative_home_is_read_from_the_folder_the_installer_starts_in(tmp_path:
     assert res.returncode == 0, res.stderr
     assert (h.home / ".config" / "voice-for-terminal" / "config.toml").is_file()
     assert not (h.home / "home").exists()
+
+
+def test_relative_package_folder_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    (tmp_path / "wheels").mkdir()
+    seen = h.state_dir / "seen-wheels"
+    uv = h.bin_dir / "uv"
+    uv.write_text(
+        uv.read_text(encoding="utf-8").replace("set -euo pipefail\n", f'printf "%s" "$UV_FIND_LINKS" > "{seen}"\n', 1),
+        encoding="utf-8",
+    )
+
+    res = h.run(cwd=tmp_path, extra_env={"UV_FIND_LINKS": "wheels"})
+
+    assert res.returncode == 0, res.stderr
+    assert seen.read_text(encoding="utf-8") == str(tmp_path / "wheels")
 
 
 def test_relative_model_cache_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:

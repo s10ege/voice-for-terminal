@@ -94,7 +94,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## A failed update stopped the Receiver at its next start
 - Went wrong: after an update that could not download its packages, the next start failed with "No module named 'tornado'".
 - Cause: `install.sh` put the new source in place before its packages, and the virtualenv runs the Receiver straight from that source (an editable install).
-- Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). Until the packages are in, a run that ends for any reason, also with Ctrl+C, puts the old source and the old virtualenv back.
+- Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). Until the packages are in, a run that ends for any reason, also with Ctrl+C, puts the old source and the old virtualenv back; after a killed run the next one does that first.
 - Stops it: `begin_update`, `undo_update` and `finish_update` in `install.sh`; tests `test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back` and `test_macos_update_interrupted_while_it_swaps_the_source_puts_the_old_version_back`.
 
 ## A proxy hid the Receiver on the same computer
@@ -104,7 +104,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `receiver_answers` in `install.sh`; test `test_real_curl_against_local_health_endpoint`, which also runs with a proxy set.
 
 ## The Linux and macOS installer works the same from any folder
-- What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths the user passes still count from the folder they are in.
+- What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths in the variables it knows (its own, and the usual ones of `uv`, `pip` and certificates) still count from the folder they are in.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `work_from_home_folder` in `install.sh`; tests `test_install_and_uninstall_work_the_same_from_any_folder`, `test_install_works_the_same_from_any_folder` and `test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in`.
 
