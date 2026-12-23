@@ -21,7 +21,7 @@ from typing import Callable
 import faster_whisper
 import pytest
 
-from voice_for_terminal import server as server_module
+from voice_for_terminal import server as server_module, transcribe
 from voice_for_terminal.paste import PasteError, paste_text
 from voice_for_terminal.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
@@ -106,7 +106,9 @@ def test_health_requires_no_auth() -> None:
         assert payload == {"ok": True}
 
 
-def test_request_log_lines_hold_the_method_status_and_a_short_path(caplog: pytest.LogCaptureFixture) -> None:
+def test_request_log_lines_hold_the_method_status_and_a_short_path(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     caplog.set_level(logging.INFO)
     long = "x" * 60_000
     with running_server() as (addr, _stub, _pasted):
@@ -126,12 +128,27 @@ def test_request_log_lines_hold_the_method_status_and_a_short_path(caplog: pytes
         with socket.create_connection(addr, timeout=5) as conn:
             conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer se\x01cret\r\n\r\n")
             assert conn.recv(4096).startswith(b"HTTP/1.1 400")
+        for header in (b"Content-Length", b"Transfer-Encoding"):
+            with socket.create_connection(addr, timeout=5) as conn:
+                conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n" + header + b": se\xffcret\r\n\r\n")
+                assert conn.recv(4096).startswith(b"HTTP/1.1 400")
+
+        def failing_get(_handler: object) -> None:
+            raise RuntimeError("stub failure")
+
+        monkeypatch.setattr(server_module.VoiceForTerminalHandler, "get", failing_get)
+        with socket.create_connection(addr, timeout=5) as conn:
+            conn.sendall(b"GET /\xff?name=secret HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert conn.recv(4096).startswith(b"HTTP/1.1 500")
 
     lines = [record.getMessage() for record in caplog.records if record.name != "asyncio"]
     assert lines[:4] == ["200 GET /health", "200 GET /health", "404 GET /" + "x" * 99, "401 POST /dictate"]
     assert lines[4:6] == ["404 GET /\\x9b\\xff", "405 xxxxxxxxxxxxxxxx /health"]
     assert lines[6:] == ["Malformed HTTP message from 127.0.0.1: Invalid Host header",
-                         "Malformed HTTP message from 127.0.0.1: Invalid header value"]
+                         "Malformed HTTP message from 127.0.0.1: Invalid header value",
+                         "Malformed HTTP message from 127.0.0.1: Only integer Content-Length is allowed",
+                         "Malformed HTTP message from 127.0.0.1: Unsupported Transfer-Encoding",
+                         "Uncaught exception GET /\\xff", "500 GET /\\xff"]
     assert max(map(len, lines)) <= 300
 
 
@@ -385,16 +402,17 @@ def test_dictate_returns_400_on_undecodable_audio() -> None:
         assert pasted == []
 
 
-def test_dictate_says_when_a_clip_is_too_long() -> None:
+def test_dictate_says_when_a_clip_is_too_long(monkeypatch: pytest.MonkeyPatch) -> None:
     from test_transcribe import _encode_silence
 
-    long_clip = _encode_silence("wav", "pcm_s16le", 400, sample_rate=1000)
+    monkeypatch.setattr(transcribe, "MAX_CLIP_SECONDS", 10.0)
+    long_clip = _encode_silence("wav", "pcm_s16le", 20)
     transcriber = WhisperTranscriber("no-model-is-loaded", device="cpu")
     with running_server(transcribe_fn=transcriber.transcribe) as (addr, _stub, pasted):
         status, payload = _request(
             addr, "POST", "/dictate", body=long_clip, headers={"Authorization": "Bearer test-secret"}
         )
-    assert (status, payload) == (400, {"error": "audio is longer than 5 minutes"})
+    assert (status, payload) == (400, {"error": "audio is longer than 30 minutes"})
     assert pasted == []
 
 

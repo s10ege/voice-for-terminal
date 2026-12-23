@@ -101,11 +101,13 @@ def _log_request(handler: RequestHandler) -> None:
 
 
 def _shorten(record: logging.LogRecord) -> bool:
-    """Keep Tornado's reason for refusing a request, not the part of the request it quotes after that."""
+    """Keep Tornado's reason in plain ASCII, without the header values and queries it puts after that."""
     message = record.getMessage()
+    end = r"[?\n]"
     if message.startswith("Malformed HTTP"):
-        message = re.split("['\"]", message, maxsplit=1)[0].rstrip(": ")
-    record.msg, record.args = message[:200], None
+        end += r"|['\"]|(?<=Only integer Content-Length is allowed)|(?<=Unsupported Transfer-Encoding)"
+    message = re.split(end, message, maxsplit=1)[0].rstrip(": ")
+    record.msg, record.args = message.encode("ascii", "backslashreplace").decode("ascii")[:200], None
     return True
 
 
