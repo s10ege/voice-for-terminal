@@ -84,6 +84,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80), [#105](https://github.com/s10ege/voice-for-terminal/issues/105).
 - Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`, `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released`, `test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released`, `test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline`, `test_one_address_leaves_connections_for_others`).
 
+## A client that reads nothing is no clock for when the Receiver closes
+- What it does now: the test for unread replies times the close in the Receiver, and expects the client to see the end only once it reads.
+- Why this way: when a client that reads nothing hears of a close is up to its system.
+- Stops it: `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released` in `laptop/tests/test_lan_server.py`.
+
 ## Size of the Receiver's log
 - What it does now: each request is one short log line with its status, method and the start of its path, messages from Tornado are plain ASCII, are cut at 200 characters and leave out header values and queries, and on Windows and macOS the log file starts over at `MAX_LOG_BYTES` while the Receiver runs, with one older part beside it.
 - Why it is done this way: launchd and the Windows logon task hand the Receiver an open file, so the file is emptied in place; replacing it would leave the Receiver writing to the old one.
