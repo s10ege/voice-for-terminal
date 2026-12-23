@@ -39,17 +39,20 @@ final class LiveActivityUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let stopButton = springboard.buttons["Stop and send"].firstMatch
+        let activityTitle = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Recording")).firstMatch
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
         top.press(forDuration: 1.5)
-        _ = stopButton.waitForExistence(timeout: 5)
+        _ = activityTitle.waitForExistence(timeout: 5)
         attachScreenshot("live-activity-dynamic-island")
         XCUIDevice.shared.press(.home)
 
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
             .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
-        let isShown = stopButton.waitForExistence(timeout: 15)
+        let isShown = activityTitle.waitForExistence(timeout: 15)
         attachScreenshot("live-activity-lock-screen")
         try XCTSkipUnless(isShown, "This Simulator does not show the Live Activity in Notification Center")
+        XCTAssertTrue(stopButton.exists, "The Live Activity has no Stop button")
         XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
         stopButton.tap()
 

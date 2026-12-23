@@ -40,6 +40,7 @@ struct DictationLiveActivity: Widget {
                             StopButton()
                         }
                     }
+                    .dynamicTypeSize(...(state.showsStopButton ? DynamicTypeSize.xxxLarge : .accessibility5))
                 }
             } compactLeading: {
                 Image(systemName: iconName(for: state.phase))
