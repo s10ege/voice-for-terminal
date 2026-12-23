@@ -1117,6 +1117,83 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
     }
 
+    @MainActor
+    func testPressDuringSendAndSendAgainExplainsWhyRecordingCannotStart() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        try await coordinator.startRecording()
+        for attempt in 1...2 {
+            let gate = UploadGate()
+            fixture.transport.setDefaultHandler { _ in
+                await gate.wait()
+                throw URLError(.notConnectedToInternet)
+            }
+            let upload = Task { @MainActor in
+                if attempt == 1 {
+                    await coordinator.stopAndUpload()
+                } else if let clip = coordinator.unsentClips.first {
+                    await coordinator.retryUnsentClip(clip)
+                }
+            }
+            await waitUntil { coordinator.isUploading }
+            do {
+                try await coordinator.toggleDictation()
+                XCTFail("Expected a reason for the ignored press")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, "Still sending the last Clip. Press again when it is done.")
+                XCTAssertTrue(error is any CustomLocalizedStringResourceConvertible)
+            }
+            gate.open()
+            await upload.value
+            XCTAssertEqual(fixture.recorder.startCount, 1)
+            XCTAssertEqual(fixture.transport.requestCount, attempt)
+        }
+    }
+
+    @MainActor
+    func testUnpairedPressExplainsFailureInAppAndOnLockScreen() async {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.settingsStore.baseURLString = ""
+        do {
+            try await fixture.coordinator.toggleDictation()
+            XCTFail("Expected a Pairing error")
+        } catch {
+            XCTAssertTrue(error is any CustomLocalizedStringResourceConvertible)
+            XCTAssertEqual(fixture.liveActivity.lastFailedMessage, error.localizedDescription)
+            XCTAssertEqual(fixture.coordinator.dictationErrorMessage, DictationCoordinator.inAppNotConfiguredMessage)
+        }
+        XCTAssertEqual(fixture.recorder.startCount, 0)
+    }
+
+    @MainActor
+    func testBusyMicrophoneExplainsHowToTryAgain() async {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.recorder.startError = NSError(
+            domain: NSOSStatusErrorDomain,
+            code: Int(AVAudioSession.ErrorCode.insufficientPriority.rawValue)
+        )
+        let message = "Another app or a call is using the microphone. Try again afterwards."
+        do {
+            try await fixture.coordinator.toggleDictation()
+            XCTFail("Expected a busy microphone")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, message)
+            XCTAssertEqual(fixture.liveActivity.lastFailedMessage, message)
+            XCTAssertEqual(fixture.coordinator.dictationErrorMessage, message)
+        }
+    }
+
+    @MainActor
+    func testMediaServicesResetSendsThePartialClipOnce() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        try await fixture.coordinator.startRecording()
+        fixture.notificationCenter.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        await waitUntil { fixture.liveActivity.finishSentCount == 1 }
+        XCTAssertFalse(fixture.coordinator.isRecording)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Interrupted, sent what was recorded. hello world")
+    }
+
     // MARK: - Idle timer & recording lifecycle
 
     @MainActor
@@ -1195,6 +1272,7 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.recorder.cancelCount, 1)
         XCTAssertEqual(fixture.transport.requestCount, 0)
         XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "No speech detected.")
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "No speech detected.")
     }
 
     @MainActor
@@ -1295,6 +1373,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         XCTAssertFalse(fixture.coordinator.isRecording)
         XCTAssertFalse(fixture.idleTimer.isIdleTimerDisabled)
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Interrupted, sent what was recorded. hello world")
         XCTAssertEqual(fixture.transport.requestCount, 1)
     }
 

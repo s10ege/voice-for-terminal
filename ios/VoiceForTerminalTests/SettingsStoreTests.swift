@@ -107,6 +107,22 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.isConfigured)
     }
 
+    func testOnlyChangingTheTokenForgetsTheSameWiFiReceiver() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        let original = UUID().uuidString
+        try store.saveToken(original)
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        store.baseURLString = "https://example-host"
+        XCTAssertNotNil(store.receiverEndpoints.local)
+        try store.saveToken(" \(original) ")
+        XCTAssertNotNil(store.receiverEndpoints.local)
+        try store.saveToken(UUID().uuidString)
+        XCTAssertNil(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).receiverEndpoints.local)
+        XCTAssertNotNil(store.receiverEndpoints.tailscaleURL)
+    }
+
     func testUnsentClipsSurviveDataContainerMove() {
         let oldRecordings = URL(fileURLWithPath: "/containers/OLD-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)
         let newRecordings = URL(fileURLWithPath: "/containers/NEW-UUID/Library/Application Support/VoiceForTerminal/Recordings", isDirectory: true)

@@ -480,7 +480,7 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertEqual(liveActivity.uploadingCount, 1)
         XCTAssertEqual(
             liveActivity.failedMessages,
-            [DictationClientError.transcriptionFailed.localizedDescription]
+            ["Not sent. Open the app to send again."]
         )
     }
 
