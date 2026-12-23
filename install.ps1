@@ -36,6 +36,9 @@ param(
     $VenvDir = Join-Path $AppDir 'venv'
     $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
     $PairExe = Join-Path $VenvDir 'Scripts\voice-for-terminal-pair.exe'
+    $BinDir = Join-Path $AppDir 'bin'  # On the PATH of the account, so it holds only voice-qr.
+    $QrCommand = Join-Path $BinDir 'voice-qr.cmd'
+    $EnvironmentKey = 'Environment'  # Where Windows keeps the PATH of the account, under HKEY_CURRENT_USER.
     $UnfinishedMark = Join-Path $AppDir 'packages-unfinished'  # There while the environment may be half made.
 
     function Write-Info([string]$Message) {
@@ -58,8 +61,8 @@ Uninstall:
   & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge
 
 Options:
-  -Uninstall         Remove the Receiver: its logon task, private Python, all installed packages and
-                     its Tailscale Serve route when that still points at this Receiver.
+  -Uninstall         Remove the Receiver: its logon task, private Python, all installed packages, the
+                     voice-qr command and its Tailscale Serve route when that still points at this Receiver.
                      Keeps the config, certificate and bearer token, so a reinstall needs no new
                      Pairing. Also keeps the downloaded speech models, the logs and the
                      Receiver's Windows Firewall rules.
@@ -499,6 +502,84 @@ print(json.dumps({
         }
     }
 
+    # The PATH of this account as Windows stores it, with variables such as %USERPROFILE% left as they are.
+    function Get-UserPath {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($EnvironmentKey)
+        "$($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))" -split ';'
+    }
+
+    # One line, shown to the user or run as is. It keeps the rest of the PATH and its type as they are.
+    # Removing a variable that is not there changes nothing, but tells Windows to use the new PATH. PowerShell
+    # passes $null as empty text, which would make an empty variable in newer versions.
+    function Get-PathAddCommand {
+        $folder = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($BinDir)
+        return "`$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('$EnvironmentKey'); " +
+        "`$old = `"`$(`$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))`"; " +
+        "`$kind = if (`$key.GetValueNames() -contains 'Path') { `$key.GetValueKind('Path') } else { 'ExpandString' }; " +
+        "if ((`$old -split ';') -notcontains '$folder') { " +
+        "`$key.SetValue('Path', ((@(`$old, '$folder') -ne '') -join ';'), `$kind) }; " +
+        "[Environment]::SetEnvironmentVariable('voice-qr', [NullString]::Value, 'User')"
+    }
+
+    # Makes voice-qr, which shows the Pairing QR code again, and offers to put it on the PATH of this account.
+    # A .cmd file works in PowerShell and in cmd, whatever the execution policy is.
+    # Returns what to type for the code: voice-qr, or the long command. Never fatal.
+    function Install-PairCommand {
+        $long = "& '$PairExe'"
+        try {
+            $foreign = Get-Command voice-qr -All -ErrorAction SilentlyContinue |
+                Where-Object { $_.Source -ne $QrCommand } | Select-Object -First 1
+            if ($foreign) {
+                $name = if ($foreign.Source) { $foreign.Source } else { "The $($foreign.CommandType) voice-qr".ToLower() }
+                Write-Warn "$name is not from this installer, so it was left alone. To show the Pairing QR code again, run: $long"
+                return $long
+            }
+            $null = New-Item -ItemType Directory -Force -Path $BinDir
+            # The path starts at the file's own folder, so no character in the account name needs care.
+            Set-Content -LiteralPath $QrCommand -Encoding Ascii -Value '@"%~dp0..\venv\Scripts\voice-for-terminal-pair.exe" %*'
+            if (@(Get-UserPath) -contains $BinDir) {
+                return 'voice-qr'
+            }
+
+            Write-Host ''
+            Write-Info "The command voice-qr shows the Pairing QR code again. It is in $BinDir, where your terminal does not look yet."
+            $answer = 'n'
+            try {
+                $answer = Read-Host 'Add this folder to the PATH of your account? [Y/n]'
+            }
+            catch {
+                Write-Info 'There is no one to ask in this window, so the PATH was not changed.'
+            }
+            if ($answer -match '^\s*(y(es)?)?\s*$') {
+                $null = & ([scriptblock]::Create((Get-PathAddCommand)))
+                return 'voice-qr'
+            }
+            Write-Info 'To type voice-qr in any new terminal, run this line once in PowerShell:'
+            Write-Host ''
+            Write-Host "  $(Get-PathAddCommand)"
+            Write-Host ''
+        }
+        catch {
+            Write-Warn "Could not set up the command voice-qr: $($_.Exception.Message)"
+        }
+        return $long
+    }
+
+    # Takes only the folder of voice-qr out of the PATH of this account. Never fatal.
+    function Remove-PairCommandPath {
+        try {
+            $folders = @(Get-UserPath)
+            if ($folders -contains $BinDir) {
+                $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($EnvironmentKey)
+                $key.SetValue('Path', (($folders -ne $BinDir) -join ';'), $key.GetValueKind('Path'))
+                [Environment]::SetEnvironmentVariable('voice-qr', [NullString]::Value, 'User')
+            }
+        }
+        catch {
+            Write-Warn "Could not take $BinDir out of the PATH of your account: $($_.Exception.Message)"
+        }
+    }
+
     function Register-ReceiverTask {
         $user = Get-CurrentSid
         $action = New-ScheduledTaskAction -Execute (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $AppDir `
@@ -702,6 +783,7 @@ except PairError:
             if (-not $sameWifi) {
                 Show-FirewallPromptWarning
             }
+            $pairCommand = Install-PairCommand
 
             Register-ReceiverTask
             Assert-PortsFree @($facts.port, $facts.lan_port)
@@ -742,8 +824,9 @@ except PairError:
         Write-Host '/voice for terminal is ready. The Receiver starts by itself when you sign in to Windows.'
         Write-Host ''
         Write-Host "Config file : $ConfigFile"
-        Write-Host "Pair again  : & '$PairExe'"
-        Write-Host "Manual token: & '$PairExe' --show-token"
+        $note = if ($pairCommand -eq 'voice-qr' -and ($env:Path -split ';') -notcontains $BinDir) { '   (in a new terminal)' }
+        Write-Host "Pair again  : $pairCommand$note"
+        Write-Host "Manual token: $pairCommand --show-token"
         Write-Host "Log file    : $LogFile"
         Write-Host "Upgrade     : irm $ScriptUrl | iex"
         Write-Host "Uninstall   : & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall"
@@ -864,6 +947,7 @@ print(verdict)
         Stop-Receiver
         # Before the files: the check needs the private Python and the config.
         $routeLeft = Remove-TailscaleRoute
+        Remove-PairCommandPath
         Remove-Tree $AppDir
         if (-not $Purge) {
             Write-Info 'Removed the Receiver, its logon task and its private Python.'

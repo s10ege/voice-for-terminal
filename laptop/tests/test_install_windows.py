@@ -458,6 +458,28 @@ class Machine:
             "RemoteAddress = \"$(($rule | Get-NetFirewallAddressFilter).RemoteAddress)\" } }"
         )
 
+    def user_path(self) -> tuple[str, int]:
+        """The PATH of this account as the registry has it, with its type."""
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            return winreg.QueryValueEx(key, "Path")
+
+    def voice_qr(self) -> list[str]:
+        """What voice-qr prints in a new cmd window and in a new PowerShell window."""
+        path = os.pathsep.join([self.env["PATH"], os.path.expandvars(self.user_path()[0])])
+        shells = (
+            ["cmd.exe", "/d", "/c", "voice-qr", "--show-token"],
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Restricted", "-Command", "voice-qr --show-token"],
+        )
+        return [
+            subprocess.run(
+                command, env={**self.env, "PATH": path, "PYTHONUTF8": "1"}, stdin=subprocess.DEVNULL,
+                capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=True,
+            ).stdout
+            for command in shells
+        ]  # fmt: skip
+
     def identity(self) -> dict[str, bytes]:
         """Everything a paired iPhone depends on: config (with the token), certificate and key."""
         return {path.name: path.read_bytes() for path in self.config_dir.rglob("*") if path.is_file()}
@@ -551,6 +573,7 @@ def assert_warned_before_start(output: str) -> None:
 @windows_only
 @pytest.mark.skipif("VFT_WINDOWS_INSTALL_E2E" not in os.environ, reason="changes the real user profile")
 def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
+    path_before = machine.user_path()
     # A first install the way the README says, with nobody there to answer questions.
     output = machine.install(f"Get-Content -Raw '{INSTALL_SCRIPT}' | Invoke-Expression")
     assert machine.returncode == 0
@@ -570,6 +593,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert machine.prompts() == [
         "Choose [Enter = default]",
         "Ask Windows for approval and add both rules now? [y/N]",
+        "Add this folder to the PATH of your account? [Y/n]",
     ]
     assert_warned_before_start(output)
 
@@ -581,6 +605,19 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     paired = machine.identity()
     assert set(paired) == {"config.toml", "receiver-cert.pem", "receiver-key.pem"}
     assert (machine.model_cache / "hub").is_dir()
+
+    # Nobody said yes, so the PATH is as it was. The printed line makes voice-qr work in new windows.
+    assert machine.user_path() == path_before
+    assert "Pair again  : & '" in output
+    (line,) = (line for line in output.splitlines() if "SetValue('Path'" in line)
+    assert powershell(line).returncode == 0
+    path, kind = path_before
+    assert machine.user_path() == (f"{path};{machine.app_dir / 'bin'}", kind)
+    for shown in machine.voice_qr():
+        assert f"Bearer token: {config['token']}" in shown
+        assert "\u2588" in shown
+        assert "is not running" not in shown
+    assert machine.identity() == paired
 
     # The logon task: this user only, no administrator rights, no console.
     task = machine.task()
@@ -610,6 +647,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     output = machine.install(answer="n")
     assert machine.returncode == 0
     assert "keeping the choice saved" in output
+    assert "Pair again  : voice-qr" in output
     assert machine.prompts() == ["Ask Windows for approval and add both rules now? [y/N]"]
     assert machine.identity() == paired
     assert "The firewall was not changed" in output
@@ -734,6 +772,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert machine.returncode == 0
     assert machine.task() is None
     assert not machine.app_dir.exists()
+    assert machine.user_path() == path_before
     assert machine.identity() == paired
     assert machine.model_cache.is_dir()
     assert "Kept the Receiver's Windows Firewall rules" in output
