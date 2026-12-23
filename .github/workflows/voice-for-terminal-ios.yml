@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       app_store_screenshots:
-        description: Take the App Store pictures in the Simulator
+        description: Take the App Store and README pictures in the Simulator
         type: boolean
         default: false
 
@@ -719,7 +719,9 @@ jobs:
           trap restore_clock EXIT
           sudo systemsetup -setusingnetworktime off || true
 
+          SENTENCE=$(python ios/Scripts/app_store_screenshots.py --sentence)
           take() {
+            TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_SENTENCE="$SENTENCE" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_DIR="$RAW" \
             xcodebuild test-without-building \
               -project ios/VoiceForTerminal.xcodeproj \
@@ -760,7 +762,7 @@ jobs:
           done
           exit "$FAILED"
 
-      - name: Put the line of text above each picture
+      - name: Finish the pictures for the App Store and the README
         if: ${{ !cancelled() }}
         run: python ios/Scripts/app_store_screenshots.py ios/build/app-store/raw ios/build/app-store/final
 

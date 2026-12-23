@@ -1,8 +1,9 @@
 import XCTest
 
-/// Takes the pictures for the App Store page from the real app, with made-up data only.
+/// Takes the pictures for the App Store page and the README from the real app, with made-up data only.
 /// Runs only when `VOICE_FOR_TERMINAL_SCREENSHOT_DIR` names a folder on the Mac; other test runs skip it.
-/// `ios/Scripts/app_store_screenshots.py` puts the line of text above each picture.
+/// `ios/Scripts/app_store_screenshots.py` puts the line of text above each picture
+/// and draws the one of the computer, which shows the same sentence.
 final class AppStoreScreenshotTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
 
@@ -28,8 +29,9 @@ final class AppStoreScreenshotTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["VOICE_FOR_TERMINAL_SAMPLE_CLIP_PATH"] = clip.path
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TOKEN"] = "example-token"
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TRANSCRIPT"] =
-            "Rename the function to load settings and add a test for an empty file."
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TRANSCRIPT"] = try XCTUnwrap(
+            ProcessInfo.processInfo.environment["VOICE_FOR_TERMINAL_SCREENSHOT_SENTENCE"]
+        )
         app.launch()
         return app
     }
@@ -53,8 +55,6 @@ final class AppStoreScreenshotTests: XCTestCase {
         try save("1-main-screen")
 
         startDictation(in: app)
-        try save("2-dictation")
-
         app.buttons["dictateButton"].tap()
         let transcript = app.staticTexts["lastDictationText"]
         for _ in 0..<4 where !transcript.waitForExistence(timeout: 3) || !transcript.isHittable {
@@ -105,11 +105,12 @@ final class AppStoreScreenshotTests: XCTestCase {
         try waitUntilNineFortyOne()
         startDictation(in: app)
         lockAndWake()
-        let isShown = springboard.staticTexts["Listening"].waitForExistence(timeout: 30)
-        try save("3-lock-screen")
+        let isShown = springboard.staticTexts["Recording"].waitForExistence(timeout: 30)
+        try save("2-lock-screen")
 
         print("Lock Screen elements:\n\(springboard.debugDescription)")
         XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
+        XCTAssertTrue(springboard.buttons["Stop"].exists, "The Live Activity has no Stop button")
         XCTAssertTrue(
             springboard.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '9:41'")).firstMatch.exists,
             "The Lock Screen clock does not show 9:41"
