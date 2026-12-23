@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
 import http.client
 import json
@@ -12,12 +13,12 @@ import socket
 import ssl
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 
 from voice_for_terminal import server as server_module, tls
-from voice_for_terminal.config import Config
-from voice_for_terminal.paste import PasteError
+from voice_for_terminal.paste import OMARCHY_PASTE_CMD, PasteError, paste_text
 from voice_for_terminal.server import VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
 
@@ -61,7 +62,8 @@ class Receiver:
 
         server.recent_clips.find = find_and_tell
 
-    def paste(self, text: str) -> str:
+    def paste(self, text: str, *, before_paste: Callable[[], None] = lambda: None) -> str:
+        before_paste()
         self.pasted.append(text)
         return "stub"
 
@@ -217,10 +219,10 @@ def test_a_second_request_during_the_first_shares_its_transcript_and_paste(
 def test_a_phone_that_leaves_while_another_paste_runs_gets_no_late_paste(receiver: Receiver) -> None:
     pasting, finish = threading.Event(), threading.Event()
 
-    def slow_paste(text: str) -> str:
+    def slow_paste(text: str, *, before_paste: Callable[[], None]) -> str:
         pasting.set()
         assert finish.wait(timeout=10)
-        return receiver.paste(text)
+        return receiver.paste(text, before_paste=before_paste)
 
     receiver.server.paster = slow_paste
     first = receiver.send(CLIP, b"a")
@@ -249,7 +251,8 @@ def test_clips_of_two_phones_are_each_pasted_once(receiver: Receiver) -> None:
 
 
 def test_a_failed_paste_is_reported_and_send_again_pastes_without_a_new_transcript(receiver: Receiver) -> None:
-    def broken_paste(_text: str) -> str:
+    def broken_paste(_text: str, *, before_paste: Callable[[], None]) -> str:
+        before_paste()
         raise PasteError("no Wayland display")
 
     receiver.server.paster = broken_paste
@@ -327,21 +330,149 @@ def test_the_receiver_remembers_a_fixed_number_of_clips(
 
 
 def test_the_receiver_forgets_a_clip_after_its_time_without_another_request(
-    receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(server_module, "RECENT_CLIP_LIFETIME", 0.5, raising=False)
-    assert receiver.dictate(CLIP)[0] == 200
-    assert receiver.dictate(CLIP)[0] == 200
-    assert receiver.transcriber.received == [b"a"]
-    remembered = receiver.server.recent_clips
-    assert list(remembered._clips) == [CLIP]
-    deadline = time.monotonic() + 10
-    while remembered._clips:
-        assert time.monotonic() < deadline
-        time.sleep(0.05)
-    assert receiver.dictate(CLIP)[0] == 200
-    assert receiver.transcriber.received == [b"a", b"a"]
+    transcriber = GatedTranscriber()
+    server = VoiceForTerminalServer(("127.0.0.1", 0), token="secret", transcriber=transcriber)
+    with running(server):
+        receiver = Receiver(server, transcriber, None, "example-host")
+        assert receiver.dictate(CLIP)[0] == 200
+        assert receiver.dictate(CLIP)[0] == 200
+        assert receiver.transcriber.received == [b"a"]
+        remembered = receiver.server.recent_clips
+        assert list(remembered._clips) == [CLIP]
+        deadline = time.monotonic() + 10
+        while remembered._clips:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        assert receiver.dictate(CLIP)[0] == 200
+        assert receiver.transcriber.received == [b"a", b"a"]
 
 
 def test_clips_are_remembered_as_long_as_the_app_keeps_an_unsent_clip() -> None:
     assert server_module.RECENT_CLIP_LIFETIME >= 60 * 60
+
+
+@pytest.mark.parametrize("backend", ["omarchy", "wayland", "macos", "windows"])
+def test_a_phone_leaving_during_clipboard_preparation_gets_no_keystroke(
+    receiver: Receiver, backend: str
+) -> None:
+    preparing, finish = threading.Event(), threading.Event()
+    injected: list[str] = []
+    clipboard: list[str] = []
+    lookups = 0
+
+    def pause() -> None:
+        preparing.set()
+        assert finish.wait(timeout=10)
+
+    def which(name: str) -> str | None:
+        nonlocal lookups
+        if name == OMARCHY_PASTE_CMD:
+            if backend != "omarchy":
+                return None
+            lookups += 1
+            if lookups == 2:
+                pause()
+        return f"/fake/{name}"
+
+    def run(cmd: list[str], **kwargs: object) -> None:
+        if cmd[0].endswith("pbcopy") or cmd == ["/fake/wl-copy", "--primary"]:
+            pause()
+        if "input" in kwargs:
+            clipboard[:] = [kwargs["input"].decode("utf-8")]
+        elif cmd[0].endswith(OMARCHY_PASTE_CMD):
+            injected.append(cmd[-1])
+        else:
+            injected.append(clipboard[-1])
+
+    desktop, keyboard = Mock(), Mock()
+    desktop.set_clipboard_text.side_effect = lambda text: clipboard.append(text)
+    desktop.foreground.side_effect = lambda: pause() or Mock(exe_name="terminal.exe")
+    desktop.send_chord.side_effect = lambda _: injected.append(clipboard[-1])
+    keyboard.send_cmd_v.side_effect = lambda: injected.append(clipboard[-1])
+
+    def paste(text: str, **kwargs: object) -> str:
+        return paste_text(
+            text, which=which, run=run, sleep=lambda _: None,
+            platform={"macos": "darwin", "windows": "win32"}.get(backend, "linux"),
+            desktop=desktop, keyboard=keyboard, **kwargs,
+        )
+
+    receiver.server.paster = paste
+    phone = receiver.send(CLIP)
+    try:
+        assert preparing.wait(timeout=5)
+        receiver.leave(phone)
+    finally:
+        finish.set()
+    receiver.wait_until_idle()
+    assert injected == []
+    assert receiver.dictate(CLIP) == (200, {"text": "text of a", "pasted": True})
+    assert injected == ["text of a"]
+    assert receiver.transcriber.received == [b"a"]
+
+
+@pytest.mark.parametrize("pressure", ["capacity", "expiry"])
+def test_a_ready_clip_waiting_to_paste_is_not_forgotten(
+    receiver: Receiver, monkeypatch: pytest.MonkeyPatch, pressure: str
+) -> None:
+    remembered = receiver.server.recent_clips
+    monkeypatch.setattr(server_module, "MAX_RECENT_CLIPS", 2)
+    phones = []
+    with remembered.paste_lock:
+        for name in (CLIP, "two", "three", "four"):
+            phones.append(receiver.send(name))
+            assert receiver.arrived.acquire(timeout=5)
+            clip = remembered._clips[name]
+            deadline = time.monotonic() + 5
+            while not clip.answer.done():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            if pressure == "expiry":
+                clip.forget_at = time.monotonic() - 1
+                remembered.forget_old()
+        phones.append(receiver.send(CLIP))
+        assert receiver.arrived.acquire(timeout=5)
+    for phone in phones:
+        assert answer(phone) == (200, {"text": "text of a", "pasted": True})
+    assert receiver.transcriber.received == [b"a"] * 4
+    assert receiver.pasted == ["text of a"] * 4
+
+
+def test_lookup_does_not_reuse_an_expired_clip_before_cleanup(receiver: Receiver) -> None:
+    assert receiver.dictate(CLIP)[0] == 200
+    receiver.server.recent_clips._clips[CLIP].forget_at = time.monotonic() - 1
+    assert receiver.dictate(CLIP)[0] == 200
+    assert receiver.transcriber.received == [b"a", b"a"]
+    assert receiver.pasted == ["text of a", "text of a"]
+
+
+def test_the_receiver_remembers_one_thousand_completed_clips() -> None:
+    remembered = server_module.RecentClips()
+    for number in range(1001):
+        clip, is_new = remembered.find(str(number))
+        assert is_new
+        clip.answer.set_result((200, {"text": "words"}))
+        remembered.release(str(number))
+    for number in range(1, 1001):
+        _, is_new = remembered.find(str(number))
+        assert not is_new
+        remembered.release(str(number))
+    _, is_new = remembered.find("0")
+    assert is_new
+
+
+def test_cleanup_timers_do_not_accumulate_with_retries_or_unnamed_clips(receiver: Receiver) -> None:
+    def pending_timers() -> int:
+        count: Future[int] = Future()
+        loop = receiver.server._loop
+        loop.call_soon_threadsafe(lambda: count.set_result(sum(not timer.cancelled() for timer in loop._scheduled)))
+        return count.result(timeout=5)
+
+    baseline = pending_timers()
+    for _ in range(20):
+        assert receiver.dictate(CLIP)[0] == 200
+        assert receiver.dictate(None)[0] == 200
+    assert pending_timers() <= baseline + 4

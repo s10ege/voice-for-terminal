@@ -123,7 +123,8 @@ def test_rejection_reaches_a_client_that_is_still_uploading(
     with capped_lan_server(identity, max_connections=1, secure=secure) as server:
         server.max_body_bytes = 1024
         pasted: list[str] = []
-        server.paste_enabled, server.paster = True, pasted.append
+        server.paste_enabled = True
+        server.paster = lambda text, *, before_paste: before_paste() or pasted.append(text) or "stub"
         conn = http.client.HTTPConnection(Config().host, server.server_address[1], timeout=5)
         if secure:
             conn.sock = _socket(identity, server)

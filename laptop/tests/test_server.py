@@ -22,7 +22,7 @@ import faster_whisper
 import pytest
 
 from voice_for_terminal import server as server_module, transcribe
-from voice_for_terminal.paste import PasteError, paste_text
+from voice_for_terminal.paste import PasteError, Paster, paste_text
 from voice_for_terminal.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
 
@@ -45,13 +45,14 @@ def running_server(
     token: str = "test-secret",
     transcribe_fn: Callable[[bytes], str] = lambda _b: "merhaba Claude Code",
     paste_enabled: bool = True,
-    paster: Callable[[str], str] | None = None,
+    paster: Paster | None = None,
     max_body_bytes: int = MAX_BODY_BYTES,
     max_connections: int = 32,
 ) -> Iterator[tuple[tuple[str, int], StubTranscriber, list[str]]]:
     pasted: list[str] = []
 
-    def default_paster(text: str) -> str:
+    def default_paster(text: str, *, before_paste: Callable[[], None]) -> str:
+        before_paste()
         pasted.append(text)
         return "stub"
 
@@ -469,7 +470,8 @@ def test_dictate_skips_paste_when_disabled() -> None:
 
 
 def test_dictate_returns_200_even_if_paste_fails() -> None:
-    def broken_paster(_text: str) -> str:
+    def broken_paster(_text: str, *, before_paste: Callable[[], None]) -> str:
+        before_paste()
         raise PasteError("no Wayland display")
 
     with running_server(
@@ -510,8 +512,8 @@ def test_failed_omarchy_paste_keeps_the_transcript_out_of_the_log(
     caplog.set_level(logging.DEBUG)
     transcript = "gizli dünya passphrase"
 
-    def omarchy_paster(text: str) -> str:
-        return paste_text(text, which=lambda _name: command, run=run, platform="linux")
+    def omarchy_paster(text: str, *, before_paste: Callable[[], None]) -> str:
+        return paste_text(text, which=lambda _name: command, run=run, platform="linux", before_paste=before_paste)
 
     with running_server(transcribe_fn=lambda _b: transcript, paster=omarchy_paster) as (addr, _stub, _pasted):
         status, payload = _request(
@@ -681,7 +683,8 @@ def test_dictate_language_header_overrides_transcriber_config_language(
     monkeypatch.setattr(faster_whisper, "WhisperModel", FakeWhisperModel)
     transcriber = WhisperTranscriber("large-v3-turbo", device="cpu", language="tr")
 
-    def stub_paster(text: str) -> str:
+    def stub_paster(text: str, *, before_paste: Callable[[], None]) -> str:
+        before_paste()
         pasted.append(text)
         return "stub"
 
@@ -759,13 +762,14 @@ def test_overlapping_dictations_each_reach_the_wayland_paste_once() -> None:
         elif tool == "wtype":
             pasted.append(clipboard[0])
 
-    def wayland_paster(text: str) -> str:
+    def wayland_paster(text: str, *, before_paste: Callable[[], None]) -> str:
         return paste_text(
             text,
             which=lambda name: None if name == "omarchy-clipboard-paste-text" else f"/fake/{name}",
             run=fake_run,
             sleep=lambda _s: time.sleep(0.1),
             platform="linux",
+            before_paste=before_paste,
         )
 
     with running_server(transcribe_fn=lambda audio: audio.decode(), paster=wayland_paster) as (addr, _stub, _p):

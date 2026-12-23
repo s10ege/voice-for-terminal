@@ -44,6 +44,10 @@ final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
 
     func explain(_ error: Error, sending body: Data?) -> Error {
         lock.withLock {
+            if body != nil, sent == 0,
+               (error as? URLError)?.code == .cancelled || error is CancellationError {
+                return DictationClientError.noAnswer
+            }
             // iOS reports progress late, but a connection can only be lost after it was made.
             let wasReached = sent > 0 || (error as? URLError)?.code == .networkConnectionLost
             guard body != nil, wasReached else { return error }

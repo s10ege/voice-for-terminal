@@ -17,7 +17,7 @@
 
 The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk.
 
-It keeps the last Transcripts, at most 100, in memory for about an hour each, so that **Send Again** does not paste the same text twice. It never writes them to disk, and they are gone when the Receiver stops or restarts. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
+It keeps the last Transcripts, at most 1,000 completed Clips, in memory for about an hour after their last request finishes, so that **Send Again** does not paste the same text twice. A Transcript stays in memory while any request is still using it. It never writes them to disk, and they are gone when the Receiver stops or restarts. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
 
 | What | Windows | macOS | Linux |
 | --- | --- | --- | --- |
