@@ -36,6 +36,7 @@ param(
     $VenvDir = Join-Path $AppDir 'venv'
     $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
     $PairExe = Join-Path $VenvDir 'Scripts\voice-for-terminal-pair.exe'
+    $UnfinishedMark = Join-Path $AppDir 'packages-unfinished'  # There while the environment may be half made.
 
     function Write-Info([string]$Message) {
         Write-Host "[/voice for terminal] $Message"
@@ -236,8 +237,11 @@ Environment overrides:
     }
 
     function Install-ReceiverPackage([string]$LaptopDir, [bool]$UseCuda) {
-        $found = if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' }
-        if ($found -ne $PythonVersion) {
+        # A package step that was cut off can leave half a package that looks installed, so start afresh.
+        $unfinished = Test-Path -LiteralPath $UnfinishedMark
+        $null = New-Item -ItemType File -Force -Path $UnfinishedMark
+        $found = try { if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' } } catch { }
+        if ($unfinished -or $found -ne $PythonVersion) {
             Write-Info "Creating a private Python $PythonVersion environment in $VenvDir..."
             Invoke-Program 'Could not create the private Python environment. Check the output above and try again.' `
                 $Uv @('venv', '--clear', '--managed-python', '--python', $PythonVersion, $VenvDir)
@@ -247,6 +251,7 @@ Environment overrides:
         $package = if ($UseCuda) { "$LaptopDir[cuda]" } else { $LaptopDir }
         Invoke-Program 'Could not install the Receiver. Check the output above and try again.' `
             $Uv @('pip', 'install', '--python', $VenvPython, '--reinstall-package', 'voice-for-terminal-laptop', $package)
+        Remove-Item -LiteralPath $UnfinishedMark
 
         Initialize-Config (Join-Path $LaptopDir 'config.example.toml')
         Remove-Tree (Join-Path $AppDir 'source')
@@ -545,19 +550,29 @@ print(json.dumps({
         }
     }
 
-    # After a failed upgrade: brings the installed Receiver back if it still works. Never fatal.
-    function Restore-Receiver {
-        Write-Warn 'The upgrade failed. Trying to start the installed Receiver again...'
+    # After a failed or interrupted upgrade: brings the installed Receiver back if it still works. Never fatal.
+    # It runs in `finally` after Ctrl+C, where output to the pipeline would end it: use only Write-Host here.
+    function Restore-Receiver([bool]$Interrupted) {
+        $what = if ($Interrupted) { 'The upgrade was interrupted' } else { 'The upgrade failed' }
+        Write-Warn "$what. Trying to start the installed Receiver again..."
         try {
+            Stop-Receiver  # The interruption may have come before everything from the private folder had stopped.
             $facts = Get-ReceiverFacts
             Assert-PortsFree @($facts.port, $facts.lan_port)
             Start-Receiver $facts.url $facts.port
-            Write-Warn 'The upgrade failed, but the installed Receiver is running again.'
+            if ($Interrupted) {
+                Write-Warn "$what, but the installed Receiver is running again. Run this installer again to finish the upgrade."
+                return
+            }
+            # It runs, so the next upgrade can keep its environment.
+            Remove-Item -LiteralPath $UnfinishedMark -ErrorAction SilentlyContinue
+            Write-Warn "$what, but the installed Receiver is running again."
         }
         catch {
             Write-Warn "The installed Receiver did not become ready: $($_.Exception.Message)"
             if ((Get-ReceiverTask).State -ne 'Running') {
-                Write-Warn 'The Receiver is stopped. Running this installer again fixes it, once the error below is solved.'
+                $next = if ($Interrupted) { 'Run this installer again to finish the upgrade.' } else { 'Running this installer again fixes it, once the error below is solved.' }
+                Write-Warn "The Receiver is stopped. $next"
             }
         }
     }
@@ -632,6 +647,8 @@ except PairError:
         $laptopDir = Get-ReceiverSource
 
         $isUpgrade = [bool](Get-ReceiverTask)
+        $done = $false
+        $failed = $false
         try {
             Stop-Receiver
             Install-ReceiverPackage $laptopDir $useCuda
@@ -649,13 +666,17 @@ except PairError:
 
             Register-ReceiverTask
             Assert-PortsFree @($facts.port, $facts.lan_port)
+            $done = $true
         }
         catch {
-            $failure = $_
-            if ($isUpgrade) {
-                Restore-Receiver
+            $failed = $true
+            throw
+        }
+        finally {
+            # Ctrl+C runs only this block, an error both.
+            if ($isUpgrade -and -not $done) {
+                Restore-Receiver (-not $failed)
             }
-            throw $failure
         }
         Start-Receiver $facts.url $facts.port
 

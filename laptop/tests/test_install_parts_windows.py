@@ -245,3 +245,101 @@ def test_the_installer_works_the_same_from_any_folder(installer: Installer, flag
     place, settings = after.removeprefix("after: ").split(" [", 1)
     assert Path(place).samefile(folder)
     assert settings == "] [my models]"
+
+
+# --- Interrupted and failed upgrades ------------------------------------------------------------
+
+
+def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: bool = False) -> None:
+    """An upgrade of a running Receiver that does `action` at the step `at`; `broken` leaves no working Python."""
+    python = installer.folder / ("python.cmd" if WINDOWS else "python.sh")
+    python.write_text("@echo 3.12.16\n" if WINDOWS else "#!/bin/sh\necho 3.12.16\n", encoding="ascii")
+    python.chmod(0o755)
+    facts = "throw 'the Python is missing'" if broken else (
+        "[pscustomobject]@{ url = 'http://127.0.0.1:1'; port = 1; lan_port = 2; program = 'receiver'; ntfy_topic_url = '' }"
+    )
+    installer.replace(
+        f"$VenvPython = {quote(python)}\n$global:state = 'Running'\n"
+        f"function At($Name) {{ Step $Name; if ($Name -eq '{at}') {{ {action} }} }}\n"
+        "function Wait-Here { Step 'waiting'; Start-Sleep 60 }\n"
+        "function Get-ScheduledTask { [pscustomobject]@{ State = $global:state } }\n"
+        "function Stop-ScheduledTask { Step 'stop'; $global:state = 'Ready' }\n"
+        "function Start-ScheduledTask { Step 'start'; $global:state = 'Running' }\n"
+        "function Invoke-Program($Failure, $Program, $Arguments) { At ($Arguments[0..1] -join ' ') }\n"
+        f"function Get-ReceiverFacts {{ {facts} }}\n"
+        "function Read-Host { At 'question'; 'n' }\n"
+        "function Get-ReceiverSource { 'laptop' }\n"
+        "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { $true }\n"
+        "function Assert-Platform { }\nfunction Assert-OwnTask { }\nfunction Install-Uv { }\nfunction Initialize-Config { }\n"
+        "function Remove-Tree { }\nfunction Select-StartDictationShortcut { }\nfunction Assert-PortsFree { }\n"
+        "function Register-ReceiverTask { }\nfunction Test-TailscaleRoute { $false }\nfunction Show-Reachability { }\n"
+    )
+
+
+def interrupt(installer: Installer) -> str:
+    """Run the installer and stop it at `Wait-Here`, the way the console does for Ctrl+C."""
+    result = installer.run(
+        "$shell = [powershell]::Create(); "
+        f"$null = $shell.AddScript([IO.File]::ReadAllText({quote(installer.script)})); $run = $shell.BeginInvoke(); "
+        f"$until = (Get-Date).AddSeconds(40); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
+        f"@(Get-Content {quote(installer.log)} -ErrorAction SilentlyContinue) -notcontains 'waiting') {{ Start-Sleep -Milliseconds 100 }}; "
+        "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }"
+    )
+    assert "waiting" in installer.steps()
+    return result.stdout
+
+
+@pytest.mark.parametrize("at", ["pip install", "question"])
+def test_an_interrupted_upgrade_starts_the_receiver_again(installer: Installer, at: str) -> None:
+    fake_upgrade(installer, at, "Wait-Here")
+
+    output = interrupt(installer)
+
+    assert installer.steps()[0] == "stop"
+    assert installer.steps()[-2:] == ["waiting", "start"]
+    assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
+    assert "Run this installer again to finish the upgrade." in output
+    assert "failed" not in output
+
+
+def test_an_interrupted_upgrade_that_cannot_start_the_receiver_says_what_to_do(installer: Installer) -> None:
+    fake_upgrade(installer, "pip install", "Wait-Here", broken=True)
+
+    output = interrupt(installer)
+
+    assert "start" not in installer.steps()
+    assert output.count("The Receiver is stopped. Run this installer again to finish the upgrade.") == 1
+    assert "error below" not in output
+
+
+@pytest.mark.parametrize("at", ["pip install", "-m voice_for_terminal.tls"])
+def test_a_failed_upgrade_starts_the_receiver_again_once(installer: Installer, at: str) -> None:
+    fake_upgrade(installer, at, "throw 'no space left'")
+
+    result = installer.run()
+
+    assert result.returncode != 0
+    assert "ERROR: no space left" in result.stdout
+    assert installer.steps().count("start") == 1
+    assert result.stdout.count("The upgrade failed, but the installed Receiver is running again.") == 1
+    assert "interrupted" not in result.stdout
+
+
+def test_a_run_after_an_interrupted_package_step_builds_the_environment_again(installer: Installer) -> None:
+    fake_upgrade(installer)
+    assert installer.run().returncode == 0
+    assert "venv --clear" not in installer.steps()
+
+    fake_upgrade(installer, "pip install", "Wait-Here")
+    interrupt(installer)
+    fake_upgrade(installer)
+    for rebuilt in (True, False):
+        assert installer.run().returncode == 0
+        assert ("venv --clear" in installer.steps()) == rebuilt
+
+    # After an error the running Receiver shows that its environment still works, so it is kept.
+    fake_upgrade(installer, "pip install", "throw 'no connection'")
+    assert installer.run().returncode != 0
+    fake_upgrade(installer)
+    assert installer.run().returncode == 0
+    assert "venv --clear" not in installer.steps()
