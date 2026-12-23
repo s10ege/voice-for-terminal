@@ -363,6 +363,27 @@ final class AppURLRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testLockedPressWithoutMicrophoneAccessNeverPrompts() async throws {
+        let activity = MockURLTestLiveActivityManager()
+        let coordinator = DictationCoordinator(
+            settingsStore: try makeConfiguredStore(),
+            recorder: MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip.m4a")),
+            liveActivityManager: activity,
+            isMicrophonePermissionGranted: { false },
+            requestMicrophonePermission: { XCTFail("Unexpected permission prompt"); return false }
+        )
+        do {
+            try await coordinator.toggleDictation()
+            XCTFail("Expected a microphone error")
+        } catch {
+            XCTAssertEqual(error as? VoiceForTerminalError, .microphonePermissionRequired)
+            XCTAssertEqual(activity.failedMessages, [error.localizedDescription])
+            XCTAssertEqual(coordinator.dictationErrorMessage, OfflineMicTestController.microphonePermissionDeniedMessage)
+        }
+        XCTAssertEqual(activity.startListeningCount, 0)
+    }
+
+    @MainActor
     func testDictateURLWithDeniedMicrophonePermissionShowsClearMessage() async throws {
         let store = try makeConfiguredStore()
         let recorder = MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-denied.m4a"))

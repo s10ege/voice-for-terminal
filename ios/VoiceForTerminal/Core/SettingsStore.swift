@@ -201,7 +201,7 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     func loadToken() -> String {
-        tokenStore.loadToken() ?? ""
+        (try? tokenStore.loadToken()) ?? ""
     }
 
     func saveToken(_ token: String) throws {
@@ -209,7 +209,12 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     var isConfigured: Bool {
-        !receiverEndpoints.isEmpty && !loadToken().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (try? checkConfiguration()) == true
+    }
+
+    func checkConfiguration() throws -> Bool {
+        let token = try tokenStore.loadToken() ?? ""
+        return !receiverEndpoints.isEmpty && !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     static func normalizeBaseURL(_ raw: String) -> URL? {

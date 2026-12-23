@@ -84,8 +84,13 @@ final class LiveActivityManager: LiveActivityManaging {
     }
 
     func finishFailed(startedAt: Date, message: String, alert: Bool) async {
+        let state = DictationActivityAttributes.ContentState.failed(startedAt: startedAt, message: message)
+        // A rejected start has no Listening activity. Never create one for a routine in-app retry.
+        if currentActivity == nil, !alert, areActivitiesEnabled {
+            try? start(state)
+        }
         guard let activity = currentActivity else { return }
-        let content = Self.content(for: .failed(startedAt: startedAt, message: message))
+        let content = Self.content(for: state)
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
         if alert {

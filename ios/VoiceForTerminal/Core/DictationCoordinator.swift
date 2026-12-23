@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Security
 import UIKit
 
 enum VoiceForTerminalError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
@@ -7,19 +8,28 @@ enum VoiceForTerminalError: Error, LocalizedError, CustomLocalizedStringResource
     case microphonePermissionRequired
     case notConfigured
     case stillSending
+    case unlockRequired
+    case cannotStartActivity
+    case cannotReadPairing
 
     var errorDescription: String? { String(localized: localizedStringResource) }
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
+        case .unlockRequired:
+            return "Unlock your iPhone once, then try again."
+        case .cannotReadPairing:
+            return "Could not read your Pairing. Open the app and try again."
+        case .cannotStartActivity:
+            return "Could not start a Live Activity. Open the app and try again."
         case .stillSending:
             return "Still sending the last Clip. Press again when it is done."
         case .liveActivitiesDisabled:
             return "Enable Live Activities for /voice for terminal in iOS Settings."
         case .microphonePermissionRequired:
-            return "Open /voice for terminal once to grant microphone permission."
+            return "Open the app and allow microphone access."
         case .notConfigured:
-            return "Open /voice for terminal to set your Receiver URL and token."
+            return "Open the app to pair with your Receiver."
         }
     }
 }
@@ -229,15 +239,31 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startRecording() async throws {
-        try await startRecording(requestPermissionIfNeeded: false)
+        do {
+            try await startRecording(requestPermissionIfNeeded: false)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            dictationErrorMessage = Self.inAppErrorMessage(for: error)
+            if liveActivityManager.areActivitiesEnabled {
+                await liveActivityManager.finishFailed(startedAt: Date(), message: error.localizedDescription, alert: false)
+            }
+            throw error
+        }
     }
 
     private func startRecording(requestPermissionIfNeeded: Bool) async throws {
         pruneUnsentClips()
         guard !isStarting, !isRecording, !isUploading else { return }
 
-        guard settingsStore.isConfigured else {
-            throw VoiceForTerminalError.notConfigured
+        do {
+            guard try settingsStore.checkConfiguration() else {
+                throw VoiceForTerminalError.notConfigured
+            }
+        } catch KeychainError.unhandledStatus(errSecInteractionNotAllowed) {
+            throw VoiceForTerminalError.unlockRequired
+        } catch is KeychainError {
+            throw VoiceForTerminalError.cannotReadPairing
         }
 
         // Gate before touching AVAudioSession: AudioRecordingIntent requires Live Activities.
@@ -261,7 +287,13 @@ final class DictationCoordinator: ObservableObject {
         }
 
         let startedAt = Date()
-        try await liveActivityManager.startListening(startedAt: startedAt)
+        do {
+            try await liveActivityManager.startListening(startedAt: startedAt)
+        } catch let error as VoiceForTerminalError {
+            throw error
+        } catch {
+            throw VoiceForTerminalError.cannotStartActivity
+        }
 
         if Task.isCancelled {
             await liveActivityManager.endImmediately()
@@ -282,11 +314,9 @@ final class DictationCoordinator: ObservableObject {
         } catch {
             setRecordingActive(false)
             recorder.cancelRecording()
-            await liveActivityManager.finishFailed(
-                startedAt: startedAt,
-                message: error.localizedDescription,
-                alert: false
-            )
+            if requestPermissionIfNeeded {
+                await liveActivityManager.finishFailed(startedAt: startedAt, message: error.localizedDescription, alert: false)
+            }
             throw error
         }
     }

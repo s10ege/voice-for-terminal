@@ -1,5 +1,6 @@
 import ActivityKit
 import AVFoundation
+import Security
 import SwiftUI
 import UIKit
 import XCTest
@@ -1183,6 +1184,41 @@ final class DictationCoordinatorTests: XCTestCase {
             XCTAssertEqual(fixture.liveActivity.lastFailedMessage, error.localizedDescription)
             XCTAssertEqual(fixture.coordinator.dictationErrorMessage, DictationCoordinator.inAppNotConfiguredMessage)
         }
+        XCTAssertEqual(fixture.recorder.startCount, 0)
+    }
+
+    @MainActor
+    func testLockedKeychainRequestsUnlockInsteadOfPairing() async {
+        struct LockedStore: TokenStoring {
+            func loadToken() throws -> String? { throw KeychainError.unhandledStatus(errSecInteractionNotAllowed) }
+            func saveToken(_ token: String) throws { XCTFail("Unexpected save") }
+        }
+        let activity = CoordinatorTestLiveActivityManager()
+        let store = SettingsStore(userDefaults: defaults, tokenStore: LockedStore(), recordingsDirectory: tempDir)
+        let coordinator = DictationCoordinator(settingsStore: store, liveActivityManager: activity)
+        do {
+            try await coordinator.toggleDictation()
+            XCTFail("Expected an unlock prompt")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Unlock your iPhone once, then try again.")
+            XCTAssertEqual(activity.lastFailedMessage, error.localizedDescription)
+            XCTAssertEqual(coordinator.dictationErrorMessage, error.localizedDescription)
+        }
+        XCTAssertEqual(activity.startListeningCount, 0)
+    }
+
+    @MainActor
+    func testDisabledActivitiesKeepTheReasonWithoutStartingAnActivity() async {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.liveActivity.areActivitiesEnabled = false
+        do {
+            try await fixture.coordinator.toggleDictation()
+            XCTFail("Expected a Live Activities error")
+        } catch {
+            XCTAssertEqual(error as? VoiceForTerminalError, .liveActivitiesDisabled)
+            XCTAssertEqual(fixture.coordinator.dictationErrorMessage, error.localizedDescription)
+        }
+        XCTAssertEqual(fixture.liveActivity.finishFailedCount, 0)
         XCTAssertEqual(fixture.recorder.startCount, 0)
     }
 

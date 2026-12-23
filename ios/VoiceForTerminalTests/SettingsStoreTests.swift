@@ -204,13 +204,13 @@ final class SettingsStoreTests: XCTestCase {
         let keychain = KeychainTokenStore(service: "VoiceForTerminalTests.\(UUID().uuidString)", account: "token")
         defer { try? keychain.deleteToken() }
 
-        XCTAssertNil(keychain.loadToken())
+        XCTAssertNil(try keychain.loadToken())
 
         try keychain.saveToken("  first-token \n")
-        XCTAssertEqual(keychain.loadToken(), "first-token")
+        XCTAssertEqual(try keychain.loadToken(), "first-token")
 
         try keychain.saveToken("second-token")
-        XCTAssertEqual(keychain.loadToken(), "second-token")
+        XCTAssertEqual(try keychain.loadToken(), "second-token")
 
         let attributesQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -226,6 +226,6 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(accessible, kSecAttrAccessibleAfterFirstUnlock as String)
 
         try keychain.saveToken("   ")
-        XCTAssertNil(keychain.loadToken())
+        XCTAssertNil(try keychain.loadToken())
     }
 }
