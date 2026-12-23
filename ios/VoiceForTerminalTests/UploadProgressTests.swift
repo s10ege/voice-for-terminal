@@ -7,7 +7,7 @@ private final class SilentReceiver: @unchecked Sendable {
     enum Behaviour {
         case keepsWaiting
         case closesAfterTheClip
-        case closesAfterTheHeaders
+        case closesInTheMiddleOfTheClip
     }
 
     let port: UInt16
@@ -57,8 +57,8 @@ private final class SilentReceiver: @unchecked Sendable {
             let count = read(connection, &buffer, buffer.count)
             guard count > 0 else { break }
             request.append(contentsOf: buffer[0..<count])
+            if behaviour == .closesInTheMiddleOfTheClip, request.count > 1_000_000 { break }
             if expected == nil, let end = request.range(of: Data("\r\n\r\n".utf8)) {
-                if behaviour == .closesAfterTheHeaders { break }
                 let headers = String(decoding: request[..<end.lowerBound], as: UTF8.self).lowercased()
                 let bodySize = headers.components(separatedBy: "content-length: ").last?
                     .components(separatedBy: "\r\n").first.flatMap(Int.init) ?? 0
@@ -137,7 +137,7 @@ final class UploadProgressTests: XCTestCase {
 
     func testAConnectionLostInTheMiddleOfTheClipSaysThatItDidNotArrive() async throws {
         for (name, transport) in transports {
-            let receiver = try SilentReceiver(.closesAfterTheHeaders)
+            let receiver = try SilentReceiver(.closesInTheMiddleOfTheClip)
             defer { receiver.stop() }
             let message = await failure(port: receiver.port, transport: transport, bytes: 24_000_000)
             XCTAssertEqual(
