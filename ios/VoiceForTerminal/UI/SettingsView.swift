@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var selectedLanguage: DictationLanguage
     @State private var connectionStatus: ConnectionStatus = .idle
     @State private var saveError: String?
+    @State private var removedWiFiReceiver = false
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var navigationPath = NavigationPath()
@@ -74,22 +75,21 @@ struct SettingsView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onChange(of: baseURLText) { _, newValue in
+                            if settingsStore.baseURLString != newValue {
+                                connectionStatus = .idle
+                            }
                             settingsStore.baseURLString = newValue
                             pairingError = nil
                         }
 
-                    SecureField("Bearer token", text: $tokenText)
+                    SecureField("Bearer token", text: Binding(get: { tokenText }, set: saveManualToken))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .onChange(of: tokenText) { _, newValue in
-                            pairingError = nil
-                            do {
-                                try settingsStore.saveToken(newValue)
-                                saveError = nil
-                            } catch {
-                                saveError = error.localizedDescription
-                            }
-                        }
+
+                    if removedWiFiReceiver {
+                        Text("Same Wi-Fi removed after the token changed - scan the pairing code to restore it.")
+                            .font(.footnote)
+                    }
 
                     Button {
                         Task { await testConnection() }
@@ -193,8 +193,11 @@ struct SettingsView: View {
                         if micPermission == .granted {
                             Text("Allowed")
                                 .foregroundStyle(.green)
+                        } else if let settingsURL = Self.microphoneSettingsURL(for: micPermission) {
+                            Link("Open Settings", destination: settingsURL)
+                                .accessibilityLabel("Open Settings to allow microphone access")
                         } else {
-                            Button(micPermission == .undetermined ? "Allow" : "Denied") {
+                            Button("Allow") {
                                 Task {
                                     _ = await AVAudioApplication.requestRecordPermission()
                                     micPermission = AVAudioApplication.shared.recordPermission
@@ -492,6 +495,10 @@ struct SettingsView: View {
         }
     }
 
+    static func microphoneSettingsURL(for permission: AVAudioApplication.recordPermission) -> URL? {
+        permission == .denied ? URL(string: UIApplication.openSettingsURLString) : nil
+    }
+
     private func refreshPermissionState() {
         micPermission = AVAudioApplication.shared.recordPermission
         liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
@@ -543,9 +550,25 @@ struct SettingsView: View {
         }
     }
 
+    private func saveManualToken(_ value: String) {
+        tokenText = value
+        pairingError = nil
+        do {
+            if try settingsStore.saveManualToken(value) {
+                localReceiverAddress = nil
+                removedWiFiReceiver = true
+                connectionStatus = .idle
+            }
+            saveError = nil
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
     private func confirmPairing(_ request: PairingRequest) async {
         do {
             try coordinator.applyPairing(request)
+            removedWiFiReceiver = false
             baseURLText = request.tailscaleURL?.absoluteString ?? ""
             localReceiverAddress = request.local?.displayAddress
             tokenText = settingsStore.loadToken()
@@ -570,8 +593,11 @@ struct SettingsView: View {
         }
         connectionStatus = .testing
         do {
-            connectionStatus = .connected(try await client.checkHealth(endpoints: endpoints))
+            let path = try await client.checkHealth(endpoints: endpoints)
+            guard endpoints == settingsStore.receiverEndpoints else { return }
+            connectionStatus = .connected(path)
         } catch {
+            guard endpoints == settingsStore.receiverEndpoints else { return }
             connectionStatus = .failed(error.localizedDescription)
         }
     }

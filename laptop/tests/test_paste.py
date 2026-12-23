@@ -145,6 +145,20 @@ def test_paste_noop_on_whitespace_only() -> None:
     assert not called
 
 
+def test_without_wtype_the_text_is_copied_and_the_paste_still_counts_as_failed() -> None:
+    calls: list[tuple[list[str], object]] = []
+
+    def fake_run(cmd: list[str], **kwargs: object) -> None:
+        calls.append((cmd, kwargs.get("input")))
+
+    with pytest.raises(PasteError, match="wtype is missing. The Transcript is on the clipboard"):
+        paste_text(TRANSCRIPT, which={"wl-copy": "/usr/bin/wl-copy"}.get, run=fake_run, sleep=lambda _: None,
+                   platform="linux")
+
+    copied = TRANSCRIPT.encode("utf-8")
+    assert calls == [(["/usr/bin/wl-copy"], copied), (["/usr/bin/wl-copy", "--primary"], copied)]
+
+
 def test_paste_raises_when_no_backend() -> None:
     with pytest.raises(PasteError, match="No supported paste tool"):
         paste_text("hello", which={}.get, platform="linux")

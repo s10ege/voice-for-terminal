@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 protocol TokenStoring: Sendable {
-    func loadToken() -> String?
+    func loadToken() throws -> String?
     func saveToken(_ token: String) throws
 }
 
@@ -59,12 +59,12 @@ struct KeychainTokenStore: TokenStoring {
         ]
     }
 
-    func loadToken() -> String? {
+    func loadToken() throws -> String? {
         var result: AnyObject?
         let status = SecItemCopyMatching(makeLookupQuery() as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
-        }
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainError.unhandledStatus(status) }
+        guard let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
     }
 

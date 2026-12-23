@@ -123,7 +123,8 @@ def test_rejection_reaches_a_client_that_is_still_uploading(
     with capped_lan_server(identity, max_connections=1, secure=secure) as server:
         server.max_body_bytes = 1024
         pasted: list[str] = []
-        server.paste_enabled, server.paster = True, pasted.append
+        server.paste_enabled = True
+        server.paster = lambda text, *, before_paste: before_paste() or pasted.append(text) or "stub"
         conn = http.client.HTTPConnection(Config().host, server.server_address[1], timeout=5)
         if secure:
             conn.sock = _socket(identity, server)
@@ -540,7 +541,8 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
             announced.append("stop")
 
     monkeypatch.setattr(server_module, "LanAdvertiser", FakeAdvertiser)
-    monkeypatch.setattr(server_module, "load_transcriber", lambda _config: (_LoadableStub(), None))
+    transcriber = _LoadableStub()
+    monkeypatch.setattr(server_module, "load_transcriber", lambda _config: (transcriber, None))
     results: dict[str, object] = {}
     original_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
 
@@ -550,12 +552,21 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
             try:
                 plain = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
                 plain.request("GET", "/health")
-                results["plain"] = plain.getresponse().status
+                response = plain.getresponse()
+                results["plain"] = response.status
+                response.read()
                 raw = socket.create_connection(("127.0.0.1", lan_port), timeout=2)
                 secure = http.client.HTTPConnection("127.0.0.1")
                 secure.sock = trusting(identity).wrap_socket(raw, server_hostname=identity.hostname)
                 secure.request("GET", "/health")
-                results["lan"] = secure.getresponse().status
+                response = secure.getresponse()
+                results["lan"] = response.status
+                response.read()
+                # A Clip that went over Tailscale and comes again over Wi-Fi is still the same Clip.
+                headers = {"Authorization": "Bearer main-secret", "X-Voice-For-Terminal-Clip": "one-clip"}
+                for name, conn in (("plain again", plain), ("lan again", secure)):
+                    conn.request("POST", "/dictate", body=b"audio", headers=headers)
+                    results[name] = json.loads(conn.getresponse().read())
                 break
             except (OSError, AttributeError):
                 threading.Event().wait(0.1)
@@ -572,7 +583,9 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
         for sig, handler in original_handlers.items():
             signal.signal(sig, handler)
 
-    assert results == {"plain": 200, "lan": 200}
+    transcript = {"text": "merhaba Claude Code"}
+    assert results == {"plain": 200, "lan": 200, "plain again": transcript, "lan again": transcript}
+    assert transcriber.received == [b"audio"]
     assert announced[0].startswith("start vft-") and announced[0].endswith(f":{lan_port}")
     assert announced[-1] == "stop"
 
@@ -580,3 +593,6 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
 class _LoadableStub(StubTranscriber):
     def load(self) -> None:
         pass
+
+    def transcribe(self, audio_bytes: bytes, *, language: str | None = None, initial_prompt: str | None = None) -> str:
+        return super().transcribe(audio_bytes, language=language)

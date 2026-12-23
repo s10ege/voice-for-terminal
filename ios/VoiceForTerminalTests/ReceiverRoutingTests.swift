@@ -62,7 +62,7 @@ private final class RoutingTransport: HTTPTransport, @unchecked Sendable {
             if request.url?.path == "/health" {
                 return (Data(#"{"ok":true}"#.utf8), response(for: request, statusCode: 200))
             }
-            throw URLError(.timedOut)
+            throw DictationClientError.noAnswer
         }
     }
 
@@ -181,11 +181,9 @@ final class ReceiverRoutingTests: XCTestCase {
 
         do {
             _ = try await upload(client, to: ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL))
-            XCTFail("Expected a network error")
+            XCTFail("Expected no answer")
         } catch let error as DictationClientError {
-            guard case .networkError = error else {
-                return XCTFail("Expected networkError, got \(error)")
-            }
+            XCTAssertEqual(error, .noAnswer)
         }
         XCTAssertEqual(wifi.recordedPaths, ["/health", "/dictate"])
         XCTAssertFalse(tailscale.recordedPaths.contains("/dictate"))
@@ -215,11 +213,9 @@ final class ReceiverRoutingTests: XCTestCase {
 
         do {
             _ = try await upload(client, to: ReceiverEndpoints(local: local))
-            XCTFail("Expected a network error")
+            XCTFail("Expected no answer")
         } catch let error as DictationClientError {
-            guard case .networkError = error else {
-                return XCTFail("Expected networkError, got \(error)")
-            }
+            XCTAssertEqual(error, .noAnswer)
         }
         XCTAssertEqual(wifi.recordedPaths, ["/health", "/dictate"])
     }
@@ -230,13 +226,24 @@ final class ReceiverRoutingTests: XCTestCase {
 
         do {
             _ = try await upload(client, to: ReceiverEndpoints(local: local, tailscaleURL: tailscaleURL))
-            XCTFail("Expected a network error")
+            XCTFail("Expected no answer")
         } catch let error as DictationClientError {
-            guard case .networkError = error else {
-                return XCTFail("Expected networkError, got \(error)")
-            }
+            XCTAssertEqual(error, .noAnswer)
         }
         XCTAssertEqual(tailscale.recordedPaths, ["/health", "/dictate"])
+    }
+
+    func testTailscaleOnlyUploadWithoutAnAnswerIsSentOnceAndNotReportedAsUnreachable() async throws {
+        let tailscale = RoutingTransport.timingOutAfterUpload()
+        let client = makeClient(local: .healthy(), tailscale: tailscale)
+
+        do {
+            _ = try await upload(client, to: ReceiverEndpoints(tailscaleURL: tailscaleURL))
+            XCTFail("Expected no answer")
+        } catch let error as DictationClientError {
+            XCTAssertEqual(error, .noAnswer)
+        }
+        XCTAssertEqual(tailscale.recordedPaths, ["/dictate"])
     }
 
     func testWhenNeitherWiFiNorTailscaleWorksTheErrorSaysSo() async throws {

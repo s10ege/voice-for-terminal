@@ -103,19 +103,21 @@ private final class MockURLTestLiveActivityManager: LiveActivityManaging {
         startListeningCount += 1
     }
 
-    func updateUploading(startedAt: Date) async {
+    func updateUploading(startedAt: Date, message: String?) async {
         uploadingCount += 1
     }
 
-    func finishSent(startedAt: Date, preview: String) async {
-        sentPreviews.append(preview)
+    func finishSent(_ state: DictationActivityAttributes.ContentState) async {
+        sentPreviews.append(state.detail ?? "")
         onFinishSent?()
     }
 
-    func finishFailed(startedAt: Date, message: String) async {
+    func finishFailed(startedAt: Date, message: String, alert: Bool) async {
         failedMessages.append(message)
         onFinishFailed?()
     }
+
+    func dismissFailedSends() async {}
 
     func endImmediately() async {
         endImmediatelyCount += 1
@@ -363,6 +365,27 @@ final class AppURLRoutingTests: XCTestCase {
     }
 
     @MainActor
+    func testLockedPressWithoutMicrophoneAccessNeverPrompts() async throws {
+        let activity = MockURLTestLiveActivityManager()
+        let coordinator = DictationCoordinator(
+            settingsStore: try makeConfiguredStore(),
+            recorder: MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip.m4a")),
+            liveActivityManager: activity,
+            isMicrophonePermissionGranted: { false },
+            requestMicrophonePermission: { XCTFail("Unexpected permission prompt"); return false }
+        )
+        do {
+            try await coordinator.toggleDictation()
+            XCTFail("Expected a microphone error")
+        } catch {
+            XCTAssertEqual(error as? VoiceForTerminalError, .microphonePermissionRequired)
+            XCTAssertEqual(activity.failedMessages, [error.localizedDescription])
+            XCTAssertEqual(coordinator.dictationErrorMessage, OfflineMicTestController.microphonePermissionDeniedMessage)
+        }
+        XCTAssertEqual(activity.startListeningCount, 0)
+    }
+
+    @MainActor
     func testDictateURLWithDeniedMicrophonePermissionShowsClearMessage() async throws {
         let store = try makeConfiguredStore()
         let recorder = MockURLTestAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-denied.m4a"))
@@ -480,7 +503,7 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertEqual(liveActivity.uploadingCount, 1)
         XCTAssertEqual(
             liveActivity.failedMessages,
-            [DictationClientError.transcriptionFailed.localizedDescription]
+            ["No Transcript made. Open the app to send again."]
         )
     }
 

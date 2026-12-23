@@ -59,7 +59,8 @@ Add these five actions in order:
 1. Run **/voice for terminal** once from the Shortcuts app.
 2. When iOS prompts for **Microphone** access and permission to connect to `https://<laptop>.<tailnet>.ts.net`, tap **Allow** / **Always Allow**.
 3. Speak a sentence, then tap the screen to finish recording.
-4. Your laptop transcribes the audio locally and pastes the text into the focused window without pressing Enter. The iPhone shows the server's reply, for example `{"text": "your sentence"}`.
+4. Your laptop transcribes the audio locally and pastes the text into the focused window without pressing Enter. The iPhone shows the server's reply, for example `{"text": "your sentence", "pasted": true}`. `"pasted": false` means that the text could not be pasted; see [Support](support.md#the-transcript-arrives-but-nothing-is-pasted).
+5. Keep the Shortcut open until the reply appears. If it stops waiting before that, the laptop does not paste, and the text is lost, because the Shortcut keeps no recording. The app keeps it and can send it again.
 
 ## Ways to Start the Shortcut
 

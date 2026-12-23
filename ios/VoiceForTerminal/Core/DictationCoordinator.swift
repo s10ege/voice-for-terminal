@@ -1,20 +1,35 @@
 import AVFoundation
 import Foundation
+import Security
 import UIKit
 
-enum VoiceForTerminalError: Error, LocalizedError {
+enum VoiceForTerminalError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
     case liveActivitiesDisabled
     case microphonePermissionRequired
     case notConfigured
+    case stillSending
+    case unlockRequired
+    case cannotStartActivity
+    case cannotReadPairing
 
-    var errorDescription: String? {
+    var errorDescription: String? { String(localized: localizedStringResource) }
+
+    var localizedStringResource: LocalizedStringResource {
         switch self {
+        case .unlockRequired:
+            return "Unlock your iPhone once, then try again."
+        case .cannotReadPairing:
+            return "Could not read your Pairing. Open the app and try again."
+        case .cannotStartActivity:
+            return "Could not start a Live Activity. Open the app and try again."
+        case .stillSending:
+            return "Still sending the last Clip. Press again when it is done."
         case .liveActivitiesDisabled:
             return "Enable Live Activities for /voice for terminal in iOS Settings."
         case .microphonePermissionRequired:
-            return "Open /voice for terminal once to grant microphone permission."
+            return "Open the app and allow microphone access."
         case .notConfigured:
-            return "Open /voice for terminal to set your Receiver URL and token."
+            return "Open the app to pair with your Receiver."
         }
     }
 }
@@ -25,11 +40,10 @@ private final class UploadBackgroundTask {
     private var id: UIBackgroundTaskIdentifier = .invalid
 
     init(onExpiration: @escaping @MainActor @Sendable () -> Void) {
-        id = UIApplication.shared.beginBackgroundTask(withName: "VoiceForTerminalUpload") { [weak self] in
-            MainActor.assumeIsolated {
-                onExpiration()
-                self?.end()
-            }
+        id = UIApplication.shared.beginBackgroundTask(withName: "VoiceForTerminalUpload") {
+            // The owner calls end() after it reports the cancelled upload. Ending here could suspend
+            // the app before the Lock Screen says that the Clip was not sent.
+            MainActor.assumeIsolated { onExpiration() }
         }
     }
 
@@ -85,6 +99,7 @@ final class DictationCoordinator: ObservableObject {
     private var savedIdleTimerDisabled: Bool?
     private var uploadTask: Task<String, Error>?
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var resetObserver: NSObjectProtocol?
 
     init(
         settingsStore: SettingsStore = .shared,
@@ -127,9 +142,14 @@ final class DictationCoordinator: ObservableObject {
                 else {
                     return
                 }
-                Task { @MainActor [weak self] in
-                    await self?.stopAndUpload()
-                }
+                MainActor.assumeIsolated { self?.scheduleInterruptedStop() }
+            }
+            resetObserver = notificationCenter.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleInterruptedStop() }
             }
         }
     }
@@ -138,9 +158,26 @@ final class DictationCoordinator: ObservableObject {
         if let interruptionObserver {
             notificationCenter.removeObserver(interruptionObserver)
         }
+        if let resetObserver {
+            notificationCenter.removeObserver(resetObserver)
+        }
+    }
+
+    private func scheduleInterruptedStop() {
+        guard let startedAt = currentStartedAt else { return }
+        Task { @MainActor [weak self] in
+            guard self?.currentStartedAt == startedAt else { return }
+            await self?.stopAndUpload(reason: .interrupted)
+        }
     }
 
     func toggleDictation() async throws {
+        if isUploading {
+            let error = VoiceForTerminalError.stillSending
+            dictationErrorMessage = error.localizedDescription
+            await liveActivityManager.updateUploading(startedAt: Date(), message: error.localizedDescription)
+            throw error
+        }
         if isRecording {
             await stopAndUpload()
         } else {
@@ -158,7 +195,11 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startDictationFromApp() async {
-        guard !isStarting, !isRecording, !isUploading else { return }
+        if isUploading {
+            dictationErrorMessage = VoiceForTerminalError.stillSending.localizedDescription
+            return
+        }
+        guard !isStarting, !isRecording else { return }
         dictationErrorMessage = nil
         do {
             try await startRecording(requestPermissionIfNeeded: true)
@@ -199,15 +240,31 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startRecording() async throws {
-        try await startRecording(requestPermissionIfNeeded: false)
+        do {
+            try await startRecording(requestPermissionIfNeeded: false)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            dictationErrorMessage = Self.inAppErrorMessage(for: error)
+            if liveActivityManager.areActivitiesEnabled {
+                await liveActivityManager.finishFailed(startedAt: Date(), message: error.localizedDescription, alert: false)
+            }
+            throw error
+        }
     }
 
     private func startRecording(requestPermissionIfNeeded: Bool) async throws {
         pruneUnsentClips()
         guard !isStarting, !isRecording, !isUploading else { return }
 
-        guard settingsStore.isConfigured else {
-            throw VoiceForTerminalError.notConfigured
+        do {
+            guard try settingsStore.checkConfiguration() else {
+                throw VoiceForTerminalError.notConfigured
+            }
+        } catch KeychainError.unhandledStatus(errSecInteractionNotAllowed) {
+            throw VoiceForTerminalError.unlockRequired
+        } catch is KeychainError {
+            throw VoiceForTerminalError.cannotReadPairing
         }
 
         // Gate before touching AVAudioSession: AudioRecordingIntent requires Live Activities.
@@ -231,7 +288,13 @@ final class DictationCoordinator: ObservableObject {
         }
 
         let startedAt = Date()
-        try await liveActivityManager.startListening(startedAt: startedAt)
+        do {
+            try await liveActivityManager.startListening(startedAt: startedAt)
+        } catch let error as VoiceForTerminalError {
+            throw error
+        } catch {
+            throw VoiceForTerminalError.cannotStartActivity
+        }
 
         if Task.isCancelled {
             await liveActivityManager.endImmediately()
@@ -241,6 +304,7 @@ final class DictationCoordinator: ObservableObject {
         do {
             _ = try recorder.startRecording { [weak self] reason in
                 Task { @MainActor [weak self] in
+                    guard self?.currentStartedAt == startedAt else { return }
                     await self?.handleAutoStop(reason: reason)
                 }
             }
@@ -251,15 +315,15 @@ final class DictationCoordinator: ObservableObject {
         } catch {
             setRecordingActive(false)
             recorder.cancelRecording()
-            await liveActivityManager.finishFailed(
-                startedAt: startedAt,
-                message: error.localizedDescription
-            )
-            throw error
+            let failure = AudioRecorderError.startFailure(error)
+            if requestPermissionIfNeeded {
+                await liveActivityManager.finishFailed(startedAt: startedAt, message: failure.localizedDescription, alert: false)
+            }
+            throw failure
         }
     }
 
-    func stopAndUpload() async {
+    func stopAndUpload(reason: SilenceDetector.StopReason? = nil) async {
         guard isRecording else { return }
         setRecordingActive(false)
 
@@ -271,7 +335,13 @@ final class DictationCoordinator: ObservableObject {
         defer { backgroundTask.end() }
 
         guard let fileURL = recorder.stopRecording() else {
-            await liveActivityManager.endImmediately()
+            if let cutOff = Self.cutOffDescription(for: reason) {
+                let message = "\(cutOff). No Clip to send."
+                lastStatusMessage = message
+                await liveActivityManager.finishFailed(startedAt: startedAt, message: message, alert: false)
+            } else {
+                await liveActivityManager.endImmediately()
+            }
             return
         }
 
@@ -281,7 +351,8 @@ final class DictationCoordinator: ObservableObject {
             language: settingsStore.language,
             startedAt: startedAt,
             audioDuration: audioDuration,
-            updateLiveActivity: true
+            updateLiveActivity: true,
+            reason: reason
         )
     }
 
@@ -299,6 +370,7 @@ final class DictationCoordinator: ObservableObject {
             audioDuration: nil,
             updateLiveActivity: false
         )
+        await dismissFailedSendsIfNoClipIsLeft()
     }
 
     func discardUnsentClip(_ clip: UnsentClip) {
@@ -306,6 +378,13 @@ final class DictationCoordinator: ObservableObject {
         try? FileManager.default.removeItem(at: settingsStore.fileURL(for: clip))
         removeUnsentClip(clip)
         lastStatusMessage = nil
+        Task { await dismissFailedSendsIfNoClipIsLeft() }
+    }
+
+    /// "Open the app to send again" is wrong once every Unsent Clip was sent or discarded.
+    private func dismissFailedSendsIfNoClipIsLeft() async {
+        guard unsentClips.isEmpty else { return }
+        await liveActivityManager.dismissFailedSends()
     }
 
     /// Deletes every Unsent Clip that is an hour old (file and list entry) and drops entries whose file is gone.
@@ -334,14 +413,24 @@ final class DictationCoordinator: ObservableObject {
             let backgroundTask = beginUploadBackgroundTask()
             defer { backgroundTask.end() }
             recorder.cancelRecording()
-            await liveActivityManager.finishFailed(
-                startedAt: startedAt,
-                message: "No speech detected."
-            )
+            let message = "No speech detected."
+            lastStatusMessage = message
+            await liveActivityManager.finishFailed(startedAt: startedAt, message: message, alert: false)
             return
         }
 
-        await stopAndUpload()
+        await stopAndUpload(reason: reason)
+    }
+
+    private static func cutOffDescription(for reason: SilenceDetector.StopReason?) -> String? {
+        switch reason {
+        case .interrupted:
+            return "Interrupted"
+        case .maxDurationReached:
+            return "Stopped after \(Int(SilenceDetector.defaultMaxDuration / 60)) minutes"
+        default:
+            return nil
+        }
     }
 
     private func uploadFile(
@@ -349,19 +438,20 @@ final class DictationCoordinator: ObservableObject {
         language: DictationLanguage,
         startedAt: Date,
         audioDuration: TimeInterval?,
-        updateLiveActivity: Bool
+        updateLiveActivity: Bool,
+        reason: SilenceDetector.StopReason? = nil
     ) async {
+        let cutOff = Self.cutOffDescription(for: reason)
         // The clip is on the Unsent Clip list before the request starts, so a relaunch mid-upload
         // still finds it, and nothing a later upload does can replace it.
         saveUnsentClip(fileURL, language: language)
 
         let endpoints = settingsStore.receiverEndpoints
         guard !endpoints.isEmpty else {
-            let message = DictationClientError.invalidBaseURL.localizedDescription
-            lastStatusMessage = message
+            lastStatusMessage = DictationClientError.invalidBaseURL.localizedDescription
             pruneUnsentClips()
             if updateLiveActivity {
-                await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
+                await reportSendFailure(DictationClientError.invalidBaseURL, fileURL: fileURL, startedAt: startedAt)
             }
             return
         }
@@ -382,31 +472,47 @@ final class DictationCoordinator: ObservableObject {
         uploadTask = request
 
         if updateLiveActivity {
-            await liveActivityManager.updateUploading(startedAt: startedAt)
+            await liveActivityManager.updateUploading(startedAt: startedAt, message: nil)
         }
 
         do {
             let transcript = try await request.value
             removeUnsentClip(fileName: fileURL.lastPathComponent)
-            lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
-            finishUpload()
-            if updateLiveActivity {
-                await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
+            let state: DictationActivityAttributes.ContentState
+            if let cutOff {
+                let result = "\(cutOff), sent what was recorded."
+                lastStatusMessage = "\(result) \(transcript)"
+                let detail = reason == .interrupted ? "Sent what was recorded." : result
+                state = .init(phase: .interrupted, startedAt: startedAt, detail: detail)
+            } else {
+                lastStatusMessage = "Sent: \(transcript)"
+                state = .sent(startedAt: startedAt, preview: transcript)
             }
+            finishUpload()
+            await liveActivityManager.finishSent(state)
         } catch {
-            let message = error.localizedDescription
-            lastStatusMessage = message
+            lastStatusMessage = (cutOff.map { "\($0). " } ?? "") + error.localizedDescription
             finishUpload()
-            if updateLiveActivity {
-                await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
-            }
+            await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
         }
+    }
+
+    private func reportSendFailure(_ error: Error, fileURL: URL, startedAt: Date) async {
+        let kept = unsentClips.contains { $0.fileName == fileURL.lastPathComponent }
+        await liveActivityManager.finishFailed(
+            startedAt: startedAt,
+            message: DictationClientError.liveActivityMessage(for: error, kept: kept),
+            alert: true
+        )
     }
 
     /// Runs before the Live Activity ends: the UI never shows "Sending" next to the result, and a
     /// new upload may start while that end is still pending.
     private func finishUpload() {
         isUploading = false
+        if dictationErrorMessage == VoiceForTerminalError.stillSending.localizedDescription {
+            dictationErrorMessage = nil
+        }
         uploadingClipID = nil
         uploadTask = nil
         pruneUnsentClips()

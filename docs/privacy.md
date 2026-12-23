@@ -6,7 +6,7 @@
 
 - **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded, when replaced by a new test clip, or, if iOS closes /voice for terminal while a clip is kept, the next time you open /voice for terminal. Nothing leaves your device.
 - **Dictation to Your Receiver:** When you scan or enter your own receiver URL and bearer token, /voice for terminal uploads your `.m4a` recording directly over HTTPS to the receiver you configured (your own computer, on your Wi-Fi or, optionally, over Tailscale). The /voice for terminal developer never receives or has access to your audio or transcripts.
-- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that.
+- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, or your computer could not paste the text or heard no words, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that.
 
 ## Local Data Stored on Your Device
 
@@ -15,7 +15,9 @@
 
 ## Data Stored on Your Computer
 
-The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk. It keeps no history of Transcripts.
+The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk.
+
+It keeps the last Transcripts, at most 1,000 completed Clips, in memory for about an hour after their last request finishes, so that **Send Again** does not paste the same text twice. A Transcript stays in memory while any request is still using it. It never writes them to disk, and they are gone when the Receiver stops or restarts. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
 
 | What | Windows | macOS | Linux |
 | --- | --- | --- | --- |
@@ -49,7 +51,7 @@ On your iPhone:
 - **Microphone:** Used only when you actively start dictation or run the Offline Mic Test.
 - **Camera:** Used only to read the pairing QR code shown on your laptop after you tap **Scan Pairing Code**. /voice for terminal does not save or upload camera images.
 - **Local Network:** Used only to connect to your own laptop on your Wi-Fi. iOS asks the first time the app connects. /voice for terminal does not scan or contact any other device.
-- **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. After a successful upload, the Live Activity briefly shows a transcript preview. /voice for terminal marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
+- **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. A failed send can trigger a Live Activity alert with sound and retry instructions. The alert contains no Transcript. After a successful uninterrupted Dictation, the Live Activity briefly shows a transcript preview. /voice for terminal marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
 
 On your computer:
 

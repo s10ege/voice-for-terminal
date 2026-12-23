@@ -201,15 +201,31 @@ final class SettingsStore: @unchecked Sendable {
     }
 
     func loadToken() -> String {
-        tokenStore.loadToken() ?? ""
+        (try? tokenStore.loadToken()) ?? ""
     }
 
     func saveToken(_ token: String) throws {
         try tokenStore.saveToken(token)
     }
 
+    /// A scanned code supplies its own route. A manual edit must invalidate the old one.
+    func saveManualToken(_ token: String) throws -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = try tokenStore.loadToken() ?? ""
+        guard previous != trimmed else { return false }
+        try tokenStore.saveToken(trimmed)
+        guard localReceiver != nil else { return false }
+        localReceiver = nil
+        return true
+    }
+
     var isConfigured: Bool {
-        !receiverEndpoints.isEmpty && !loadToken().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (try? checkConfiguration()) == true
+    }
+
+    func checkConfiguration() throws -> Bool {
+        let token = try tokenStore.loadToken() ?? ""
+        return !receiverEndpoints.isEmpty && !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     static func normalizeBaseURL(_ raw: String) -> URL? {
