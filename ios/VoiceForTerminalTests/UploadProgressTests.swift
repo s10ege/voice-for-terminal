@@ -148,6 +148,16 @@ final class UploadProgressTests: XCTestCase {
         }
     }
 
+    func testAConnectionLostBeforeIOSReportedAnyProgressCountsAsReachedOnlyForAClip() {
+        let lost = URLError(.networkConnectionLost)
+        let clip = Data([0])
+        XCTAssertEqual(UploadProgress().explain(lost, sending: clip) as? DictationClientError, .uploadInterrupted)
+        // A lost health check has to stay a connection failure, so that Tailscale is tried next.
+        XCTAssertEqual(UploadProgress().explain(lost, sending: nil) as? URLError, lost)
+        let refused = URLError(.cannotConnectToHost)
+        XCTAssertEqual(UploadProgress().explain(refused, sending: clip) as? URLError, refused)
+    }
+
     func testAReceiverThatIsNotThereIsReportedAsUnreachable() async throws {
         for (name, transport) in transports {
             let receiver = try SilentReceiver(.keepsWaiting)

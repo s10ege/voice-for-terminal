@@ -17,7 +17,7 @@ struct URLSessionTransport: HTTPTransport {
         do {
             return try await session.data(for: request, delegate: progress)
         } catch {
-            throw progress.explain(error)
+            throw progress.explain(error, sending: request.httpBody)
         }
     }
 }
@@ -42,10 +42,12 @@ final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         }
     }
 
-    func explain(_ error: Error) -> Error {
+    func explain(_ error: Error, sending body: Data?) -> Error {
         lock.withLock {
-            guard sent > 0 else { return error }
-            return sent < total ? DictationClientError.uploadInterrupted : DictationClientError.noAnswer
+            // iOS reports progress late, but a connection can only be lost after it was made.
+            let wasReached = sent > 0 || (error as? URLError)?.code == .networkConnectionLost
+            guard body != nil, wasReached else { return error }
+            return sent == 0 || sent < total ? DictationClientError.uploadInterrupted : DictationClientError.noAnswer
         }
     }
 }

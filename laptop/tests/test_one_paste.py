@@ -38,9 +38,10 @@ class GatedTranscriber:
         self.make: Callable[[bytes], str] = lambda audio: f"text of {audio.decode()}"
 
     def transcribe(self, audio_bytes: bytes, *, language: str | None = None) -> str:
+        gate = self.gate  # A test may replace it for later Clips as soon as this one has started.
         self.received.append(audio_bytes)
         self.started.release()
-        assert self.gate.wait(timeout=10)
+        assert gate.wait(timeout=10)
         return self.make(audio_bytes)
 
 
@@ -50,6 +51,15 @@ class Receiver:
         self.server, self.transcriber, self.trust, self.hostname = server, transcriber, trust, hostname
         self.pasted: list[str] = []
         server.paster = self.paste
+        self.arrived = threading.Semaphore(0)
+        find = server.recent_clips.find
+
+        def find_and_tell(clip_id: str | None) -> object:
+            found = find(clip_id)
+            self.arrived.release()
+            return found
+
+        server.recent_clips.find = find_and_tell
 
     def paste(self, text: str) -> str:
         self.pasted.append(text)
@@ -189,8 +199,8 @@ def test_a_second_request_during_the_first_shares_its_transcript_and_paste(
     phones = [receiver.send(CLIP)]
     assert receiver.transcriber.started.acquire(timeout=5)
     phones.append(receiver.send(CLIP))
-    # A second Transcript would start at once.
-    assert not receiver.transcriber.started.acquire(timeout=0.3)
+    for _ in phones:
+        assert receiver.arrived.acquire(timeout=5)
     for index in leaving:
         receiver.leave(phones[index])
     receiver.transcriber.gate.set()
@@ -277,7 +287,8 @@ def test_a_failed_or_empty_transcript_is_not_remembered(
     phones = [receiver.send(CLIP)]
     assert receiver.transcriber.started.acquire(timeout=5)
     phones.append(receiver.send(CLIP))
-    assert not receiver.transcriber.started.acquire(timeout=0.3)
+    for _ in phones:
+        assert receiver.arrived.acquire(timeout=5)
     receiver.transcriber.gate.set()
     assert [answer(phone) for phone in phones] == [expected] * 2
     assert receiver.pasted == []
@@ -306,7 +317,10 @@ def test_the_receiver_remembers_a_fixed_number_of_clips(
     assert transcriber.received[4:] == [b"one"]
 
     # A Clip that is still being transcribed is not forgotten, however many others finish.
+    while receiver.arrived.acquire(blocking=False):
+        pass
     slow_again = receiver.send("slow", b"slow")
+    assert receiver.arrived.acquire(timeout=5)
     held.set()
     assert answer(slow) == answer(slow_again) == (200, {"text": "text of slow", "pasted": True})
     assert receiver.pasted.count("text of slow") == 1
