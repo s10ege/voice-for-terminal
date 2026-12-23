@@ -1568,6 +1568,13 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyDeniedMicrophoneAccessLinksToAppSettings() {
+        XCTAssertEqual(SettingsView.microphoneSettingsURL(for: .denied)?.absoluteString, UIApplication.openSettingsURLString)
+        XCTAssertNil(SettingsView.microphoneSettingsURL(for: .undetermined))
+        XCTAssertNil(SettingsView.microphoneSettingsURL(for: .granted))
+    }
+
+    @MainActor
     func testApplicationIdleTimerControllerSyncsWithUIApplication() {
         let original = UIApplication.shared.isIdleTimerDisabled
         defer { UIApplication.shared.isIdleTimerDisabled = original }

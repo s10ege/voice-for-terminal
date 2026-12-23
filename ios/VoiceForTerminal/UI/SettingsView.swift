@@ -193,8 +193,11 @@ struct SettingsView: View {
                         if micPermission == .granted {
                             Text("Allowed")
                                 .foregroundStyle(.green)
+                        } else if let settingsURL = Self.microphoneSettingsURL(for: micPermission) {
+                            Link("Open Settings", destination: settingsURL)
+                                .accessibilityLabel("Open Settings to allow microphone access")
                         } else {
-                            Button(micPermission == .undetermined ? "Allow" : "Denied") {
+                            Button("Allow") {
                                 Task {
                                     _ = await AVAudioApplication.requestRecordPermission()
                                     micPermission = AVAudioApplication.shared.recordPermission
@@ -490,6 +493,10 @@ struct SettingsView: View {
         @unknown default:
             break
         }
+    }
+
+    static func microphoneSettingsURL(for permission: AVAudioApplication.recordPermission) -> URL? {
+        permission == .denied ? URL(string: UIApplication.openSettingsURLString) : nil
     }
 
     private func refreshPermissionState() {
