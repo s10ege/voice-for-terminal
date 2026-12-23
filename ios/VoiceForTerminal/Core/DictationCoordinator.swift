@@ -314,10 +314,11 @@ final class DictationCoordinator: ObservableObject {
         } catch {
             setRecordingActive(false)
             recorder.cancelRecording()
+            let failure = AudioRecorderError.startFailure(error)
             if requestPermissionIfNeeded {
-                await liveActivityManager.finishFailed(startedAt: startedAt, message: error.localizedDescription, alert: false)
+                await liveActivityManager.finishFailed(startedAt: startedAt, message: failure.localizedDescription, alert: false)
             }
-            throw error
+            throw failure
         }
     }
 

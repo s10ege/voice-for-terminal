@@ -1241,6 +1241,20 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testCallBlocksInAppRecordingWithoutShowingSystemText() async {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.recorder.startError = NSError(
+            domain: NSOSStatusErrorDomain,
+            code: Int(AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue)
+        )
+        await fixture.coordinator.startDictationFromApp()
+        XCTAssertEqual(fixture.coordinator.dictationErrorMessage,
+                       "Another app or a call is using the microphone. Try again afterwards.")
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, fixture.coordinator.dictationErrorMessage)
+        XCTAssertEqual(fixture.liveActivity.finishFailedCount, 1)
+    }
+
+    @MainActor
     func testRecorderStoppingOnItsOwnKeepsTheClipWhenSendingFails() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.transport.setDefaultHandler { _ in throw URLError(.notConnectedToInternet) }

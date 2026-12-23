@@ -1,11 +1,25 @@
 import AVFoundation
 import Foundation
 
-enum AudioRecorderError: Error, LocalizedError {
+enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
     case failedToStart
+    case microphoneBusy
 
-    var errorDescription: String? {
+    static func startFailure(_ error: Error) -> AudioRecorderError {
+        let system = error as NSError
+        let busy: [AVAudioSession.ErrorCode] = [.insufficientPriority, .cannotInterruptOthers, .isBusy]
+        if system.domain == NSOSStatusErrorDomain, busy.contains(where: { Int($0.rawValue) == system.code }) {
+            return .microphoneBusy
+        }
+        return .failedToStart
+    }
+
+    var errorDescription: String? { String(localized: localizedStringResource) }
+
+    var localizedStringResource: LocalizedStringResource {
         switch self {
+        case .microphoneBusy:
+            return "Another app or a call is using the microphone. Try again afterwards."
         case .failedToStart:
             return "Unable to start microphone recording."
         }
