@@ -70,7 +70,7 @@ struct PinnedURLSessionTransport: HTTPTransport {
             if delegate.didReject {
                 throw CertificatePinningError.mismatch
             }
-            throw progress.explain(error)
+            throw progress.explain(error, sending: request.httpBody)
         }
     }
 }

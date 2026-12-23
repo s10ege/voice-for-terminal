@@ -143,7 +143,7 @@ Error status codes on `POST /dictate`:
 #### One Clip, one paste
 
 - **A client that left gets no late paste.** If the connection closes before the paste, the Receiver does not paste. If the network just disappears, the Receiver cannot see that and may still paste.
-- **The same Clip is pasted at most once.** The app sends the Clip's file name as its id in `X-Voice-For-Terminal-Clip`, and the same id again with **Send Again**, over either listener. The Receiver keeps the Transcripts of the last 100 ids for one hour, in memory only. For an id it knows, it does not make the Transcript again: it waits for one that is still being made, pastes one that was not pasted yet, and only returns the text of one that was.
+- **The same Clip is pasted at most once.** The app sends the Clip's file name as its id in `X-Voice-For-Terminal-Clip`, and the same id again with **Send Again**, over either listener. The Receiver keeps the Transcripts of the last 100 ids for one hour, in memory only. For an id it knows, it does not make the Transcript again: it waits for one that is still being made, pastes one that was not pasted yet, and only returns the text of one that was. One exception: if a paste tool pastes but then reports an error or takes longer than 5 seconds, the Receiver counts that as not pasted.
 - **Failed and empty Transcripts are not kept**, and neither is anything from a client without an id: its text is dropped if it leaves before the paste.
 - **After a Receiver restart** the memory is empty, so **Send Again** makes the Transcript again and pastes it, also if it was pasted before the restart.
 
