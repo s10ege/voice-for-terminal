@@ -1102,6 +1102,10 @@ choose_start_dictation_shortcut() {
     return 0
   fi
   default="${choices%%$'\t'*}"
+  if [[ ! -w "$config_file" ]]; then
+    warn "$config_file is not writable, so no Start-Dictation shortcut was saved. Add this line to it and re-run this installer: start_dictation_shortcut = \"$default\""
+    return 0
+  fi
 
   find_terminal
   if [[ -n "$TTY_INPUT" ]]; then
@@ -1278,7 +1282,7 @@ PY
 
   if [[ -z "$file" ]]; then
     info "To start a Dictation with a key press, bind $label in your compositor config to this command:"
-    info "  $NOTIFY_COMMAND"
+    info "  $HOME${NOTIFY_COMMAND#\~}"
   fi
   warn_if_no_ntfy_topic "$venv_python" "$config_file"
 }

@@ -1439,10 +1439,15 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
 NOTIFY = "~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify"
 MANUAL_HINT = "in your compositor config to this command:"
 BEGIN = ">>> voice-for-terminal Start-Dictation shortcut (managed by install.sh) >>>"
+needs_file_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="root can write read-only files")
 
 
 def _config_file(h: InstallerHarness) -> Path:
     return h.home / ".config" / "voice-for-terminal" / "config.toml"
+
+
+def _manual_command(h: InstallerHarness) -> str:
+    return f"{h.home}/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify"
 
 
 def _shortcut(h: InstallerHarness) -> str:
@@ -1486,7 +1491,7 @@ def test_noninteractive_install_saves_the_default_shortcut_and_edits_no_composit
     assert conf.read_text(encoding="utf-8") == original
     assert MANUAL_HINT in res.stdout
     assert "bind Super+Shift+V in your" in res.stdout
-    assert NOTIFY in res.stdout
+    assert _manual_command(h) in res.stdout
     assert "ntfy_topic_url" in res.stderr
 
 
@@ -1665,6 +1670,29 @@ def test_keys_go_by_position_when_the_layout_types_no_latin_letters(layout: str,
     assert hyprland_keys("super+shift+v", layout, variant) == (["SUPER", "SHIFT"], key)
 
 
+@needs_file_permissions
+def test_read_only_config_does_not_stop_the_upgrade(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    config = _config_file(h)
+    config.parent.mkdir(parents=True)
+    original = 'token = "test-token"\nhost = "127.0.0.1"\nport = 8765\n'
+    config.write_text(original, encoding="utf-8")
+    assert h.run().returncode == 0
+    config.write_text(original, encoding="utf-8")
+    config.chmod(0o444)
+    h.log_file.unlink()
+
+    res = h.run_with_terminal("s\n")
+
+    assert res.returncode == 0, res.stderr
+    assert config.read_text(encoding="utf-8") == original
+    assert f"{config} is not writable" in res.stderr
+    assert 'start_dictation_shortcut = "super+shift+v"' in res.stderr
+    assert "Choose [" not in res.stdout
+    assert "systemctl --user restart voice-for-terminal.service" in h.calls()
+
+
+@needs_file_permissions
 @pytest.mark.parametrize("managed", [False, True])
 def test_read_only_compositor_config_does_not_stop_the_install(tmp_path: Path, managed: bool) -> None:
     h = InstallerHarness(tmp_path)
@@ -1683,10 +1711,11 @@ def test_read_only_compositor_config_does_not_stop_the_install(tmp_path: Path, m
     assert f"{conf} is not writable" in res.stdout + res.stderr
     assert "Add the keybind" not in res.stdout
     assert f"bind Super+{'Alt' if managed else 'Shift'}+V in your compositor config" in res.stdout
-    assert NOTIFY in res.stdout
+    assert _manual_command(h) in res.stdout
     assert "Pair" in res.stdout
 
 
+@needs_file_permissions
 @pytest.mark.parametrize("purge", [False, True])
 def test_read_only_compositor_config_does_not_stop_the_removal(tmp_path: Path, purge: bool) -> None:
     h = InstallerHarness(tmp_path)
@@ -1871,7 +1900,7 @@ def test_other_desktop_leaves_old_hyprland_files_alone_and_prints_command(
     assert target.read_text(encoding="utf-8") == installed
     assert MANUAL_HINT in rerun.stdout
     assert "bind Super+Alt+V in your" in rerun.stdout
-    assert NOTIFY in rerun.stdout
+    assert _manual_command(h) in rerun.stdout
 
 
 def test_other_desktop_interactive_install_does_not_prompt_for_old_hyprland_files(tmp_path: Path) -> None:
@@ -1890,4 +1919,4 @@ def test_other_desktop_interactive_install_does_not_prompt_for_old_hyprland_file
     assert "Add the keybind" not in res.stdout
     assert MANUAL_HINT in res.stdout
     assert "bind Super+Shift+V in your" in res.stdout
-    assert NOTIFY in res.stdout
+    assert _manual_command(h) in res.stdout
