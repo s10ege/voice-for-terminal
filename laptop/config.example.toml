@@ -62,8 +62,8 @@ ntfy_click_url = "voice-for-terminal://dictate"
 
 # Global shortcut that sends the "speak now" notification (macOS and Windows Receivers; install.sh
 # and install.ps1 offer a choice. On Windows, cmd means the Windows key and "ctrl+alt+v" is default).
-# Modifiers (cmd, ctrl, alt, shift; super on Linux only) and one letter (a-z), joined by "+". The key
-# follows your keyboard layout. On Linux install.sh offers it as a compositor keybind (Hyprland or
-# Omarchy), so re-run install.sh after changing or clearing it. Needs ntfy_topic_url above. Leave it out or empty
-# for no shortcut.
+# Modifiers (ctrl, alt, shift, cmd on macOS and Windows, super on Linux) and one letter (a-z), joined
+# by "+". The key follows your keyboard layout. On Linux install.sh offers it as a compositor keybind
+# (Hyprland or Omarchy, "super+shift+v" is default), so re-run install.sh after changing or clearing
+# it. Needs ntfy_topic_url above. Leave it out or empty for no shortcut.
 # start_dictation_shortcut = "cmd+ctrl+v"
