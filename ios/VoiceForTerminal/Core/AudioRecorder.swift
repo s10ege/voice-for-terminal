@@ -26,6 +26,34 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
     }
 }
 
+/// The session operations used by capture, injectable without a physical microphone.
+@MainActor
+protocol RecordingAudioSession: AnyObject {
+    func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
+    func preferBuiltInMicrophone() throws
+}
+
+extension AVAudioSession: RecordingAudioSession {
+    func preferBuiltInMicrophone() throws {
+        try setPreferredInput(availableInputs?.first { $0.portType == .builtInMic })
+    }
+}
+
+/// The recorder operations used by capture, including a refused record() start.
+@MainActor
+protocol AudioCapturing: AnyObject {
+    var currentTime: TimeInterval { get }
+    var isRecording: Bool { get }
+    var isMeteringEnabled: Bool { get set }
+    func record() -> Bool
+    func stop()
+    func updateMeters()
+    func averagePower(forChannel channelNumber: Int) -> Float
+}
+
+extension AVAudioRecorder: AudioCapturing {}
+
 /// Abstraction over audio capture so Debug UI tests can feed a bundled sample clip
 /// through `DictationCoordinator` without touching Release builds.
 @MainActor
@@ -78,7 +106,9 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
 
     private let recordingsDirectory: URL
     private let filePrefix: String
-    private var recorder: AVAudioRecorder?
+    private let session: RecordingAudioSession
+    private let makeRecorder: @MainActor (URL, [String: Any]) throws -> AudioCapturing
+    private var recorder: AudioCapturing?
     private var meterTimer: Timer?
     private var silenceDetector: SilenceDetector
     private var onMeter: (@MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void)?
@@ -88,11 +118,15 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     init(
         silenceDetector: SilenceDetector = SilenceDetector(),
         recordingsDirectory: URL = AudioRecorder.recordingsDirectory,
-        filePrefix: String = "dictation"
+        filePrefix: String = "dictation",
+        session: RecordingAudioSession? = nil,
+        makeRecorder: (@MainActor (URL, [String: Any]) throws -> AudioCapturing)? = nil
     ) {
         self.silenceDetector = silenceDetector
         self.recordingsDirectory = recordingsDirectory
         self.filePrefix = filePrefix
+        self.session = session ?? AVAudioSession.sharedInstance()
+        self.makeRecorder = makeRecorder ?? { try AVAudioRecorder(url: $0, settings: $1) }
     }
 
     func startRecording(
@@ -108,12 +142,11 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
         let directory = try prepareRecordingsDirectory()
         let fileURL = directory.appendingPathComponent("\(filePrefix)-\(UUID().uuidString).m4a")
 
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .default)
-        try session.setActive(true)
+        try session.setCategory(.record, mode: .default, options: [])
+        try session.setActive(true, options: [])
 
         do {
-            let newRecorder = try AVAudioRecorder(url: fileURL, settings: Self.recordingSettings)
+            let newRecorder = try makeRecorder(fileURL, Self.recordingSettings)
             newRecorder.isMeteringEnabled = true
             guard newRecorder.record() else {
                 deactivateSession()
@@ -205,7 +238,7 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     }
 
     private func deactivateSession() {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func prepareRecordingsDirectory() throws -> URL {

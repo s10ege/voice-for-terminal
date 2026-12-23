@@ -1304,7 +1304,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testCallBlocksInAppRecordingWithoutShowingSystemText() async {
+    func testBackgroundRefusalExplainsInAppFallbackWithoutShowingSystemText() async {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.recorder.startError = NSError(
             domain: NSOSStatusErrorDomain,
@@ -1312,9 +1312,139 @@ final class DictationCoordinatorTests: XCTestCase {
         )
         await fixture.coordinator.startDictationFromApp()
         XCTAssertEqual(fixture.coordinator.dictationErrorMessage,
-                       "Another app or a call is using the microphone. Try again afterwards.")
+                       "iOS did not allow the microphone from the Lock Screen. Open the app and start there.")
+        XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode, 560557684)
         XCTAssertEqual(fixture.liveActivity.lastFailedMessage, fixture.coordinator.dictationErrorMessage)
         XCTAssertEqual(fixture.liveActivity.finishFailedCount, 1)
+    }
+
+    @MainActor
+    func testCallerSelectsSessionSettingsAndKeepsClipQuality() async throws {
+        for caller in ["intent", "app", "link", "offline"] {
+            let session = RecordingTestSession()
+            let capture = RecordingTestCapture()
+            var settings: [String: Any] = [:]
+            let recorder = AudioRecorder(recordingsDirectory: tempDir, session: session, makeRecorder: { _, requested in
+                settings = requested
+                return capture
+            })
+            defer { recorder.cancelRecording() }
+            if caller == "offline" {
+                let controller = OfflineMicTestController(
+                    recorder: recorder,
+                    player: ScenePhaseTestAudioPlayer(),
+                    requestPermission: { true },
+                    clipsDirectory: tempDir,
+                    observeAudioInterruptions: false
+                )
+                await controller.startRecording()
+                XCTAssertTrue(controller.isRecording)
+            } else {
+                let coordinator = DictationCoordinator(
+                    settingsStore: makeSettingsStore(language: .auto),
+                    recorder: recorder,
+                    liveActivityManager: CoordinatorTestLiveActivityManager(),
+                    isMicrophonePermissionGranted: { true },
+                    requestMicrophonePermission: { true },
+                    observeAudioInterruptions: false,
+                    idleTimerController: CoordinatorTestIdleTimerController()
+                )
+                if caller == "intent" {
+                    try await coordinator.toggleDictation()
+                } else if caller == "link" {
+                    await coordinator.handleIncomingURL(URL(string: "voice-for-terminal://dictate")!)
+                } else {
+                    await coordinator.toggleDictationFromApp()
+                }
+                XCTAssertTrue(coordinator.isRecording, caller)
+            }
+            XCTAssertEqual(session.categories, [caller == "intent" ? .playAndRecord : .record], caller)
+            XCTAssertEqual(session.modes, [.default], caller)
+            XCTAssertEqual(session.categoryOptions, [caller == "intent" ? .mixWithOthers : []], caller)
+            XCTAssertEqual(session.activations, [true], caller)
+            XCTAssertEqual(session.activationOptions, [[]], caller)
+            XCTAssertEqual(session.inputRequests, caller == "intent" ? 1 : 0, caller)
+            XCTAssertEqual(capture.startCount, 1, caller)
+            XCTAssertTrue(capture.isMeteringEnabled, caller)
+            XCTAssertEqual(settings as NSDictionary, AudioRecorder.recordingSettings as NSDictionary, caller)
+            XCTAssertEqual(settings[AVFormatIDKey] as? Int, Int(kAudioFormatMPEG4AAC))
+            XCTAssertEqual(settings[AVSampleRateKey] as? Int, 16_000)
+            XCTAssertEqual(settings[AVNumberOfChannelsKey] as? Int, 1)
+            XCTAssertEqual(settings[AVEncoderAudioQualityKey] as? Int, AVAudioQuality.high.rawValue)
+            XCTAssertEqual(settings[AVEncoderBitRateKey] as? Int, 32_000)
+        }
+    }
+
+    @MainActor
+    func testIntentInputSelectionFailureDeactivatesBeforeReportingAndDoesNotRetry() async {
+        let session = RecordingTestSession()
+        session.failure = .input
+        let capture = RecordingTestCapture()
+        let recorder = AudioRecorder(recordingsDirectory: tempDir, session: session, makeRecorder: { _, _ in capture })
+        defer { recorder.cancelRecording() }
+        let activity = CoordinatorTestLiveActivityManager()
+        let coordinator = DictationCoordinator(
+            settingsStore: makeSettingsStore(language: .auto),
+            recorder: recorder,
+            liveActivityManager: activity,
+            isMicrophonePermissionGranted: { true },
+            observeAudioInterruptions: false,
+            idleTimerController: CoordinatorTestIdleTimerController()
+        )
+        activity.onFinishFailed = {
+            XCTAssertEqual(session.activations.last, false)
+        }
+        do {
+            try await coordinator.toggleDictation()
+            XCTFail("Expected input selection to fail")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "iOS did not allow the microphone from the Lock Screen. Open the app and start there.")
+        }
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(session.inputRequests, 1)
+        XCTAssertEqual(capture.startCount, 0)
+        XCTAssertEqual(coordinator.microphoneStartErrorCode, 560557684)
+        XCTAssertFalse(activity.lastFailedMessage?.contains("560557684") ?? true)
+    }
+
+    @MainActor
+    func testMicrophoneStartCodeIsKeptOnlyForTheAppsCurrentStartError() async throws {
+        for fromIntent in [true, false] {
+            for code in [AVAudioSession.ErrorCode.cannotInterruptOthers, .insufficientPriority, .isBusy] {
+                let fixture = makeFixture(initialIdleTimerDisabled: false)
+                fixture.recorder.startError = NSError(domain: NSOSStatusErrorDomain, code: Int(code.rawValue))
+                if fromIntent {
+                    do {
+                        try await fixture.coordinator.toggleDictation()
+                        XCTFail("Expected microphone start failure")
+                    } catch {
+                        XCTAssertFalse(error.localizedDescription.contains("Code:"))
+                    }
+                } else {
+                    await fixture.coordinator.startDictationFromApp()
+                }
+                XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode, Int(code.rawValue))
+                XCTAssertFalse(fixture.liveActivity.lastFailedMessage?.contains("Code:") ?? true)
+                XCTAssertFalse(fixture.liveActivity.lastFailedMessage?.contains(String(code.rawValue)) ?? true)
+                XCTAssertEqual(fixture.recorder.startCount, 1)
+                XCTAssertEqual(fixture.recorder.cancelCount, 1)
+                XCTAssertFalse(fixture.coordinator.isRecording)
+
+                fixture.settingsStore.baseURLString = ""
+                await fixture.coordinator.startDictationFromApp()
+                XCTAssertEqual(fixture.coordinator.dictationErrorMessage, DictationCoordinator.inAppNotConfiguredMessage)
+                XCTAssertNil(fixture.coordinator.microphoneStartErrorCode)
+
+                fixture.settingsStore.baseURLString = baseURL.absoluteString
+                fixture.recorder.startError = nil
+                await fixture.coordinator.startDictationFromApp()
+                XCTAssertTrue(fixture.coordinator.isRecording)
+                XCTAssertNil(fixture.coordinator.dictationErrorMessage)
+                XCTAssertNil(fixture.coordinator.microphoneStartErrorCode)
+                await fixture.coordinator.stopAndUpload()
+            }
+        }
     }
 
     @MainActor

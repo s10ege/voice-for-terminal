@@ -85,6 +85,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var uploadingClipID: String?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
+    @Published private(set) var microphoneStartErrorCode: Int?
     @Published private(set) var pendingPairingRequest: PairingRequest?
 
     private let settingsStore: SettingsStore
