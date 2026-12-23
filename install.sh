@@ -31,6 +31,11 @@ UPDATE_DIR=""
 NOTIFY_COMMAND='~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify'
 KEYBIND_BEGIN='>>> voice-for-terminal Start-Dictation shortcut'
 KEYBIND_END='<<< voice-for-terminal Start-Dictation shortcut'
+# Ends the one line this installer adds to a shell start file, so that the uninstall finds it.
+PATH_MARK='# voice-for-terminal: voice-qr command (managed by install.sh)'
+# What to type to show the pairing code again, and a note to it; see install_pair_command.
+PAIR_COMMAND=""
+PAIR_NOTE=""
 
 cleanup() {
   # A second Ctrl+C must not stop this halfway.
@@ -212,8 +217,9 @@ config, bearer token and certificate.
 Options:
   --uninstall      Stop and remove the Receiver service (systemd user unit on Linux,
                    LaunchAgent on macOS), remove its Tailscale Serve route when that
-                   route still points at this Receiver, and remove the install
-                   directory (~/.local/share/voice-for-terminal). Keeps
+                   route still points at this Receiver, and remove the voice-qr
+                   command and the install directory
+                   (~/.local/share/voice-for-terminal). Keeps
                    ~/.config/voice-for-terminal (config, certificate, bearer token),
                    so installing again needs no new Pairing.
   --purge          Only with --uninstall: also remove everything else the Receiver
@@ -995,6 +1001,9 @@ run_install_linux() {
     "${layout:+Keyboard layout: $layout. These shortcuts work on it.}"
   wire_start_dictation_keybind "$venv_python" "$config_file"
 
+  local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
+  install_pair_command "$pair_bin"
+
   install_systemd_service "$install_dir" "$systemd_dir" "$local_url"
 
   open_firewall_for_local_network "$venv_python" "$config_file"
@@ -1004,7 +1013,6 @@ run_install_linux() {
     tailscale_serving=1
   fi
 
-  local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
   wait_for_health "$local_url" "$health_timeout" "$health_interval" "$pair_bin"
 
   local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
@@ -1019,8 +1027,8 @@ run_install_linux() {
   printf '/voice for terminal laptop receiver is ready.\n'
   printf '\n'
   printf 'Config file : %s\n' "$config_file"
-  printf 'Pair again  : %s\n' "$pair_bin"
-  printf 'Manual token: %s --show-token\n' "$pair_bin"
+  printf 'Pair again  : %s%s\n' "$PAIR_COMMAND" "$PAIR_NOTE"
+  printf 'Manual token: %s --show-token\n' "$PAIR_COMMAND"
   printf 'Service logs: journalctl --user -u %s -f\n' "$SERVICE_NAME"
   printf 'Upgrade     : re-run this installer (keeps your config.toml)\n'
   print_uninstall_commands "$install_dir"
@@ -1643,6 +1651,137 @@ PY
   warn_if_no_ntfy_topic "$venv_python" "$config_file"
 }
 
+# Prints the file that new terminals of the user's shell read, or nothing for an unknown shell.
+shell_start_file() {
+  local file
+
+  case "${SHELL:-}" in
+    */zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    */fish) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" ;;
+    */bash)
+      if [[ "$(uname -s)" != "Darwin" ]]; then
+        printf '%s\n' "$HOME/.bashrc"
+        return 0
+      fi
+      # Terminals on macOS open login shells, for which bash reads only the first of these.
+      for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        if [[ -e "$file" ]]; then
+          printf '%s\n' "$file"
+          return 0
+        fi
+      done
+      printf '%s\n' "$HOME/.bash_profile"
+      ;;
+  esac
+}
+
+# Adds a line to a start file, on a line of its own when the file does not end with a newline.
+add_start_line() {
+  local file="$1"
+  local line="$2"
+
+  mkdir -p "$(dirname "$file")" || return 1
+  if [[ -s "$file" && -n "$(tail -c 1 "$file")" ]]; then
+    line=$'\n'"$line"
+  fi
+  printf '%s\n' "$line" >>"$file"
+}
+
+# Puts voice-qr, a link to the pairing program, into ~/.local/bin and offers to add that folder
+# to the PATH. Never fatal: when it cannot be done, PAIR_COMMAND is the long command.
+install_pair_command() {
+  local pair_bin="$1"
+  local bin_dir="$HOME/.local/bin"
+  local link="$bin_dir/voice-qr"
+  local file line other foreign="" answer="n"
+
+  PAIR_COMMAND="$(printf '%q' "$pair_bin")"
+  if [[ -e "$link" || -L "$link" ]] && [[ "$(readlink "$link")" != "$pair_bin" ]]; then
+    foreign="$link"
+  fi
+  while IFS= read -r other; do
+    if [[ -n "$other" && ! "$other" -ef "$pair_bin" ]]; then
+      foreign="$other"
+    fi
+  done <<<"$(type -aP voice-qr || true)"
+  if [[ -n "$foreign" ]]; then
+    warn "$foreign is not from this installer, so it was left alone. To show the pairing code again, run: $PAIR_COMMAND"
+    return 0
+  fi
+  if [[ ! -L "$link" ]] && ! { mkdir -p "$bin_dir" && ln -s "$pair_bin" "$link"; }; then
+    warn "Could not create $link. To show the pairing code again, run: $PAIR_COMMAND"
+    return 0
+  fi
+  if [[ ":$PATH:" == *":$bin_dir:"* ]]; then
+    PAIR_COMMAND="voice-qr"
+    return 0
+  fi
+
+  # shellcheck disable=SC2016
+  if [[ "${SHELL:-}" == */fish ]]; then
+    line='set -gx PATH $PATH "$HOME/.local/bin"'
+  else
+    line='export PATH="$PATH:$HOME/.local/bin"'
+  fi
+  line="$line $PATH_MARK"
+  file="$(shell_start_file)"
+  if [[ -z "$file" || ( -e "$file" && ! -w "$file" ) ]] && ! grep -qsF -- "$PATH_MARK" "$file"; then
+    info "To type voice-qr in any new terminal, add this line to ${file:-the start file of your shell}:"
+    info "  $line"
+    return 0
+  fi
+  if ! grep -qsF -- "$PATH_MARK" "$file"; then
+    info "The command voice-qr shows the pairing code again. It is in $bin_dir, where your terminal does not look yet."
+    find_terminal
+    if [[ -n "$TTY_INPUT" ]]; then
+      printf 'Add this folder to your PATH in %s? [Y/n]: ' "$file"
+      IFS= read -r answer <"$TTY_INPUT" || answer="n"
+    fi
+    case "$answer" in
+      ""|y|Y|yes|Yes) add_start_line "$file" "$line" || answer="n" ;;
+      *) answer="n" ;;
+    esac
+    if [[ "$answer" == "n" ]]; then
+      info "To type voice-qr in any new terminal, run this line once:"
+      info "  printf '\\n%s\\n' '$line' >> $(printf '%q' "$file")"
+      return 0
+    fi
+    info "Added $bin_dir to your PATH in $file."
+  fi
+  PAIR_COMMAND="voice-qr"
+  PAIR_NOTE="   (in a new terminal)"
+}
+
+# Removes the voice-qr link and the PATH line, but only those of this installer.
+remove_pair_command() {
+  local pair_bin="$1"
+  local link="$HOME/.local/bin/voice-qr"
+  local file
+
+  if [[ -L "$link" && "$(readlink "$link")" == "$pair_bin" ]]; then
+    rm -f "$link"
+    info "Removed the command voice-qr."
+  elif [[ -e "$link" || -L "$link" ]]; then
+    info "Kept $link, which is not from this installer."
+  fi
+  for file in "${ZDOTDIR:-$HOME}/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" \
+    "$HOME/.profile" "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
+    if ! grep -qsF -- "$PATH_MARK" "$file"; then
+      continue
+    elif [[ ! -w "$file" ]]; then
+      warn "$file is not writable. Edit it to remove the line that ends with: $PATH_MARK"
+    else
+      TMP_CONFIG="$(mktemp)"
+      grep -vF -- "$PATH_MARK" "$file" >"$TMP_CONFIG" || true
+      # Written in place, so a symlinked file stays a symlink.
+      cat "$TMP_CONFIG" >"$file"
+      rm -f "$TMP_CONFIG"
+      TMP_CONFIG=""
+      info "Removed the voice-qr line from $file."
+    fi
+  done
+}
+
 run_install_macos() {
   local archive_url="${VOICE_FOR_TERMINAL_ARCHIVE_URL:-$DEFAULT_ARCHIVE_URL}"
   local install_dir="$HOME/.local/share/voice-for-terminal"
@@ -1690,6 +1829,9 @@ run_install_macos() {
     warn_if_no_ntfy_topic "$venv_python" "$config_file"
   fi
 
+  local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
+  install_pair_command "$pair_bin"
+
   explain_incoming_connections
   if [[ "$MACOS_MAJOR" -ge 15 ]]; then
     explain_local_network
@@ -1704,7 +1846,6 @@ run_install_macos() {
 
   guide_accessibility "$venv_python" "$install_dir/runtime"
 
-  local pair_bin="$install_dir/.venv/bin/voice-for-terminal-pair"
   wait_for_health_macos "$local_url" "$health_timeout" "$health_interval" "$log_file" "$pair_bin"
 
   local speed_bin="$install_dir/.venv/bin/voice-for-terminal-speed"
@@ -1719,8 +1860,8 @@ run_install_macos() {
   printf '/voice for terminal laptop receiver is ready.\n'
   printf '\n'
   printf 'Config file : %s\n' "$config_file"
-  printf 'Pair again  : %s\n' "$pair_bin"
-  printf 'Manual token: %s --show-token\n' "$pair_bin"
+  printf 'Pair again  : %s%s\n' "$PAIR_COMMAND" "$PAIR_NOTE"
+  printf 'Manual token: %s --show-token\n' "$PAIR_COMMAND"
   printf 'Service logs: tail -f %s\n' "$log_file"
   printf 'Upgrade     : re-run this installer (keeps your config.toml, token and certificate)\n'
   print_uninstall_commands "$install_dir"
@@ -1962,6 +2103,7 @@ run_uninstall() {
     uninstall_systemd_service
   fi
   remove_tailscale_serve_route "$install_dir" "$config_file"
+  remove_pair_command "$install_dir/.venv/bin/voice-for-terminal-pair"
 
   remove_or_keep_dir 1 "$install_dir" "the Receiver, its private Python and its virtualenv"
   rm -rf "$install_dir.download"
