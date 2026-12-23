@@ -17,6 +17,7 @@ import threading
 import time
 from typing import Callable, Protocol
 
+from tornado.http1connection import HTTP1ServerConnection
 from tornado.httpserver import HTTPServer
 from tornado.iostream import IOStream
 from tornado.netutil import bind_sockets
@@ -39,7 +40,12 @@ logger = logging.getLogger(__name__)
 MAX_BODY_BYTES = 25 * 1024 * 1024  # 25 MB contract limit
 LAN_IDLE_TIMEOUT = 60.0
 REQUEST_HEADER_TIMEOUT = 10.0
+# For everything but an accepted Clip. Leaves room for a slow phone's /health check (10 s), the headers
+# of its upload (10 s) and the rest of a body that is refused (60 s).
+CONNECTION_TIMEOUT = 90.0
 MAX_CONNECTIONS = 32
+# A phone holds one or two at a time, so several phones behind one address still fit.
+MAX_CONNECTIONS_PER_ADDRESS = 16
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
@@ -97,12 +103,25 @@ def _shorten(record: logging.LogRecord) -> bool:
 
 class _CappedHTTPServer(HTTPServer):
     def handle_stream(self, stream: IOStream, address: tuple) -> None:
+        receiver: VoiceForTerminalServer = self.request_callback.settings["receiver"]
         # Tornado tracks these even while their TLS handshake is still pending.
-        if len(self._connections) >= self.request_callback.settings["receiver"].max_connections:
+        if len(self._connections) >= receiver.max_connections:
             logger.info("Connection dropped: too many open connections")
             stream.close()
             return
+        # Tailscale passes on the connections of all phones from this computer's own address.
+        if address[0] != "127.0.0.1" and MAX_CONNECTIONS_PER_ADDRESS <= sum(
+            connection.context.remote_ip == address[0] for connection in self._connections
+        ):
+            logger.info("Connection dropped: too many open connections from one address")
+            stream.close()
+            return
+        receiver.start_deadline(stream)
         super().handle_stream(stream, address)
+
+    def on_close(self, server_conn: HTTP1ServerConnection) -> None:
+        self.request_callback.settings["receiver"].cancel_deadline(server_conn.stream)
+        super().on_close(server_conn)
 
 
 class VoiceForTerminalServer:
@@ -122,6 +141,7 @@ class VoiceForTerminalServer:
         max_connections: int = MAX_CONNECTIONS,
         request_header_timeout: float = REQUEST_HEADER_TIMEOUT,
         body_idle_timeout: float | None = None,
+        connection_timeout: float = CONNECTION_TIMEOUT,
     ) -> None:
         self.token = token
         self.word_lists = word_lists
@@ -133,6 +153,8 @@ class VoiceForTerminalServer:
         self.ssl_context = ssl_context
         self.request_header_timeout = request_header_timeout
         self.body_idle_timeout = LAN_IDLE_TIMEOUT if body_idle_timeout is None else body_idle_timeout
+        self.connection_timeout = connection_timeout
+        self._deadlines: dict[IOStream, asyncio.TimerHandle] = {}
         # Tornado avoids SO_REUSEADDR on Windows, where it permits two owners of a port.
         self._sockets = bind_sockets(server_address[1], server_address[0], family=socket.AF_INET)
         self.server_address = self._sockets[0].getsockname()
@@ -170,6 +192,15 @@ class VoiceForTerminalServer:
                 runner.run(serve())
         finally:
             self._closed.set()
+
+    def start_deadline(self, stream: IOStream) -> None:
+        """Close the connection after `connection_timeout`, whatever it does, unless a Clip is accepted on it."""
+        self.cancel_deadline(stream)
+        self._deadlines[stream] = self._loop.call_later(self.connection_timeout, stream.close)
+
+    def cancel_deadline(self, stream: IOStream) -> None:
+        if deadline := self._deadlines.pop(stream, None):
+            deadline.cancel()
 
     def shutdown(self) -> None:
         try:
@@ -227,6 +258,9 @@ class VoiceForTerminalHandler(RequestHandler):
                 self._rejection = (413, "body exceeds 25 MB limit")
             if languages:
                 self._language = languages[0].strip(" \t")
+            if self._rejection is None:
+                # From here the idle timer watches the upload, and the Transcript may take minutes.
+                self.receiver.cancel_deadline(self.request.connection.stream)
         self._reset_idle_timer()
 
     def _reset_idle_timer(self) -> None:
@@ -280,7 +314,12 @@ class VoiceForTerminalHandler(RequestHandler):
                 future.set_exception(exc)
 
         threading.Thread(target=run, name="dictation", daemon=True).start()
-        status, payload = await asyncio.wrap_future(future)
+        try:
+            status, payload = await asyncio.wrap_future(future)
+        finally:
+            stream = self.request.connection.stream
+            if not stream.closed():
+                self.receiver.start_deadline(stream)
         self.set_status(status)
         self.write(payload)
 
