@@ -40,7 +40,7 @@ README = {
     ),
     "2-lock-screen": (
         "Lock Screen",
-        "iPhone Lock Screen while a Dictation is listening, with the running time and a Stop button",
+        "iPhone Lock Screen during a Dictation: Recording, the running time and a Stop button",
     ),
     COMPUTER: (
         "On your computer",

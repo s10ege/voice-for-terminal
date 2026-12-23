@@ -159,7 +159,7 @@ struct SettingsView: View {
                     }
 
                     if coordinator.isRecording {
-                        Label("Listening - auto-stops after silence", systemImage: "waveform")
+                        Label("Recording - auto-stops after silence", systemImage: "waveform")
                             .font(.footnote)
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("dictationStatusLabel")
@@ -175,6 +175,12 @@ struct SettingsView: View {
                             .font(.footnote)
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("dictationErrorLabel")
+                        if let code = coordinator.microphoneStartErrorCode {
+                            Text("Code: \(code)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("microphoneStartErrorCode")
+                        }
                     }
                 } header: {
                     Text("Dictation")
@@ -284,7 +290,7 @@ struct SettingsView: View {
                                 .accessibilityIdentifier("micTestLevelBar")
 
                             HStack {
-                                Text(micTest.isSpeechLevel ? "Speech detected" : "Listening - auto-stops after silence")
+                                Text(micTest.isSpeechLevel ? "Speech detected" : "Recording - auto-stops after silence")
                                     .font(.caption)
                                     .foregroundStyle(micTest.isSpeechLevel ? .green : .secondary)
                                 Spacer()

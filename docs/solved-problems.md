@@ -2,6 +2,12 @@
 
 Problems already fixed that could come back somewhere else. Terms are in [GLOSSARY.md](../GLOSSARY.md). Each entry has at most five lines: what went wrong, the cause, the fix, and what stops it coming back.
 
+## Lock Screen microphone starts used a nonmixing session
+- Went wrong: a Lock Screen press did not start listening and blamed another app, while an in-app start worked.
+- Cause: a Trigger outside the app starts in the background, and there iOS refuses a session that does not mix with others ([`cannotInterruptOthers`](https://developer.apple.com/documentation/coreaudiotypes/avaudiosession/errorcode/cannotinterruptothers)); intent starts used `.record`. With mixing, the same press works on a locked iPhone.
+- Fix: [#118](https://github.com/s10ege/voice-for-terminal/issues/118). Intent starts use `.playAndRecord` with `.mixWithOthers` and `.allowBluetoothA2DP`, which keeps other apps' sound on Bluetooth headphones; other starts keep `.record`. No input is chosen, because `setPreferredInput` could outlast the Dictation. Every failed start deactivates the session.
+- Stops it: `AudioRecorderTests`, `DictationCoordinatorTests` and `OfflineMicTestControllerTests` cover the settings per caller, each failed step, the texts and the code shown only in the app. Only a real iPhone shows what iOS allows; see the checks in `ios/README.md`.
+
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
 - Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.
@@ -91,7 +97,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `_LogHandler`, `_log_request` and `_shorten` in `laptop/voice_for_terminal/server.py`; tests `test_request_log_lines_hold_the_method_status_and_a_short_path`, `test_the_log_stays_small_while_the_receiver_runs`, `test_the_log_stays_small_when_launchd_opened_it`.
 
 ## A Live Activity kept timing a Dictation after the app closed
-- Went wrong: the Lock Screen could keep showing Listening or Sending after the app stopped.
+- Went wrong: the Lock Screen could keep showing Recording or Sending after the app stopped.
 - Cause: neither phase had a stale date and cleanup waited until the next Dictation.
 - Fix: [#109](https://github.com/s10ege/voice-for-terminal/issues/109). Take the list of leftover activities before scheduling cleanup so a Trigger that launches the app cannot lose its new activity. Give each running phase its own deadline.
 - Stops it: `LiveActivityManager.init` captures the list synchronously and `testStaleActivityReplacesOnlyRunningPhasesWithInterrupted` checks deadlines and the state used by both widget views.

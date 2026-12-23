@@ -67,7 +67,10 @@ final class DictationCoordinator: ObservableObject {
             return DictationCoordinator(
                 settingsStore: .shared,
                 client: debugConfig.makeClient(),
-                recorder: debugConfig.makeRecorder()
+                recorder: SampleClipAudioRecorder(
+                    clipURL: debugConfig.sampleClipURL,
+                    autoStopDelay: debugConfig.autoStopDelay
+                )
             )
         }
         #endif
@@ -83,6 +86,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var uploadingClipID: String?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
+    @Published private(set) var microphoneStartErrorCode: String?
     @Published private(set) var pendingPairingRequest: PairingRequest?
 
     private let settingsStore: SettingsStore
@@ -172,6 +176,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func toggleDictation() async throws {
+        microphoneStartErrorCode = nil
         if isUploading {
             let error = VoiceForTerminalError.stillSending
             dictationErrorMessage = error.localizedDescription
@@ -186,6 +191,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func toggleDictationFromApp() async {
+        microphoneStartErrorCode = nil
         dictationErrorMessage = nil
         if isRecording {
             await stopAndUpload()
@@ -195,6 +201,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startDictationFromApp() async {
+        microphoneStartErrorCode = nil
         if isUploading {
             dictationErrorMessage = VoiceForTerminalError.stillSending.localizedDescription
             return
@@ -202,7 +209,7 @@ final class DictationCoordinator: ObservableObject {
         guard !isStarting, !isRecording else { return }
         dictationErrorMessage = nil
         do {
-            try await startRecording(requestPermissionIfNeeded: true)
+            try await startRecording(origin: .app, requestPermissionIfNeeded: true)
         } catch {
             dictationErrorMessage = Self.inAppErrorMessage(for: error)
         }
@@ -215,6 +222,7 @@ final class DictationCoordinator: ObservableObject {
         case .dictate:
             await startDictationFromApp()
         case .unsupported:
+            microphoneStartErrorCode = nil
             dictationErrorMessage = Self.unsupportedLinkMessage
         }
         return route
@@ -237,11 +245,13 @@ final class DictationCoordinator: ObservableObject {
         settingsStore.localReceiver = request.local
         settingsStore.baseURLString = request.tailscaleURL?.absoluteString ?? ""
         dictationErrorMessage = nil
+        microphoneStartErrorCode = nil
     }
 
     func startRecording() async throws {
+        microphoneStartErrorCode = nil
         do {
-            try await startRecording(requestPermissionIfNeeded: false)
+            try await startRecording(origin: .intent, requestPermissionIfNeeded: false)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -253,7 +263,7 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    private func startRecording(requestPermissionIfNeeded: Bool) async throws {
+    private func startRecording(origin: RecordingOrigin, requestPermissionIfNeeded: Bool) async throws {
         pruneUnsentClips()
         guard !isStarting, !isRecording, !isUploading else { return }
 
@@ -302,7 +312,7 @@ final class DictationCoordinator: ObservableObject {
         }
 
         do {
-            _ = try recorder.startRecording { [weak self] reason in
+            _ = try recorder.startRecording(origin: origin) { [weak self] reason in
                 Task { @MainActor [weak self] in
                     guard self?.currentStartedAt == startedAt else { return }
                     await self?.handleAutoStop(reason: reason)
@@ -315,7 +325,9 @@ final class DictationCoordinator: ObservableObject {
         } catch {
             setRecordingActive(false)
             recorder.cancelRecording()
-            let failure = AudioRecorderError.startFailure(error)
+            // Keep the original code only in app state, before mapping to safe Lock Screen text.
+            microphoneStartErrorCode = AudioRecorderError.reportCode(for: error)
+            let failure = AudioRecorderError.startFailure(error, origin: origin)
             if requestPermissionIfNeeded {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: failure.localizedDescription, alert: false)
             }

@@ -114,8 +114,9 @@ jobs:
             echo "App Store Connect or distribution certificate secrets are not configured; TestFlight upload job will be skipped."
           fi
 
-  voice-for-terminal-unsigned-ipa:
-    name: Package Unsigned iOS Release
+  # Catches errors that only a Release build for a real iPhone shows. Nothing is packaged or uploaded.
+  voice-for-terminal-release-build:
+    name: Release Build Check (iOS)
     runs-on: macos-26
     permissions:
       contents: read
@@ -138,102 +139,21 @@ jobs:
             -scheme VoiceForTerminal \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -derivedDataPath "${RUNNER_TEMP}/unsigned-build" \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            -derivedDataPath "${RUNNER_TEMP}/release-build" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
       - name: Check the Release app for App Store requirements
         run: |
           python3 ios/Scripts/check_app_store_build.py \
-            "${RUNNER_TEMP}/unsigned-build/Build/Products/Release-iphoneos/VoiceForTerminal.app"
+            "${RUNNER_TEMP}/release-build/Build/Products/Release-iphoneos/VoiceForTerminal.app"
 
-      - name: Package IPA and generate AltStore / SideStore source
-        env:
-          REPOSITORY: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          SERVER_URL: ${{ github.server_url }}
+      - name: Check the embedded widget extension
         run: |
-          set -euo pipefail
-          APP="${RUNNER_TEMP}/unsigned-build/Build/Products/Release-iphoneos/VoiceForTerminal.app"
-          test -d "$APP/PlugIns/VoiceForTerminalWidget.appex" || {
+          test -d "${RUNNER_TEMP}/release-build/Build/Products/Release-iphoneos/VoiceForTerminal.app/PlugIns/VoiceForTerminalWidget.appex" || {
             echo "Missing embedded VoiceForTerminalWidget.appex" >&2
             exit 1
           }
-          mkdir -p "${RUNNER_TEMP}/ipa/Payload" "${RUNNER_TEMP}/dist"
-          ditto "$APP" "${RUNNER_TEMP}/ipa/Payload/VoiceForTerminal.app"
-          (cd "${RUNNER_TEMP}/ipa" && /usr/bin/zip -qry "${RUNNER_TEMP}/dist/voice-for-terminal-unsigned.ipa" Payload)
-          python3 - <<'PYTHON'
-          import datetime
-          import json
-          import os
-          import pathlib
-          import plistlib
-          import urllib.parse
-
-          root = pathlib.Path(os.environ["RUNNER_TEMP"])
-          app = root / "ipa/Payload/VoiceForTerminal.app"
-          with (app / "Info.plist").open("rb") as file:
-              info = plistlib.load(file)
-          repo = os.environ["REPOSITORY"]
-          tag = urllib.parse.quote(os.environ["RELEASE_TAG"], safe="")
-          base = f'{os.environ["SERVER_URL"]}/{repo}'
-          source = {
-              "name": "/voice for terminal",
-              "identifier": f"{repo.replace('/', '.')}.source",
-              "apps": [{
-                  "name": "/voice for terminal",
-                  "bundleIdentifier": info["CFBundleIdentifier"],
-                  "developerName": "/voice for terminal contributors",
-                  "localizedDescription": "iPhone dictation for your own /voice for terminal laptop receiver.",
-                  "iconURL": f"{base}/raw/{tag}/ios/VoiceForTerminal/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
-                  "versions": [{
-                      "version": info["CFBundleShortVersionString"],
-                      "buildVersion": info["CFBundleVersion"],
-                      "date": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                      "downloadURL": f"{base}/releases/download/{tag}/voice-for-terminal-unsigned.ipa",
-                      "size": (root / "dist/voice-for-terminal-unsigned.ipa").stat().st_size,
-                      "minOSVersion": info["MinimumOSVersion"],
-                  }],
-                  "appPermissions": {
-                      "entitlements": [],
-                      "privacy": {key: value for key, value in info.items() if key.endswith("UsageDescription")},
-                  },
-              }],
-              "news": [],
-          }
-          (root / "dist/source.json").write_text(json.dumps(source, indent=2) + "\n")
-          PYTHON
-
-      - name: Upload unsigned IPA and source
-        uses: actions/upload-artifact@v4
-        with:
-          name: voice-for-terminal-unsigned
-          path: ${{ runner.temp }}/dist/
-          if-no-files-found: error
-
-  voice-for-terminal-release-ipa:
-    name: Publish iOS Release Assets
-    needs: voice-for-terminal-unsigned-ipa
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
-    steps:
-      - name: Download unsigned IPA and source
-        uses: actions/download-artifact@v4
-        with:
-          name: voice-for-terminal-unsigned
-          path: dist
-
-      - name: Attach IPA and source to tagged release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/voice-for-terminal-unsigned.ipa
-            dist/source.json
-          fail_on_unmatched_files: true
 
   # Signs manually with the imported Apple Distribution certificate and one App Store
   # provisioning profile per target. Automatic signing archives with a development

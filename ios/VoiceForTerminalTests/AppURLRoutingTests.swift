@@ -51,6 +51,7 @@ private final class MockURLTestAudioRecorder: AudioRecording {
     }
 
     func startRecording(
+        origin: RecordingOrigin = .app,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
         startCount += 1
@@ -149,6 +150,11 @@ final class AppURLRoutingTests: XCTestCase {
         }
         tempDir = nil
         try super.tearDownWithError()
+    }
+
+    func testRoundWidgetRunsTheIntentAndItsLinkStartsADictation() {
+        XCTAssertEqual(DictationWidgetTap.current, .runIntent)
+        XCTAssertEqual(AppURLRoute.parse(DictationWidgetTap.appURL), .dictate)
     }
 
     func testParseRecognizesDictateRouteAndRejectsUnknownPaths() {

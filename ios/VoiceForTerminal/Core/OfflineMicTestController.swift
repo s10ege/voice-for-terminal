@@ -246,7 +246,7 @@ final class OfflineMicTestController: ObservableObject {
             normalizedLevel = 0
             powerDB = -160
             recorder.cancelRecording()
-            errorMessage = error.localizedDescription
+            errorMessage = AudioRecorderError.startFailure(error, origin: .app).localizedDescription
         }
     }
 

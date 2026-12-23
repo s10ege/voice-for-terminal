@@ -32,6 +32,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TRANSCRIPT"] = try XCTUnwrap(
             ProcessInfo.processInfo.environment["VOICE_FOR_TERMINAL_SCREENSHOT_SENTENCE"]
         )
+        // The test ends the Dictation itself, so that the recording state stays on screen.
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_AUTO_STOP_DELAY"] = "280"
         app.launch()
         return app
     }
@@ -112,7 +114,7 @@ final class AppStoreScreenshotTests: XCTestCase {
 
         print("Lock Screen elements:\n\(springboard.debugDescription)")
         XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
-        XCTAssertTrue(springboard.buttons["Stop"].exists, "The Live Activity has no Stop button")
+        XCTAssertTrue(springboard.buttons["Stop and send"].exists, "The Live Activity has no Stop button")
         XCTAssertTrue(
             springboard.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '9:41'")).firstMatch.exists,
             "The Lock Screen clock does not show 9:41"
