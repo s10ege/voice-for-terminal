@@ -116,11 +116,24 @@ final class SettingsStoreTests: XCTestCase {
         ))
         store.baseURLString = "https://example-host"
         XCTAssertNotNil(store.receiverEndpoints.local)
-        try store.saveToken(" \(original) ")
+        XCTAssertFalse(try store.saveToken(" \(original) "))
         XCTAssertNotNil(store.receiverEndpoints.local)
-        try store.saveToken(UUID().uuidString)
+        XCTAssertTrue(try store.saveToken(UUID().uuidString))
         XCTAssertNil(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).receiverEndpoints.local)
         XCTAssertNotNil(store.receiverEndpoints.tailscaleURL)
+    }
+
+    func testFailedTokenChangeKeepsTheSameWiFiReceiver() throws {
+        struct RejectingStore: TokenStoring {
+            func loadToken() -> String? { UUID().uuidString }
+            func saveToken(_ token: String) throws { throw KeychainError.unhandledStatus(errSecNotAvailable) }
+        }
+        let store = SettingsStore(userDefaults: defaults, tokenStore: RejectingStore())
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        XCTAssertThrowsError(try store.saveToken(UUID().uuidString))
+        XCTAssertNotNil(store.localReceiver)
     }
 
     func testUnsentClipsSurviveDataContainerMove() {

@@ -204,8 +204,16 @@ final class SettingsStore: @unchecked Sendable {
         (try? tokenStore.loadToken()) ?? ""
     }
 
-    func saveToken(_ token: String) throws {
-        try tokenStore.saveToken(token)
+    /// Returns true when replacing a paired Receiver removed its Same Wi-Fi route.
+    @discardableResult
+    func saveToken(_ token: String) throws -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = try tokenStore.loadToken() ?? ""
+        guard previous != trimmed else { return false }
+        try tokenStore.saveToken(trimmed)
+        guard !previous.isEmpty, localReceiver != nil else { return false }
+        localReceiver = nil
+        return true
     }
 
     var isConfigured: Bool {
