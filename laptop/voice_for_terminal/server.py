@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import Future
 import hmac
 import logging
 import signal
@@ -198,12 +199,8 @@ class VoiceForTerminalHandler(RequestHandler):
 
     def data_received(self, chunk: bytes) -> None:
         if self.request.method == "POST" and self._rejection is None:
-            if len(self._body) + len(chunk) > self.receiver.max_body_bytes:
-                self._body.clear()
-                self._rejection = (413, "body exceeds 25 MB limit")
-            else:
-                self._body.extend(chunk)
-                self._reset_idle_timer()
+            self._body.extend(chunk)
+            self._reset_idle_timer()
 
     def get(self) -> None:
         self._cancel_idle_timer()
@@ -221,7 +218,17 @@ class VoiceForTerminalHandler(RequestHandler):
             self.set_header("Connection", "close")
             self.write({"error": error})
             return
-        status, payload = await asyncio.to_thread(self._dictate)
+        future: Future[tuple[int, dict[str, str]]] = Future()
+        future.set_running_or_notify_cancel()
+
+        def run() -> None:
+            try:
+                future.set_result(self._dictate())
+            except BaseException as exc:
+                future.set_exception(exc)
+
+        threading.Thread(target=run, name="dictation", daemon=True).start()
+        status, payload = await asyncio.wrap_future(future)
         self.set_status(status)
         self.write(payload)
 
@@ -245,7 +252,7 @@ class VoiceForTerminalHandler(RequestHandler):
         if server.word_lists is not None:
             text = server.word_lists.expand(text)
         logger.info("Dictate completed in %.0f ms (%d chars)", elapsed_ms, len(text))
-        if server.paste_enabled and text:
+        if server.paste_enabled and text and not server._stop.is_set():
             try:
                 backend = server.paster(text)
                 logger.info("Pasted transcript via %s backend", backend)

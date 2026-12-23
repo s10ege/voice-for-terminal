@@ -240,6 +240,33 @@ def test_shutdown_and_close_are_safe_before_during_and_after_serve() -> None:
     assert errors == []
 
 
+def test_stop_does_not_wait_for_a_running_dictation_or_paste_it(caplog: pytest.LogCaptureFixture) -> None:
+    started, release, workers = threading.Event(), threading.Event(), []
+
+    def transcribe(_body: bytes) -> str:
+        workers.append(threading.current_thread())
+        started.set()
+        release.wait(timeout=8)
+        return "late"
+
+    try:
+        with running_server(transcribe_fn=transcribe) as (addr, _stub, pasted):
+            conn = socket.create_connection(addr, timeout=2)
+            conn.sendall(b"POST /dictate HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer test-secret\r\n"
+                         b"Content-Length: 1\r\n\r\na")
+            assert started.wait(timeout=2)
+            stopping = time.monotonic()
+        assert time.monotonic() - stopping < 1.5
+        conn.close()
+    finally:
+        release.set()
+        for worker in workers:
+            worker.join(timeout=2)
+    assert not workers[0].is_alive()
+    assert pasted == []
+    assert [record for record in caplog.records if record.exc_info] == []
+
+
 def test_health_answers_while_a_dictation_is_transcribing() -> None:
     started, release = threading.Event(), threading.Event()
 
