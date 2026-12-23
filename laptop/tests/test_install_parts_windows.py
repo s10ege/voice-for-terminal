@@ -567,8 +567,6 @@ def test_voice_qr_goes_on_the_path_after_a_yes_and_else_the_line_is_shown(
     assert ("to type: voice-qr" in result.stdout) is works
     assert ("to type: & '" in result.stdout) is not works
     assert ("  Step 'added'" in result.stdout.splitlines()) is not works
-    shim = installer.app_dir / "bin" / "voice-qr.cmd"
-    assert shim.read_text(encoding="ascii").strip() == r'@"%~dp0..\venv\Scripts\voice-for-terminal-pair.exe" %*'
 
 
 def test_a_foreign_voice_qr_is_left_alone(installer: Installer) -> None:

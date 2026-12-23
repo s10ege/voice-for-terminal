@@ -50,10 +50,14 @@ def _summary(res: subprocess.CompletedProcess[str], name: str = "Pair again") ->
     return line.partition(":")[2].strip()
 
 
-def _new_terminal(h: InstallerHarness, command: str) -> subprocess.CompletedProcess[str]:
-    """Run `command` the way a new terminal window does: login shells on macOS, others on Linux."""
+def _new_terminal(
+    h: InstallerHarness, command: str, *, login: bool | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run `command` in a fresh Bash, with either startup mode."""
+    if login is None:
+        login = isinstance(h, MacHarness)
     return subprocess.run(
-        [str(h.bin_dir / "bash"), "-lc" if isinstance(h, MacHarness) else "-ic", command],
+        [str(h.bin_dir / "bash"), "-lic" if login else "-ic", command],
         env={"HOME": str(h.home), "PATH": str(h.bin_dir)},
         text=True,
         capture_output=True,
@@ -98,26 +102,52 @@ def test_upgrade_adds_voice_qr_to_an_install_without_it_and_keeps_the_pairing(tm
 
 
 @pytest.mark.parametrize("flavor", FLAVORS)
-def test_after_a_yes_a_new_terminal_finds_voice_qr(tmp_path: Path, flavor: str) -> None:
+@pytest.mark.parametrize("login_file", [".bash_profile", ".bash_login", ".profile", None])
+def test_after_a_yes_a_new_terminal_finds_voice_qr(tmp_path: Path, flavor: str, login_file: str | None) -> None:
+    """Bash's startup contract requires both modes to work without one file sourcing the other."""
     h = _harness(tmp_path, flavor)
-    _start_file(h).write_text("export MINE=1", encoding="utf-8")  # no trailing newline
+    bashrc = h.home / ".bashrc"
+    bashrc.write_text("export MINE=1", encoding="utf-8")
+    profile = h.home / (login_file or ".bash_profile")
+    if login_file:
+        profile.write_text("export MINE=1", encoding="utf-8")
+    lower_files = {
+        ".bash_profile": (h.home / ".bash_login", h.home / ".profile"),
+        ".bash_login": (h.home / ".profile",),
+    }.get(login_file, ())
+    for file in lower_files:
+        file.write_text("export OTHER=1\n", encoding="utf-8")
 
     res = _run_with_terminal(h, "\n\n")
 
     assert res.returncode == 0, res.stderr
-    assert f"{QUESTION} {_start_file(h)}? [Y/n]" in res.stdout
+    assert res.stdout.count(QUESTION) == 1
+    assert f"{QUESTION} {bashrc} and {profile}? [Y/n]" in res.stdout
     assert _summary(res) == "voice-qr   (in a new terminal)"
-    first, line = _start_file(h).read_text(encoding="utf-8").splitlines()
+    first, line = bashrc.read_text(encoding="utf-8").splitlines()
     assert first == "export MINE=1" and MARK in line
-    shown = _new_terminal(h, 'voice-qr && echo "mine=$MINE"')
-    assert "█" in shown.stdout and "mine=1" in shown.stdout, shown.stderr
+    for login in (True, False):
+        shown = _new_terminal(h, 'voice-qr && echo "mine=${MINE:-0}"', login=login)
+        expected = 0 if login and login_file is None else 1
+        assert shown.returncode == 0, shown.stderr
+        assert "█" in shown.stdout and f"mine={expected}" in shown.stdout, shown.stderr
 
-    # The PATH of the window it was installed in is still the old one, and that is no reason to ask again.
     again = _run_with_terminal(h, "")
     assert again.returncode == 0, again.stderr
     assert QUESTION not in again.stdout
     assert _summary(again) == "voice-qr   (in a new terminal)"
-    assert _start_file(h).read_text(encoding="utf-8").count(MARK) == 1
+    for file in (bashrc, profile):
+        assert file.read_text(encoding="utf-8").count(MARK) == 1
+    for file in lower_files:
+        assert file.read_text(encoding="utf-8") == "export OTHER=1\n"
+    if login_file in (".bash_login", ".profile"):
+        assert not (h.home / ".bash_profile").exists()
+
+    assert _uninstall(h).returncode == 0
+    assert bashrc.read_text(encoding="utf-8") == "export MINE=1\n"
+    assert profile.read_text(encoding="utf-8") == ("export MINE=1\n" if login_file else "")
+    for login in (True, False):
+        assert _new_terminal(h, "command -v voice-qr", login=login).returncode != 0
 
 
 @pytest.mark.parametrize("flavor", FLAVORS)
@@ -134,12 +164,46 @@ def test_without_a_yes_the_printed_line_does_it(tmp_path: Path, flavor: str, ter
     assert _summary(res) == _long_command(h)
     assert "█" in _new_terminal(h, _summary(res)).stdout
 
-    (line,) = (line.partition("] ")[2] for line in res.stdout.splitlines() if MARK in line)
-    assert _new_terminal(h, line).returncode == 0
-    shown = _new_terminal(h, 'voice-qr && echo "mine=$MINE"')
-    assert "█" in shown.stdout and "mine=1" in shown.stdout, shown.stderr
+    lines = [line.partition("] ")[2] for line in res.stdout.splitlines() if MARK in line]
+    assert len(lines) == 2
+    for line in lines:
+        assert _new_terminal(h, line).returncode == 0
+    for login in (True, False):
+        shown = _new_terminal(h, "voice-qr", login=login)
+        assert shown.returncode == 0 and "█" in shown.stdout, shown.stderr
     assert _uninstall(h).returncode == 0
-    assert MARK not in _start_file(h).read_text(encoding="utf-8")
+    for name in (".bashrc", ".bash_profile"):
+        assert MARK not in (h.home / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("flavor", FLAVORS)
+@pytest.mark.parametrize("missing_file", [".bashrc", ".bash_profile"])
+@pytest.mark.parametrize("answer", ["y", "n", None])
+def test_partial_bash_setup_only_adds_the_missing_line(
+    tmp_path: Path, flavor: str, missing_file: str, answer: str | None
+) -> None:
+    h = _harness(tmp_path, flavor)
+    assert _run_with_terminal(h, "\ny\n").returncode == 0
+    missing = h.home / missing_file
+    missing.unlink()
+    existing = h.home / (".bash_profile" if missing_file == ".bashrc" else ".bashrc")
+    before = existing.read_bytes()
+
+    res = h.run() if answer is None else _run_with_terminal(h, f"{answer}\n")
+
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.count(QUESTION) == (0 if answer is None else 1)
+    if answer == "y":
+        assert _summary(res) == "voice-qr   (in a new terminal)"
+    else:
+        assert _summary(res) == _long_command(h)
+        (line,) = (line.partition("] ")[2] for line in res.stdout.splitlines() if MARK in line)
+        assert _new_terminal(h, line).returncode == 0
+    assert existing.read_bytes() == before
+    assert missing.read_text(encoding="utf-8").count(MARK) == 1
+    for login in (True, False):
+        shown = _new_terminal(h, "voice-qr", login=login)
+        assert shown.returncode == 0 and "█" in shown.stdout, shown.stderr
 
 
 @pytest.mark.parametrize("flavor", FLAVORS)
@@ -164,19 +228,6 @@ def test_other_shells_find_voice_qr_in_a_new_terminal(tmp_path: Path, flavor: st
     assert start_file.read_text(encoding="utf-8") == ""
 
 
-def test_macos_bash_keeps_using_the_start_file_it_already_reads(tmp_path: Path) -> None:
-    """A new .bash_profile would hide the .profile that bash reads until then."""
-    h = _harness(tmp_path, "macos")
-    profile = h.home / ".profile"
-    profile.write_text("export MINE=1\n", encoding="utf-8")
-
-    res = _run_with_terminal(h, "\ny\n")
-
-    assert res.returncode == 0, res.stderr
-    assert not (h.home / ".bash_profile").exists()
-    assert "mine=1" in _new_terminal(h, 'voice-qr && echo "mine=$MINE"').stdout
-
-
 @needs_file_permissions
 def test_a_read_only_start_file_does_not_stop_the_install(tmp_path: Path) -> None:
     h = _harness(tmp_path, "linux")
@@ -189,6 +240,29 @@ def test_a_read_only_start_file_does_not_stop_the_install(tmp_path: Path) -> Non
     assert QUESTION not in res.stdout
     assert MARK in res.stdout
     assert _summary(res) == _long_command(h)
+
+
+@pytest.mark.parametrize("flavor", FLAVORS)
+@pytest.mark.parametrize("failed_file", [".bashrc", ".bash_profile"])
+def test_a_failed_bash_start_file_write_reports_only_the_missing_line(
+    tmp_path: Path, flavor: str, failed_file: str
+) -> None:
+    h = _harness(tmp_path, flavor)
+    failed = h.home / failed_file
+    failed.symlink_to(h.home / "missing-folder" / "profile")
+
+    res = _run_with_terminal(h, "\ny\n")
+
+    assert res.returncode == 0, res.stderr
+    assert _summary(res) == _long_command(h)
+    (line,) = (line.partition("] ")[2] for line in res.stdout.splitlines() if MARK in line)
+    failed.unlink()
+    assert _new_terminal(h, line).returncode == 0
+    for name in (".bashrc", ".bash_profile"):
+        assert (h.home / name).read_text(encoding="utf-8").count(MARK) == 1
+    for login in (True, False):
+        shown = _new_terminal(h, "voice-qr", login=login)
+        assert shown.returncode == 0 and "█" in shown.stdout, shown.stderr
 
 
 @pytest.mark.parametrize("flavor", FLAVORS)

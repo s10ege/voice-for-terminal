@@ -1651,19 +1651,14 @@ PY
   warn_if_no_ntfy_topic "$venv_python" "$config_file"
 }
 
-# Prints the file that new terminals of the user's shell read, or nothing for an unknown shell.
-shell_start_file() {
+shell_start_files() {
   local file
 
   case "${SHELL:-}" in
     */zsh) printf '%s\n' "${ZDOTDIR:-$HOME}/.zshrc" ;;
     */fish) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" ;;
     */bash)
-      if [[ "$(uname -s)" != "Darwin" ]]; then
-        printf '%s\n' "$HOME/.bashrc"
-        return 0
-      fi
-      # Terminals on macOS open login shells, for which bash reads only the first of these.
+      printf '%s\n' "$HOME/.bashrc"
       for file in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
         if [[ -e "$file" ]]; then
           printf '%s\n' "$file"
@@ -1693,7 +1688,8 @@ install_pair_command() {
   local pair_bin="$1"
   local bin_dir="$HOME/.local/bin"
   local link="$bin_dir/voice-qr"
-  local file line other foreign="" answer="n"
+  local file line other foreign="" answer="n" files="" writable=1
+  local missing=()
 
   PAIR_COMMAND="$(printf '%q' "$pair_bin")"
   if [[ -e "$link" || -L "$link" ]] && [[ "$(readlink "$link")" != "$pair_bin" ]]; then
@@ -1724,29 +1720,46 @@ install_pair_command() {
     line='export PATH="$PATH:$HOME/.local/bin"'
   fi
   line="$line $PATH_MARK"
-  file="$(shell_start_file)"
-  if [[ -z "$file" || ( -e "$file" && ! -w "$file" ) ]] && ! grep -qsF -- "$PATH_MARK" "$file"; then
-    info "To type voice-qr in any new terminal, add this line to ${file:-the start file of your shell}:"
+  while IFS= read -r file; do
+    [[ -n "$file" ]] || continue
+    files="${files:+$files and }$file"
+    if ! grep -qsF -- "$PATH_MARK" "$file"; then
+      missing+=("$file")
+      if [[ -e "$file" && ! -w "$file" ]]; then
+        writable=0
+      fi
+    fi
+  done <<<"$(shell_start_files)"
+  if [[ -z "$files" ]]; then
+    info "To type voice-qr in any new terminal, add this line to the start file of your shell:"
     info "  $line"
     return 0
   fi
-  if ! grep -qsF -- "$PATH_MARK" "$file"; then
+  if [[ "${#missing[@]}" -gt 0 ]]; then
     info "The command voice-qr shows the pairing code again. It is in $bin_dir, where your terminal does not look yet."
-    find_terminal
-    if [[ -n "$TTY_INPUT" ]]; then
-      printf 'Add this folder to your PATH in %s? [Y/n]: ' "$file"
-      IFS= read -r answer <"$TTY_INPUT" || answer="n"
+    if [[ "$writable" -eq 1 ]]; then
+      find_terminal
+      if [[ -n "$TTY_INPUT" ]]; then
+        printf 'Add this folder to your PATH in %s? [Y/n]: ' "$files"
+        IFS= read -r answer <"$TTY_INPUT" || answer="n"
+      fi
     fi
     case "$answer" in
-      ""|y|Y|yes|Yes) add_start_line "$file" "$line" || answer="n" ;;
-      *) answer="n" ;;
+      ""|y|Y|yes|Yes)
+        for file in "${missing[@]}"; do
+          add_start_line "$file" "$line" || true
+        done
+        ;;
     esac
-    if [[ "$answer" == "n" ]]; then
-      info "To type voice-qr in any new terminal, run this line once:"
-      info "  printf '\\n%s\\n' '$line' >> $(printf '%q' "$file")"
-      return 0
-    fi
-    info "Added $bin_dir to your PATH in $file."
+    for file in "${missing[@]}"; do
+      if ! grep -qsF -- "$PATH_MARK" "$file"; then
+        info "To type voice-qr in any new terminal, run this line once:"
+        info "  printf '\\n%s\\n' '$line' >> $(printf '%q' "$file")"
+        answer="n"
+      fi
+    done
+    [[ "$answer" != "n" ]] || return 0
+    info "Added $bin_dir to your PATH in $files."
   fi
   PAIR_COMMAND="voice-qr"
   PAIR_NOTE="   (in a new terminal)"

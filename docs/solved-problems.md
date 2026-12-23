@@ -218,3 +218,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Why this way: Linux lets sockets that were bound with this option share a port until one of them listens, also when the option is cleared after the bind.
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `take_port` in `laptop/voice_for_terminal/server.py`; tests `test_a_port_is_held_while_the_model_is_loading` and `test_a_port_with_connections_from_before_a_restart_is_taken_and_held`.
+
+## Bash terminals could miss voice-qr after installation
+- Went wrong: accepting the PATH change covered only login terminals on macOS or non-login terminals on Linux.
+- Cause: one startup file cannot cover both Bash modes unless the user's files source each other.
+- Fix: add the marked PATH line to `.bashrc` and the first existing Bash login file, defaulting to `.bash_profile`; report any missing lines and remove them all on uninstall.
+- Stops it: `laptop/tests/test_install_voice_qr.py` runs both Bash modes with independent startup files, existing login-file precedence, partial setup, reruns and uninstall.
