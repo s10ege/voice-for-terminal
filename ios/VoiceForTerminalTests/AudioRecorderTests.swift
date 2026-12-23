@@ -94,7 +94,7 @@ final class AudioRecorderTests: XCTestCase {
                 creationCount += 1
                 attemptedURL = url
                 try Data([1]).write(to: url)
-                if step == "creation" { throw RecordingTestSession.error }
+                if step == "creation", creationCount == 1 { throw RecordingTestSession.error }
                 return capture
             })
 
