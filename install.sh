@@ -22,6 +22,12 @@ MODEL_DOWNLOAD_SIZE=""
 TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
 TMP_DIR=""
+TTY_INPUT=""
+# Kept as a literal ~ in compositor configs; the compositor's shell expands it.
+# shellcheck disable=SC2088
+NOTIFY_COMMAND='~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify'
+KEYBIND_BEGIN='>>> voice-for-terminal Start-Dictation shortcut'
+KEYBIND_END='<<< voice-for-terminal Start-Dictation shortcut'
 
 cleanup() {
   if [[ -n "$TMP_CONFIG" && -e "$TMP_CONFIG" ]]; then
@@ -65,9 +71,9 @@ Options:
                    so installing again needs no new Pairing.
   --purge          Only with --uninstall: also remove everything else the Receiver
                    owns - that config, certificate and bearer token, and on macOS its
-                   logs and speech model cache, on Linux its benchmark data. The
-                   shared Hugging Face cache, which holds the speech model on Linux,
-                   is kept.
+                   logs and speech model cache, on Linux its benchmark data and the
+                   Start-Dictation keybind this installer added. The shared Hugging
+                   Face cache, which holds the speech model on Linux, is kept.
   -h, --help       Show this help message.
 
 Examples:
@@ -657,6 +663,12 @@ run_install_linux() {
   # Before the service starts, so the installer and the receiver never both create it.
   ensure_certificate "$venv_python" "$config_file"
 
+  local layout
+  layout="$("$venv_python" -m voice_for_terminal.linux_shortcut layout </dev/null || true)"
+  choose_start_dictation_shortcut "$venv_python" "$config_file" voice_for_terminal.linux_shortcut \
+    "${layout:+Keyboard layout: $layout. These shortcuts work on it.}"
+  wire_start_dictation_keybind "$venv_python" "$config_file"
+
   install_systemd_service "$install_dir" "$systemd_dir" "$local_url"
 
   open_firewall_for_local_network "$venv_python" "$config_file"
@@ -1049,36 +1061,57 @@ guide_accessibility() {
   fi
 }
 
+# Sets TTY_INPUT to the terminal to ask on, also when the script itself is piped in
+# (curl | bash); empty when there is none, so nothing ever blocks.
+find_terminal() {
+  TTY_INPUT=""
+  if [[ -t 0 ]]; then
+    TTY_INPUT=/dev/stdin
+  elif [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
+    TTY_INPUT=/dev/tty
+  fi
+}
+
+config_value() {
+  "$1" -c 'import sys; from voice_for_terminal.config import load_config; print(getattr(load_config(sys.argv[1]), sys.argv[2]).strip())' "$2" "$3" </dev/null
+}
+
+warn_if_no_ntfy_topic() {
+  if [[ -z "$(config_value "$1" "$2" ntfy_topic_url || true)" ]]; then
+    warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $2, for example \"https://ntfy.sh/replace-with-unguessable-topic\" (subscribe to that topic in the ntfy app on your iPhone)."
+  fi
+}
+
 # Offer a keyboard shortcut that sends the "speak now" notification. The choice is saved once in
 # config.toml as `start_dictation_shortcut` (empty means none) and kept on every later run.
+# $3 is the Python module that lists the choices, $4 describes the keyboard layout.
 choose_start_dictation_shortcut() {
   local venv_python="$1"
   local config_file="$2"
-  local choices default input="" layout answer chosen="" line value label topic
+  local module="$3"
+  local layout_note="$4"
+  local choices default answer chosen="" line value label
   local values=()
 
   if grep -Eq '^[[:space:]]*start_dictation_shortcut[[:space:]]*=' "$config_file"; then
     info "Start-Dictation shortcut: keeping the choice saved in $config_file."
     return 0
   fi
-  if ! choices="$("$venv_python" -m voice_for_terminal.hotkey choices </dev/null)" || [[ -z "$choices" ]]; then
+  if ! choices="$("$venv_python" -m "$module" choices </dev/null)" || [[ -z "$choices" ]]; then
     warn "Could not list Start-Dictation shortcuts, so none is set. Set start_dictation_shortcut in $config_file to add one."
     return 0
   fi
   default="${choices%%$'\t'*}"
-
-  # Ask on the terminal, also when the script itself is piped in (curl | bash); never block otherwise.
-  if [[ -t 0 ]]; then
-    input=/dev/stdin
-  elif [[ -t 1 ]] && { : </dev/tty; } 2>/dev/null; then
-    input=/dev/tty
+  if [[ ! -w "$config_file" ]]; then
+    warn "$config_file is not writable, so no Start-Dictation shortcut was saved. Add this line to it and re-run this installer: start_dictation_shortcut = \"$default\""
+    return 0
   fi
 
-  if [[ -n "$input" ]]; then
-    layout="$(defaults read com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID 2>/dev/null </dev/null || true)"
+  find_terminal
+  if [[ -n "$TTY_INPUT" ]]; then
     printf '\n'
-    info "Start a Dictation from this Mac with a keyboard shortcut (it sends the 'speak now' notification)."
-    [[ -n "$layout" ]] && info "Keyboard layout: ${layout##*.}. These shortcuts use letter keys that exist on it."
+    info "Start a Dictation from this computer with a keyboard shortcut (it sends the 'speak now' notification)."
+    [[ -n "$layout_note" ]] && info "$layout_note"
     while IFS= read -r line; do
       value="${line%%$'\t'*}"
       label="${line#*$'\t'}"
@@ -1092,7 +1125,7 @@ choose_start_dictation_shortcut() {
     printf '  s) Skip - no shortcut\n'
     while [[ -z "$chosen" ]]; do
       printf 'Choose [Enter = default]: '
-      if ! IFS= read -r answer <"$input"; then
+      if ! IFS= read -r answer <"$TTY_INPUT"; then
         answer=""
       fi
       case "$answer" in
@@ -1118,10 +1151,143 @@ choose_start_dictation_shortcut() {
   fi
   printf '\nstart_dictation_shortcut = "%s"\n' "$chosen" >>"$config_file"
   info "Start-Dictation shortcut: $chosen (saved in $config_file)."
-  topic="$("$venv_python" -c 'import sys; from voice_for_terminal.config import load_config; print(load_config(sys.argv[1]).ntfy_topic_url.strip())' "$config_file" </dev/null || true)"
-  if [[ -z "$topic" ]]; then
-    warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $config_file."
+}
+
+# Succeeds when the file holds a complete managed keybind block.
+has_keybind_block() {
+  [[ -f "$1" ]] && grep -qF -- "$KEYBIND_BEGIN" "$1" && grep -qF -- "$KEYBIND_END" "$1"
+}
+
+# Replaces the managed block of a file with $2, or removes it when $2 is empty. Every other
+# line is kept, and the file is written in place so a symlinked config stays a symlink.
+rewrite_keybind_block() {
+  local file="$1"
+  local block="$2"
+
+  TMP_CONFIG="$(mktemp)"
+  BLOCK="$block" BEGIN_MARK="$KEYBIND_BEGIN" END_MARK="$KEYBIND_END" awk '
+    !inside && index($0, ENVIRON["BEGIN_MARK"]) { inside = 1; held = $0; next }
+    inside {
+      held = held "\n" $0
+      if (index($0, ENVIRON["END_MARK"])) {
+        inside = 0
+        if (ENVIRON["BLOCK"] != "") print ENVIRON["BLOCK"]
+      }
+      next
+    }
+    { print }
+    END { if (inside) print held }
+  ' "$file" >"$TMP_CONFIG"
+  cat "$TMP_CONFIG" >"$file"
+  rm -f "$TMP_CONFIG"
+  TMP_CONFIG=""
+}
+
+remove_keybind_blocks() {
+  local keybind_file
+  for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
+    if ! has_keybind_block "$keybind_file"; then
+      continue
+    elif [[ ! -w "$keybind_file" ]]; then
+      warn "$keybind_file is not writable. Edit it to remove the voice-for-terminal Start-Dictation shortcut block."
+    else
+      rewrite_keybind_block "$keybind_file" ""
+      info "Removed the Start-Dictation keybind from $keybind_file."
+    fi
+  done
+}
+
+is_hyprland_or_unknown_session() {
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || -z "${XDG_CURRENT_DESKTOP:-}" ]]; then
+    return 0
   fi
+  case ":${XDG_CURRENT_DESKTOP}:" in
+    *:[Hh][Yy][Pp][Rr][Ll][Aa][Nn][Dd]:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Puts the saved shortcut into Omarchy's or Hyprland's config, removes managed blocks when
+# explicitly cleared, or says what to bind.
+wire_start_dictation_keybind() {
+  local venv_python="$1"
+  local config_file="$2"
+  local shortcut keys mods key label combo file="" comment="" line="" block answer=""
+
+  shortcut="$("$venv_python" - "$config_file" <<'PY'
+import pathlib, sys, tomllib
+from voice_for_terminal.config import load_config
+
+path = pathlib.Path(sys.argv[1]).expanduser()
+cfg = load_config(path)
+if "start_dictation_shortcut" not in tomllib.loads(path.read_text(encoding="utf-8")):
+    sys.exit(3)
+print(cfg.start_dictation_shortcut.strip())
+PY
+)" || return 0
+  if [[ -z "$shortcut" ]]; then
+    remove_keybind_blocks
+    return 0
+  fi
+  if ! keys="$("$venv_python" -m voice_for_terminal.linux_shortcut keys "$shortcut" </dev/null)"; then
+    warn "No keybind was set up. Fix start_dictation_shortcut in $config_file and re-run this installer."
+    return 0
+  fi
+  IFS=$'\t' read -r mods key label <<<"$keys"
+  combo="${mods// / + } + $key"
+
+  if is_hyprland_or_unknown_session; then
+    if command -v omarchy-clipboard-paste-text >/dev/null 2>&1 && [[ -f "$HOME/.config/hypr/bindings.lua" ]]; then
+      file="$HOME/.config/hypr/bindings.lua"
+      comment="--"
+      line="o.bind(\"$combo\", \"/voice for terminal nudge\", \"$NOTIFY_COMMAND\")"
+    elif [[ -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+      # Current Hyprland loads hyprland.lua and ignores a leftover hyprland.conf.
+      info "Hyprland uses $HOME/.config/hypr/hyprland.lua, which this installer does not edit."
+    elif [[ -f "$HOME/.config/hypr/hyprland.conf" ]]; then
+      file="$HOME/.config/hypr/hyprland.conf"
+      comment="#"
+      line="bind = $mods, $key, exec, $NOTIFY_COMMAND"
+    fi
+  fi
+
+  if [[ -n "$file" ]]; then
+    block="$comment $KEYBIND_BEGIN (managed by install.sh) >>>"$'\n'"$line"$'\n'"$comment $KEYBIND_END <<<"
+    if ! has_keybind_block "$file" &&
+      grep -Eq '^[[:space:]]*(o\.(re)?bind|bind[a-z]*[[:space:]]*=).*voice-for-terminal-notify' "$file"; then
+      info "$file already runs voice-for-terminal-notify from a binding of your own, so it was left alone."
+    elif [[ ! -w "$file" ]]; then
+      warn "$file is not writable, so the Start-Dictation keybind was not saved there."
+      file=""
+    elif has_keybind_block "$file"; then
+      rewrite_keybind_block "$file" "$block"
+      info "Start-Dictation keybind: $combo in $file."
+    else
+      find_terminal
+      answer="n"
+      if [[ -n "$TTY_INPUT" ]]; then
+        printf 'Add the keybind %s to %s? [Y/n]: ' "$combo" "$file"
+        IFS= read -r answer <"$TTY_INPUT" || answer="n"
+      fi
+      case "$answer" in
+        ""|y|Y|yes|Yes)
+          # Keep the block on its own lines when the file does not end with a newline.
+          if [[ -n "$(tail -c 1 "$file")" ]]; then
+            printf '\n' >>"$file"
+          fi
+          printf '%s\n' "$block" >>"$file"
+          info "Start-Dictation keybind: added $combo to $file."
+          ;;
+        *) file="" ;;
+      esac
+    fi
+  fi
+
+  if [[ -z "$file" ]]; then
+    info "To start a Dictation with a key press, bind $label in your compositor config to this command:"
+    info "  $HOME${NOTIFY_COMMAND#\~}"
+  fi
+  warn_if_no_ntfy_topic "$venv_python" "$config_file"
 }
 
 run_install_macos() {
@@ -1158,7 +1324,17 @@ run_install_macos() {
   fi
 
   ensure_certificate "$venv_python" "$config_file"
-  choose_start_dictation_shortcut "$venv_python" "$config_file"
+
+  local layout saved=0
+  layout="$(defaults read com.apple.HIToolbox AppleCurrentKeyboardLayoutInputSourceID 2>/dev/null </dev/null || true)"
+  if grep -Eq '^[[:space:]]*start_dictation_shortcut[[:space:]]*=' "$config_file"; then
+    saved=1
+  fi
+  choose_start_dictation_shortcut "$venv_python" "$config_file" voice_for_terminal.hotkey \
+    "${layout:+Keyboard layout: ${layout##*.}. These shortcuts use letter keys that exist on it.}"
+  if [[ "$saved" -eq 0 && -n "$(config_value "$venv_python" "$config_file" start_dictation_shortcut || true)" ]]; then
+    warn_if_no_ntfy_topic "$venv_python" "$config_file"
+  fi
 
   explain_incoming_connections
   install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url" "$config_file"
@@ -1402,6 +1578,16 @@ run_uninstall() {
     remove_or_keep_dir "$purge" "$HOME/Library/Logs/voice-for-terminal" "logs"
   else
     remove_or_keep_dir "$purge" "$HOME/.cache/voice-for-terminal" "downloaded benchmark data"
+    if [[ "$purge" -eq 1 ]]; then
+      remove_keybind_blocks
+    else
+      local keybind_file
+      for keybind_file in "$HOME/.config/hypr/bindings.lua" "$HOME/.config/hypr/hyprland.conf"; do
+        if has_keybind_block "$keybind_file"; then
+          info "Kept the Start-Dictation keybind in $keybind_file."
+        fi
+      done
+    fi
     info "The speech model stays in the Hugging Face cache (normally $HOME/.cache/huggingface), which other apps may share. Logs stay in the systemd journal."
   fi
   if [[ "$purge" -eq 0 ]]; then

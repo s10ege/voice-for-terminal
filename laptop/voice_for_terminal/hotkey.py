@@ -1,8 +1,9 @@
 """Start-Dictation shortcut: its choices, its config format and its registration.
 
 `start_dictation_shortcut` in config.toml is modifiers and one letter (a-z) joined by "+",
-for example "cmd+ctrl+v". Modifiers are cmd (the Windows key on Windows), ctrl, alt (option) and shift; the key is named by
-the character it types, so it follows the keyboard layout. An empty value means no shortcut.
+for example "cmd+ctrl+v". Modifiers are cmd (the Windows key on Windows), ctrl, alt (option), shift and,
+on Linux only, super; the key is named by the character it types, so it follows the keyboard layout.
+An empty value means no shortcut.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 # Carbon modifier masks: cmdKey, shiftKey, optionKey, controlKey.
 _MODIFIERS = {"cmd": 1 << 8, "shift": 1 << 9, "alt": 1 << 11, "ctrl": 1 << 12}
+# Linux compositors only; not a Carbon mask.
+_SUPER = 1 << 0
 
 DEFAULT_SHORTCUT = "cmd+ctrl+v"
 # Cmd+Ctrl with letters macOS leaves free: no Ctrl+Option (the VoiceOver modifier), no Cmd+Ctrl with
@@ -44,17 +47,22 @@ class Shortcut:
     key: str
 
 
-def parse_shortcut(text: str) -> Shortcut:
+def parse_shortcut(text: str, *, platform: str = sys.platform) -> Shortcut:
     *names, key = (part.strip().lower() for part in text.split("+"))
     modifiers = 0
     for name in names:
+        if name == "super":
+            if platform != "linux":
+                raise ConfigError(f"start_dictation_shortcut {text!r}: super is for Linux only; use cmd or ctrl")
+            modifiers |= _SUPER
+            continue
         if name not in _MODIFIERS:
             raise ConfigError(f"start_dictation_shortcut {text!r}: unknown modifier {name!r}")
         modifiers |= _MODIFIERS[name]
     if len(key) != 1 or not (key.isascii() and key.isalpha()):
         raise ConfigError(f"start_dictation_shortcut {text!r}: the key must be one letter (a-z)")
-    if not modifiers & (_MODIFIERS["cmd"] | _MODIFIERS["ctrl"] | _MODIFIERS["alt"]):
-        raise ConfigError(f"start_dictation_shortcut {text!r}: use at least one of cmd, ctrl or alt")
+    if not modifiers & (_MODIFIERS["cmd"] | _MODIFIERS["ctrl"] | _MODIFIERS["alt"] | _SUPER):
+        raise ConfigError(f"start_dictation_shortcut {text!r}: use at least one of cmd, ctrl, alt or super")
     return Shortcut(modifiers, key)
 
 
