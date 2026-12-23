@@ -16,11 +16,11 @@ import threading
 import time
 
 import pytest
-from test_server import wait_for_health
+from test_server import CHALLENGE, _expected_answer, wait_for_health
 
 from voice_for_terminal import server as server_module, tls
 from voice_for_terminal.config import Config
-from voice_for_terminal.server import LANGUAGE_HEADER, VoiceForTerminalServer, create_lan_server
+from voice_for_terminal.server import CHALLENGE_HEADER, LANGUAGE_HEADER, VoiceForTerminalServer, create_lan_server
 
 
 class StubTranscriber:
@@ -89,6 +89,16 @@ def test_health_is_served_over_https_to_a_client_that_trusts_the_certificate(
         status, payload = https_request(server, trusting(identity), identity.hostname, "GET", "/health")
 
     assert (status, payload) == (200, {"ok": True})
+
+
+def test_health_answers_a_challenge_over_https(identity: tls.TlsIdentity) -> None:
+    with running_lan_server(identity) as server:
+        status, payload = https_request(
+            server, trusting(identity), identity.hostname, "GET", "/health",
+            headers={CHALLENGE_HEADER: CHALLENGE, "Host": f"{identity.hostname}:8766"},
+        )
+
+    assert (status, payload["answer"]) == (200, _expected_answer("lan-secret", CHALLENGE, identity.hostname))
 
 
 def test_dictate_still_requires_the_bearer_token_over_https(identity: tls.TlsIdentity) -> None:
