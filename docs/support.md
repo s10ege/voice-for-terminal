@@ -27,7 +27,7 @@
 - See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Control Center control, or Action Button (iPhone 15 Pro and newer).
 
 ### Upload failed or timed out
-- **"No answer in time"** means that the whole recording was sent, but the answer did not come in time. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: the Receiver pastes the finished text at once, into the window that is in front at that moment.
+- **"No answer in time"** means that the whole recording was sent but the answer did not come in time, or iOS cancelled the upload before reporting how much was sent. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: if the Receiver has the finished text, it pastes it at once, into the window that is in front at that moment.
 - **Send Again** does not paste the same recording twice. That needs a Receiver that is up to date (run the install command again to update it) and was not restarted in between.
 - **"Not pasted"** means that the Receiver has the text but could not paste it; see [The Transcript arrives but nothing is pasted](#the-transcript-arrives-but-nothing-is-pasted). **Send Again** tries the paste again.
 - **"No words recognised"** means that the Receiver heard no speech in the recording. Nothing was pasted.

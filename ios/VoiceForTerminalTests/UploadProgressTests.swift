@@ -158,6 +158,17 @@ final class UploadProgressTests: XCTestCase {
         XCTAssertEqual(UploadProgress().explain(refused, sending: clip) as? URLError, refused)
     }
 
+    func testCancellationBeforeTheFirstProgressCallbackDoesNotClaimTheReceiverWasUnreachable() {
+        let errors: [Error] = [URLError(.cancelled), CancellationError()]
+        for error in errors {
+            XCTAssertEqual(
+                UploadProgress().explain(error, sending: Data([0])) as? DictationClientError,
+                .noAnswer
+            )
+            XCTAssertNil(UploadProgress().explain(error, sending: nil) as? DictationClientError)
+        }
+    }
+
     func testAReceiverThatIsNotThereIsReportedAsUnreachable() async throws {
         for (name, transport) in transports {
             let receiver = try SilentReceiver(.keepsWaiting)

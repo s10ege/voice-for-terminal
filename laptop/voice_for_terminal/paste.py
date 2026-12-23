@@ -47,6 +47,10 @@ class PasteError(RuntimeError):
     """Raised when pasting text into the focused window fails."""
 
 
+class Paster(Protocol):
+    def __call__(self, text: str, *, before_paste: Callable[[], None]) -> str: ...
+
+
 def _failure_reason(exc: OSError | subprocess.SubprocessError) -> str:
     """Say why a paste failed without the command's arguments, which may hold the Transcript.
 
@@ -87,6 +91,7 @@ def paste_text(
     platform: str = sys.platform,
     desktop: WindowsDesktop | None = None,
     keyboard: MacKeyboard | None = None,
+    before_paste: Callable[[], None] = lambda: None,
 ) -> str:
     """Paste text into the currently focused window without pressing Enter.
 
@@ -103,6 +108,7 @@ def paste_text(
         return "noop"
 
     with _paste_lock:
+        before_paste()
         backend = _paste_cleaned(
             cleaned,
             which=which,
@@ -111,6 +117,7 @@ def paste_text(
             platform=platform,
             desktop=desktop,
             keyboard=keyboard,
+            before_paste=before_paste,
         )
         # The focused app reads the clipboard only after it handles the keystroke, so keep
         # the lock briefly or the next paste could replace this Transcript first.
@@ -127,12 +134,13 @@ def _paste_cleaned(
     platform: str,
     desktop: WindowsDesktop | None,
     keyboard: MacKeyboard | None,
+    before_paste: Callable[[], None],
 ) -> str:
     """Copy the Transcript and send the paste keystroke; the caller holds `_paste_lock`."""
     if platform == "win32":
-        return _paste_windows(cleaned, desktop or _real_desktop())
+        return _paste_windows(cleaned, desktop or _real_desktop(), before_paste)
     if platform == "darwin":
-        return _paste_macos(cleaned, run, keyboard)
+        return _paste_macos(cleaned, run, keyboard, before_paste)
 
     backend = select_paste_backend(which)
 
@@ -140,6 +148,7 @@ def _paste_cleaned(
         omarchy_bin = which(OMARCHY_PASTE_CMD)
         assert omarchy_bin is not None
         try:
+            before_paste()
             run(
                 [omarchy_bin, "--universal", cleaned],
                 check=True,
@@ -169,6 +178,7 @@ def _paste_cleaned(
             if wtype_bin is None:
                 raise PasteError("wtype is missing. The Transcript is on the clipboard and can be pasted by hand.")
             sleep(_CLIPBOARD_SETTLE_SECONDS)
+            before_paste()
             run(
                 [wtype_bin, "-M", "shift", "-k", "Insert", "-m", "shift"],
                 check=True,
@@ -197,7 +207,9 @@ def _accessibility_target() -> str:
     return app if os.path.isdir(app) else os.path.realpath(sys.executable)
 
 
-def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard | None) -> str:
+def _paste_macos(
+    cleaned: str, run: Callable[..., object], keyboard: MacKeyboard | None, before_paste: Callable[[], None]
+) -> str:
     try:
         # A LaunchAgent may have no locale. Make pbcopy interpret stdin as UTF-8.
         run(
@@ -217,6 +229,7 @@ def _paste_macos(cleaned: str, run: Callable[..., object], keyboard: MacKeyboard
                 'or add it with "+" if it is not listed, then dictate again. '
                 "Restart the Receiver if pasting is still blocked."
             )
+        before_paste()
         keyboard.send_cmd_v()
     except (OSError, subprocess.SubprocessError) as exc:
         raise PasteError(f"macOS paste failed: {_failure_reason(exc)}") from None
@@ -228,7 +241,7 @@ def _real_desktop() -> WindowsDesktop:
     return Win32Desktop()
 
 
-def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
+def _paste_windows(cleaned: str, desktop: WindowsDesktop, before_paste: Callable[[], None]) -> str:
     """Put the Transcript on the clipboard and paste it into the focused window.
 
     The Transcript stays on the clipboard so it can be pasted again by hand.
@@ -237,6 +250,7 @@ def _paste_windows(cleaned: str, desktop: WindowsDesktop) -> str:
         desktop.set_clipboard_text(cleaned)
         focused = desktop.foreground()
         chord = _SHIFT_INSERT if focused.exe_name in _SHIFT_INSERT_PROGRAMS else _CTRL_V
+        before_paste()
         desktop.send_chord(chord)
     except OSError as exc:
         raise PasteError(f"Windows paste failed: {_failure_reason(exc)}") from None

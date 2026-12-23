@@ -17,7 +17,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## A Clip was pasted late, and again with Send Again
 - Went wrong: when a Transcript took longer than the iPhone waited, the app said "Cannot reach Receiver"; the Receiver still pasted later into whatever window was in front, and **Send Again** pasted a second time.
 - Cause: the work ran on after its client had left, a repeated request could not be told from a new one, and the app reported every failure after sending as a failure to connect.
-- Fix: [#108](https://github.com/s10ege/voice-for-terminal/issues/108). The app names each Clip, the Receiver remembers the result by that name in memory, and it checks the connection under the same lock as the paste. The app says how far the Clip got.
+- Fix: [#108](https://github.com/s10ege/voice-for-terminal/issues/108). The app names each Clip, the Receiver keeps its result shared until every request using it finishes, and each paste backend checks the connection immediately before invoking the paste command or keystroke. Expiry is checked on lookup and by periodic cleanup; iOS cancellation before a progress callback is an uncertain outcome, not an unreachable Receiver.
 - Stops it: `RecentClips` and `_paste_once` in `laptop/voice_for_terminal/server.py`, `UploadProgress` in `ios/VoiceForTerminal/Core/DictationClient.swift`; tests in `laptop/tests/test_one_paste.py` and `ios/VoiceForTerminalTests/UploadProgressTests.swift`.
 
 ## A failed paste wrote the Transcript into the log
