@@ -6,7 +6,7 @@
 
 - **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded, when replaced by a new test clip, or, if iOS closes /voice for terminal while a clip is kept, the next time you open /voice for terminal. Nothing leaves your device.
 - **Dictation to Your Receiver:** When you scan or enter your own receiver URL and bearer token, /voice for terminal uploads your `.m4a` recording directly over HTTPS to the receiver you configured (your own computer, on your Wi-Fi or, optionally, over Tailscale). The /voice for terminal developer never receives or has access to your audio or transcripts.
-- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that.
+- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, or your computer could not paste the text or heard no words, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that.
 
 ## Local Data Stored on Your Device
 
@@ -15,7 +15,9 @@
 
 ## Data Stored on Your Computer
 
-The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk. It keeps no history of Transcripts.
+The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk.
+
+It keeps the last Transcripts, at most 100, in memory for about an hour each, so that **Send Again** does not paste the same text twice. It never writes them to disk, and they are gone when the Receiver stops or restarts. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
 
 | What | Windows | macOS | Linux |
 | --- | --- | --- | --- |

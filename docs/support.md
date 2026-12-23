@@ -27,9 +27,13 @@
 - See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Control Center control, or Action Button (iPhone 15 Pro and newer).
 
 ### Upload failed or timed out
-- /voice for terminal never auto-resends a failed recording so text is not pasted twice.
+- **"No answer in time"** means that the whole recording was sent, but the answer did not come in time. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: the Receiver pastes the finished text at once, into the window that is in front at that moment.
+- **Send Again** does not paste the same recording twice. That needs a Receiver that is up to date (run the install command again to update it) and was not restarted in between.
+- **"Not pasted"** means that the Receiver has the text but could not paste it; see [The Transcript arrives but nothing is pasted](#the-transcript-arrives-but-nothing-is-pasted). **Send Again** tries the paste again.
+- **"No words recognised"** means that the Receiver heard no speech in the recording. Nothing was pasted.
+- /voice for terminal never sends a recording again by itself.
 - Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs. Starting a new dictation never replaces an earlier unsent recording.
-- Once your receiver is reachable again, open /voice for terminal and tap **Send Again** (or **Discard Clip**) on each recording under **Unsent Clips**.
+- Once your receiver is reachable again, open /voice for terminal, click into the window you want on your computer, and tap **Send Again** (or **Discard Clip**) on each recording under **Unsent Clips**.
 
 ## The Receiver on Your Computer
 
@@ -55,7 +59,7 @@ The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDI
 
 ### The Transcript arrives but nothing is pasted
 
-The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
+The app says "Not pasted", shows the text and keeps the recording under **Unsent Clips**. If you paste the text by hand, tap **Discard Clip** or leave it; it is deleted after an hour. The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
