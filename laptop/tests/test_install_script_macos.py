@@ -275,7 +275,7 @@ def test_fresh_macos_install_provisions_private_python_service_and_pairing(tmp_p
     assert any(c.startswith("uv-installed UV_UNMANAGED_INSTALL=") for c in calls)
     assert any(c.startswith("curl -LsSf https://astral.sh/uv/0.12.22/install.sh") for c in calls)
     assert f"uv venv --python 3.12 {venv}" in calls
-    assert f"uv pip install --python {venv_python} -e {h.install_dir / 'laptop'}" in calls
+    assert f"uv pip install --python {venv_python} --only-binary :all: -e {h.install_dir / 'laptop'}" in calls
     uv_env = [c for c in calls if c.startswith("uv-env ")]
     assert uv_env == [] or all(
         f"UV_PYTHON_INSTALL_DIR={h.install_dir / 'runtime' / 'python'}" in c for c in uv_env
@@ -377,6 +377,43 @@ def test_macos_13_is_accepted(tmp_path: Path) -> None:
     res = h.run()
 
     assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "arm64"])
+def test_macos_install_and_upgrade_never_build_packages_from_source(tmp_path: Path, machine: str) -> None:
+    h = _mac(tmp_path, macos_version="13.7", machine=machine)
+
+    for _ in ("install", "upgrade"):
+        res = h.run()
+        assert res.returncode == 0, res.stderr
+        installs = [c for c in h.calls() if c.startswith("uv pip ")]
+        assert len(installs) == 1
+        assert " --only-binary :all: " in installs[0]
+        h.log_file.unlink()
+
+
+def test_macos_without_a_complete_set_of_ready_made_packages_stops_with_one_clear_line(tmp_path: Path) -> None:
+    h = _mac(tmp_path, macos_version="13.7", machine="x86_64")
+    h.set_uv(enabled=True)
+    _write_exec(
+        h.bin_dir / "uv",
+        f"""#!/usr/bin/env bash
+if [[ "$1" == pip ]]; then
+  echo "error: No solution found when resolving dependencies" >&2
+  exit 1
+fi
+exec "{h.bin_dir / 'uv-base'}" "$@"
+""",
+    )
+
+    res = h.run()
+
+    assert res.returncode != 0
+    errors = [line for line in res.stderr.splitlines() if "ERROR:" in line]
+    assert len(errors) == 1
+    assert "some package has no ready-made version for this Mac" in errors[0]
+    assert not h.config_dir.exists()
+    assert not h.plist.exists()
 
 
 def test_macos_without_a_desktop_session_is_refused(tmp_path: Path) -> None:
