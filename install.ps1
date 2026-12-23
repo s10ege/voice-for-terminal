@@ -888,7 +888,7 @@ print(verdict)
     # The programs run in the user's own folder, so relative paths from the caller's folder become full ones.
     foreach ($name in 'HF_HOME', 'SSL_CERT_FILE', 'SSL_CERT_DIR') {
         $path = [Environment]::ExpandEnvironmentVariables("$([Environment]::GetEnvironmentVariable($name))")
-        if ($path -and -not [IO.Path]::IsPathRooted($path)) {
+        if ($path -and $path -notmatch '^([a-z]:[\\/]|[\\/]{2})') {
             $settings[$name] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
         }
     }

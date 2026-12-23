@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -244,6 +245,37 @@ def test_the_installer_works_the_same_from_any_folder(installer: Installer, flag
     place, settings = after.removeprefix("after: ").split(" [", 1)
     assert Path(place).samefile(folder)
     assert settings == "False] [my models]"
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs Windows paths")
+@pytest.mark.parametrize("flags", ["", "-Uninstall", "-Uninstall -Purge"])
+@pytest.mark.parametrize("value", [r"\models", r"Z:\models", r"\\example-host\models"])
+def test_windows_environment_paths_keep_their_location(installer: Installer, flags: str, value: str) -> None:
+    folder = installer.folder / "some project"
+    folder.mkdir()
+    names = ("HF_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR")
+    installer.env.update(dict.fromkeys(names, value))
+    report = installer.folder / "paths.json"
+    code = (
+        "import json, os, sys; "
+        f"values = [os.environ[name] for name in {names!r}]; "
+        "open(sys.argv[1], 'w', encoding='utf-8').write(json.dumps(values))"
+    )
+    installer.replace(
+        f"function Test-Python {{ & {quote(sys.executable)} -c {quote(code)} {quote(report)} }}\n"
+        "function Install-Receiver { Test-Python }\nfunction Uninstall-Receiver { Test-Python }"
+    )
+
+    result = installer.run(
+        f"& {quote(installer.script)} {flags}; "
+        "Write-Host \"after: $env:HF_HOME|$env:SSL_CERT_FILE|$env:SSL_CERT_DIR\"",
+        cwd=folder,
+    )
+
+    assert result.returncode == 0
+    expected = str(Path(folder.anchor) / "models") if value == r"\models" else value
+    assert json.loads(report.read_text(encoding="utf-8")) == [expected] * len(names)
+    assert f"after: {value}|{value}|{value}" in result.stdout
 
 
 # --- Interrupted and failed upgrades ------------------------------------------------------------
