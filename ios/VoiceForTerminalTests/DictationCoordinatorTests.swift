@@ -1538,6 +1538,27 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertNil(LiveActivityManager.content(for: sent).staleDate)
     }
 
+    @MainActor
+    func testTwoPressesAtOnceStartOneDictationAndTheNextOneSendsIt() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        let gate = UploadGate()
+        fixture.liveActivity.onStartListening = { await gate.wait() }
+        let first = Task { @MainActor in try await coordinator.toggleDictation() }
+        await waitUntil { fixture.liveActivity.startListeningCount == 1 }
+        try await coordinator.toggleDictation()
+        gate.open()
+        try await first.value
+        XCTAssertTrue(coordinator.isRecording)
+        XCTAssertEqual(fixture.liveActivity.startListeningCount, 1)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+
+        try await coordinator.toggleDictation()
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+    }
+
     func testStopButtonShowsOnlyWhileRecording() {
         let now = Date()
         let recording = DictationActivityAttributes.ContentState.listening(startedAt: now)

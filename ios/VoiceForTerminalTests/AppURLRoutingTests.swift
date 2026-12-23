@@ -152,6 +152,11 @@ final class AppURLRoutingTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testRoundWidgetRunsTheIntentAndItsLinkStartsADictation() {
+        XCTAssertEqual(DictationWidgetTap.current, .runIntent)
+        XCTAssertEqual(AppURLRoute.parse(DictationWidgetTap.appURL), .dictate)
+    }
+
     func testParseRecognizesDictateRouteAndRejectsUnknownPaths() {
         XCTAssertEqual(AppURLRoute.parse(URL(string: "voice-for-terminal://dictate")!), .dictate)
         XCTAssertEqual(AppURLRoute.parse(URL(string: "voice-for-terminal://dictate/")!), .dictate)

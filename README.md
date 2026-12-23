@@ -6,7 +6,7 @@ Dictate from a locked iPhone directly into the focused window on your computer, 
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
 A Dictation started in the app keeps the screen awake while you speak and restores the previous Auto-Lock behavior when it ends. If you lock the iPhone or switch apps mid-Dictation, it continues in the background.
 
@@ -123,7 +123,7 @@ flowchart LR
 - [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
 - [`install.ps1`](install.ps1) - One-line installer, upgrader and uninstaller (`-Uninstall`, `-Uninstall -Purge`) for the Windows Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, round Lock Screen widget, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - [`docs/`](docs/) - [Support](docs/support.md), [Privacy Policy](docs/privacy.md), [problems already solved](docs/solved-problems.md) and the [Pairing payload examples](docs/pairing-payload-examples.json) that both test suites use.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 

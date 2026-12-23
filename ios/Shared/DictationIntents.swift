@@ -1,7 +1,7 @@
 import AppIntents
 import Foundation
 
-/// Action Button, Lock Screen Control, Control Center, and Shortcuts entry point.
+/// Action Button, Lock Screen Control, round Lock Screen widget, Control Center, and Shortcuts entry point.
 /// Conforms to `AudioRecordingIntent` and `LiveActivityIntent` with
 /// `authenticationPolicy = .alwaysAllowed` so iOS can start background microphone
 /// recording while the iPhone remains locked without opening the app UI.

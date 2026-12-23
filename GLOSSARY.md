@@ -29,5 +29,5 @@ Linking a phone to a **Receiver** by scanning the QR code the **Receiver** shows
 _Avoid_: Setup, connecting, login
 
 **Trigger**:
-What starts a **Dictation**: the Action Button, a Lock Screen control, the in-app button, or a nudge sent from the computer.
+What starts a **Dictation**: the Action Button, a Lock Screen control or widget, the in-app button, or a nudge sent from the computer.
 _Avoid_: Shortcut, hotkey, activation
