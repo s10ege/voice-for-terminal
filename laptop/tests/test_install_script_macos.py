@@ -24,7 +24,14 @@ import time
 
 import pytest
 
-from test_install_script import INSTALL_SCRIPT, REPO_ROOT, SPEED_ESTIMATE, InstallerHarness, _write_exec
+from test_install_script import (
+    INSTALL_SCRIPT,
+    REPO_ROOT,
+    SPEED_ESTIMATE,
+    InstallerHarness,
+    _project_folder,
+    _write_exec,
+)
 from voice_for_terminal import tls
 from voice_for_terminal.config import load_config
 
@@ -1061,6 +1068,29 @@ def test_uninstall_refuses_a_directory_that_is_not_the_receiver(tmp_path: Path, 
     assert res.returncode != 0
     assert "does not look like a /voice for terminal install" in res.stderr
     assert (install_dir / "precious.txt").read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize("flavor", ["macos", "linux"])
+def test_install_and_uninstall_work_the_same_from_any_folder(tmp_path: Path, flavor: str) -> None:
+    h = _mac(tmp_path) if flavor == "macos" else _linux(tmp_path)
+    h.set_uv(enabled=True)
+    project = _project_folder(h)
+    (project / "temporary").mkdir()
+
+    for args in ((), (), ("--uninstall",)):
+        res = subprocess.run(
+            [str(h.bin_dir / "bash"), str(INSTALL_SCRIPT), *args],
+            text=True,
+            capture_output=True,
+            env=h.env({"TMPDIR": "temporary"}),
+            cwd=project,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            timeout=60,
+        )
+        assert res.returncode == 0, res.stderr
+
+    assert "Removed the Tailscale Serve route to this Receiver" in res.stdout
 
 
 def test_purge_without_uninstall_is_a_usage_error(tmp_path: Path) -> None:

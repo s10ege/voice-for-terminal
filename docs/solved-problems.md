@@ -103,6 +103,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106). The `/health` call in `install.sh` passes `--noproxy '*'`.
 - Stops it: `receiver_answers` in `install.sh`; test `test_real_curl_against_local_health_endpoint`, which also runs with a proxy set.
 
+## The Linux and macOS installer works the same from any folder
+- What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths the user passes still count from the folder they are in.
+- Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
+- Stops it: `work_from_home_folder` in `install.sh`; tests `test_install_and_uninstall_work_the_same_from_any_folder`, `test_install_works_the_same_from_any_folder` and `test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in`.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
 

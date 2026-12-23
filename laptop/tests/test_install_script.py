@@ -1724,6 +1724,85 @@ def test_replaced_virtualenv_comes_back_when_the_new_one_gets_no_packages(tmp_pa
     assert not (_venv(h).parent / ".previous-version").exists()
 
 
+def _project_folder(h: InstallerHarness) -> Path:
+    """A folder with Python and uv files of its own, and an uv that reads its settings there."""
+    project = h.tmp_path / "project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text('[tool.uv.pip]\nindex-url = "https://example.invalid"\n', encoding="utf-8")
+    for folder in (project, h.home):
+        for module in ("secrets.py", "json.py"):
+            (folder / module).write_text('raise SystemExit("used a file of this folder")\n', encoding="utf-8")
+    uv = h.bin_dir / "uv"
+    if uv.exists():
+        uv.rename(h.bin_dir / "uv-without-settings")
+        _write_exec(
+            uv,
+            f"""#!/usr/bin/env bash
+if [[ -e pyproject.toml ]]; then
+  echo "error: used the uv settings of $PWD" >&2
+  exit 2
+fi
+exec "{h.bin_dir / 'uv-without-settings'}" "$@"
+""",
+        )
+    return project
+
+
+@pytest.mark.parametrize("uv", [True, False])
+def test_install_works_the_same_from_any_folder(tmp_path: Path, uv: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    project = _project_folder(h)
+
+    for _ in ("install", "upgrade"):
+        res = h.run(cwd=project)
+        assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("name", ["../origin-repo", "origin-link", "bare"])
+def test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path, name: str) -> None:
+    h = InstallerHarness(tmp_path)
+    project = _project_folder(h)
+    (project / "origin-link").symlink_to(h.origin)
+    subprocess.run(
+        ["git", "clone", "--bare", str(h.origin), str(project / "bare.git")], check=True, capture_output=True
+    )
+
+    res = h.run(cwd=project, extra_env={"VOICE_FOR_TERMINAL_REPO_URL": name})
+
+    assert res.returncode == 0, res.stderr
+    assert (h.home / ".local" / "share" / "voice-for-terminal" / "VERSION").is_file()
+
+
+def test_relative_home_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+
+    res = h.run(cwd=tmp_path, extra_env={"HOME": "home"})
+
+    assert res.returncode == 0, res.stderr
+    assert (h.home / ".config" / "voice-for-terminal" / "config.toml").is_file()
+    assert not (h.home / "home").exists()
+
+
+def test_relative_model_cache_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    models = tmp_path / "models"
+    models.mkdir()
+    seen = h.state_dir / "seen-model-cache"
+    uv = h.bin_dir / "uv"
+    uv.write_text(
+        uv.read_text(encoding="utf-8").replace(
+            f'echo "{SPEED_ESTIMATE}"', f'printf "%s" "$HF_HOME" > "{seen}"\necho "{SPEED_ESTIMATE}"'
+        ),
+        encoding="utf-8",
+    )
+
+    res = h.run(cwd=tmp_path, extra_env={"HF_HOME": "models"})
+
+    assert res.returncode == 0, res.stderr
+    assert seen.read_text(encoding="utf-8") == str(models)
+
+
 @pytest.mark.parametrize("proxy_variable", [None, "http_proxy", "all_proxy"])
 def test_real_curl_against_local_health_endpoint(tmp_path: Path, proxy_variable: str | None) -> None:
     h = InstallerHarness(tmp_path)

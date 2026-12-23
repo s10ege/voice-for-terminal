@@ -161,10 +161,27 @@ check_user() {
   if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
     die "Run this installer as your normal user, not root. It installs into ~/.local/share/voice-for-terminal and a per-user login service, and prompts with sudo only if needed."
   fi
+}
+
+# Makes a run work the same from any folder: it continues in the home folder, and Python loads
+# only its own modules. Relative paths from the user still count from the folder they are in.
+work_from_home_folder() {
+  local name repo_url="${VOICE_FOR_TERMINAL_REPO_URL:-}"
 
   if [[ -z "${HOME:-}" ]]; then
     die "HOME is not set."
   fi
+  for name in HOME TMPDIR HF_HOME HF_HUB_CACHE; do
+    if [[ -n "${!name:-}" && "${!name}" != [/~]* ]]; then
+      export "$name=$PWD/${!name}"
+    fi
+  done
+  # Like git, take it for a folder only when there is one (git also adds .git to the name).
+  if [[ -n "$repo_url" && "$repo_url" != /* ]] && [[ -e "$repo_url" || -e "$repo_url.git" ]]; then
+    VOICE_FOR_TERMINAL_REPO_URL="$PWD/$repo_url"
+  fi
+  cd "$HOME" || die "Cannot open your home folder $HOME."
+  export PYTHONSAFEPATH=1
 }
 
 python_is_311_plus() {
@@ -1752,6 +1769,7 @@ main() {
     exit 2
   fi
 
+  work_from_home_folder
   if [[ "$uninstall" -eq 1 ]]; then
     run_uninstall "$purge"
   else
