@@ -257,7 +257,9 @@ To show the Pairing QR code again later, for example for another iPhone:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1))) -Uninstall
 ```
 
-Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs, shared caches or Tailscale.
+Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs or shared caches.
+
+Both also remove the Receiver's Tailscale route, by the same rules as on Linux and macOS; see [Uninstall](#uninstall). When Tailscale reports that it is stopped or signed out, the route stays and the uninstall says so. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator.
 
 | What | Where |
 | --- | --- |
@@ -281,8 +283,9 @@ The installer automates the manual steps below:
 
 - Checks prerequisites (Linux, Wayland session, `git`, `curl`, a systemd user session, `uv` or Python 3.11+, and a Wayland paste tool) and prints a clear fix if anything is missing. Tailscale is not required.
 - Installs or upgrades the Receiver into `~/.local/share/voice-for-terminal`, selecting the `cuda` extra only when an NVIDIA driver is present.
-- Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token only if no config exists yet (existing configs are never modified).
+- Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token if no config exists yet, keeping your existing settings.
 - Creates the laptop's own TLS certificate once (EC P-256, valid 10 years) in `~/.config/voice-for-terminal/tls/`. The key is `chmod 600` in a `chmod 700` directory. Re-running the installer reuses the certificate, so already paired phones keep working.
+- Saves a Start-Dictation shortcut once as `start_dictation_shortcut` in `config.toml` and, in an Omarchy or Hyprland session, offers to add a managed keybind; see [Optional Laptop Nudge Trigger](#5-optional-laptop-nudge-trigger-ntfy-chime).
 - Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits until that service itself is running and `/health` answers. If the service stops or crashes, or a stale Receiver still holds the port, the installer exits with an error instead of reporting ready.
 - If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never changes firewall rules without asking. When it cannot ask (no terminal) or the firewall is not `ufw`, it prints the exact commands instead.
 - Runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, then runs `voice-for-terminal-pair` to show the Pairing QR code in the terminal.
@@ -319,10 +322,10 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall --purge
 ```
 
-- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
-- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and reminds you of the `ufw` rule to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
+- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On Linux it also keeps any Start-Dictation keybind this installer added; on macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
+- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and any Start-Dictation keybind this installer added, and reminds you of the `ufw` rule to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
 
-The installer removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
+On every platform, the uninstall removes the Tailscale route only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
 
 To do the same by hand on Linux, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
@@ -397,7 +400,7 @@ Key settings in `~/.config/voice-for-terminal/config.toml`:
 - `initial_prompt` - Vocabulary hints for mixed Turkish/English developer terms. Your word lists (below) are added after it; it is never changed or dropped.
 - `ntfy_topic_url` / `ntfy_token` - Optional `ntfy` topic for the laptop nudge Trigger.
 - `ntfy_click_url` - Notification tap link and **Record** button URL. Defaults to `"voice-for-terminal://dictate"`, which opens the /voice for terminal iOS app and starts a Dictation; set `""` for a notification cue only. ASCII only, so percent-encode other characters (`Yazı` as `Yaz%C4%B1`). A legacy `shortcuts://` value is replaced by the default, with a notice on stderr.
-- `start_dictation_shortcut` - Optional global shortcut for the laptop nudge Trigger (macOS and Windows Receivers). See [`laptop/config.example.toml`](laptop/config.example.toml) for the format.
+- `start_dictation_shortcut` - Optional global shortcut for the laptop nudge Trigger (the macOS and Windows Receivers, or the Linux installer's Hyprland keybind). See [`laptop/config.example.toml`](laptop/config.example.toml) for the format.
 
 #### Word lists for names and technical words
 
@@ -503,7 +506,7 @@ A laptop keybind can chime your iPhone when you are ready to talk. `ntfy_click_u
 
 1. Subscribe to a private, unguessable topic in the `ntfy` iOS app (or your self-hosted `ntfy` server) and set `ntfy_topic_url` (and optional `ntfy_token`) in `~/.config/voice-for-terminal/config.toml`.
 2. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"` (already set in the config the installer writes), so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. Set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` if you want the notification to stay a cue to start a Dictation yourself.
-3. On macOS, the Receiver provides the shortcut itself: choose it in [the installer](#install-on-macos) or set `start_dictation_shortcut` in `config.toml` and restart the Receiver. On Windows, choose it in [the Windows installer](#receiver-setup-windows) or set `start_dictation_shortcut` in `config.toml` (for example `"ctrl+alt+v"`) and restart the Receiver. On Hyprland, add a keybind:
+3. On macOS, the Receiver provides the shortcut itself: choose it in [the installer](#install-on-macos) or set `start_dictation_shortcut` in `config.toml` and restart the Receiver. On Windows, choose it in [the Windows installer](#receiver-setup-windows) or set `start_dictation_shortcut` in `config.toml` (for example `"ctrl+alt+v"`) and restart the Receiver. On Linux, `install.sh` detects your keyboard layout, offers five choices plus Skip (`Super+Shift+V` by default), saves the choice as `start_dictation_shortcut` and, on Omarchy or Hyprland, offers to add a marked keybind (re-run it after changing or clearing the value; `--uninstall --purge` also removes the keybind). On other compositors, or when Hyprland uses `~/.config/hypr/hyprland.lua`, it prints the command to bind. Without a terminal to ask on, it saves the default and prints the command instead of adding a new keybind. To add a keybind by hand instead:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 
@@ -511,7 +514,7 @@ A laptop keybind can chime your iPhone when you are ready to talk. `ntfy_click_u
 o.bind("SUPER + SHIFT + V", "/voice for terminal nudge", "~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify")
 ```
 
-**Standard Hyprland (`~/.config/hypr/hyprland.conf`):**
+**Hyprland with `~/.config/hypr/hyprland.conf` (ignored when `hyprland.lua` exists):**
 
 ```ini
 bind = SUPER SHIFT, V, exec, ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify
@@ -586,7 +589,9 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 ## Engineering Notes & Design Choices
 
 - **Why `faster-whisper` (CUDA INT8) over `whisper.cpp` (Vulkan Q5_0):** `whisper.cpp` Vulkan Q5_0 uses less VRAM (~600 MiB vs ~1133 MiB peak here), but compiling it from source requires `vulkan-headers` and a C++ toolchain. `faster-whisper` installs cleanly in a user-level Python virtualenv with bundled `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels (preloaded automatically in `voice_for_terminal/transcribe.py` so systemd works without `LD_LIBRARY_PATH` hacks), includes Silero VAD, and leaves ~2.9 GiB VRAM free on a 4 GiB GTX 1650.
-- **Why Python stdlib `ThreadingHTTPServer`:** The contract has two endpoints (`GET /health`, `POST /dictate`) and raw binary bodies. Using stdlib `http.server` + `tomllib` + `urllib.request` keeps the Receiver small, zero-framework, fast to start, and easy to unit-test.
+- **Why Tornado `HTTPServer`:** [Tornado](https://www.tornadoweb.org/en/stable/httpserver.html) owns HTTP parsing, TLS handshakes, connection tracking and closing. It has no runtime dependencies and provides ready wheels for Windows, macOS and Linux on the Receiver's Python 3.11+ versions. It accepts our existing certificate and serves the local HTTP and network HTTPS listeners without changing Pairing, the phone or the installed service. We considered [aiohttp](https://docs.aiohttp.org/en/stable/web.html), which has a larger dependency tree and exposes connections to its application only after TLS completes, and [Cheroot](https://cheroot.cherrypy.dev/), whose thread and queue limits do not cap all open connections and whose close handling would need more custom code.
+  The Receiver keeps the two routes and their token, language and Clip checks. A small admission check caps each listener at 32 connections, including unfinished TLS handshakes. Tornado closes connections that do not finish their handshake and headers within 10 seconds. An accepted Clip resets a 60-second idle timer on progress (no total upload time limit), while refused or non-POST bodies get one fixed 60-second deadline so trickled bytes cannot hold a slot open. Transcription and paste run outside the HTTP event loop, so `/health` keeps answering during a long Dictation.
+  Refused, valid HTTP bodies are discarded without buffering while Tornado drains them within that deadline before returning the existing JSON error, so a still-uploading phone can read the reply without a connection reset. Malformed HTTP framing is now rejected by the library, which may close an upload without a JSON reply. The installers already install runtime dependencies from the package metadata, including on upgrades; no installer changes are needed.
 - **Why direct PyAV decoding instead of `faster_whisper.audio.decode_audio`:** Recent PyAV (`av>=17`) removed `metadata_errors` from `av.open()`, breaking `faster-whisper`'s internal helper. Decoding directly via `av.open(io.BytesIO(data))` + `av.AudioResampler` avoids that breakage, handles `.m4a` Clips with end-of-file `moov` atoms in memory without temp files, and cleanly distinguishes corrupt payloads (`400`) from inference errors (`503`).
 - **Why clipboard paste instead of raw `wtype` keystrokes:** Typing raw characters with `wtype` breaks Turkish UTF-8 characters (`ç, ğ, ı, İ, ö, ş, ü`) on non-Turkish XKB layouts and turns newlines into accidental Enter presses in Claude Code's TUI. `omarchy-clipboard-paste-text --universal` (and the `wl-copy` + `wtype` `Shift+Insert` fallback) pastes UTF-8 safely without ever pressing Enter.
 
