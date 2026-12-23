@@ -336,10 +336,9 @@ final class DictationCoordinator: ObservableObject {
             let backgroundTask = beginUploadBackgroundTask()
             defer { backgroundTask.end() }
             recorder.cancelRecording()
-            await liveActivityManager.finishFailed(
-                startedAt: startedAt,
-                message: "No speech detected."
-            )
+            let message = "No speech detected."
+            lastStatusMessage = message
+            await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
             return
         }
 
