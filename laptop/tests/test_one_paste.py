@@ -18,7 +18,6 @@ from unittest.mock import Mock
 import pytest
 
 from voice_for_terminal import server as server_module, tls
-from voice_for_terminal.config import Config
 from voice_for_terminal.paste import OMARCHY_PASTE_CMD, PasteError, paste_text
 from voice_for_terminal.server import VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError
