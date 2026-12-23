@@ -57,13 +57,14 @@ Uninstall:
   & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge
 
 Options:
-  -Uninstall         Remove the Receiver: its logon task, private Python and all installed packages.
+  -Uninstall         Remove the Receiver: its logon task, private Python, all installed packages and
+                     its Tailscale Serve route when that still points at this Receiver.
                      Keeps the config, certificate and bearer token, so a reinstall needs no new
                      Pairing. Also keeps the downloaded speech models, the logs and the
                      Receiver's Windows Firewall rules.
   -Uninstall -Purge  Remove everything the Receiver owns, including the speech models, config,
                      certificate, bearer token, logs and its Windows Firewall rules. Never touches
-                     your GPU driver, other Python installs, shared caches or Tailscale.
+                     your GPU driver, other Python installs, shared caches or other Tailscale routes.
   -Help              Show this help message.
 
 Environment overrides:
@@ -622,6 +623,108 @@ except PairError:
         Show-Reachability $sameWifi (Test-TailscaleRoute) $facts
     }
 
+    # Removes only a background Tailscale Serve root handler that still proxies to this Receiver, by the
+    # rules of remove_tailscale_serve_route in install.sh. Returns $true when the route may be left. Never fatal.
+    function Remove-TailscaleRoute {
+        $tailscale = Get-Command tailscale -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $tailscale) {
+            return $false
+        }
+        # No double quotes: Windows PowerShell does not pass them on to programs.
+        $code = @'
+import json, subprocess, sys, tempfile
+from voice_for_terminal.config import load_config
+from voice_for_terminal.pair import format_local_target
+
+def tailscale(*arguments):
+    # Files, not pipes: a child that outlives the time limit would hold a pipe open.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        code = subprocess.run([sys.argv[2], *arguments], stdin=subprocess.DEVNULL, stdout=out, stderr=err, timeout=10).returncode
+        out.seek(0)
+        err.seek(0)
+        if code != 0:
+            raise RuntimeError(err.read().decode('utf-8', 'replace').strip() or f'tailscale failed (exit {code})')
+        return out.read()
+
+def is_running():
+    try:
+        status = tailscale('status', '--json')
+    except RuntimeError:
+        return False
+    return json.loads(status).get('BackendState') == 'Running'
+
+def has_root_to_receiver(scope):
+    return any(
+        host_port.endswith(':443') and web.get('Handlers', {}).get('/', {}).get('Proxy') == target
+        for host_port, web in scope.get('Web', {}).items()
+    )
+
+verdict = 'unchecked'
+try:
+    if not is_running():
+        verdict = 'stopped'
+    else:
+        config = load_config(sys.argv[1])
+        target = format_local_target(config.host, config.port)
+        serve = json.loads(tailscale('serve', 'status', '--json')) or {}
+        if has_root_to_receiver(serve):
+            verdict = 'failed'
+            tailscale('serve', '--https=443', '--set-path=/', 'off')
+            verdict = 'removed'
+        elif any(has_root_to_receiver(scope) for scope in serve.get('Foreground', {}).values()):
+            verdict = 'foreground'
+        else:
+            verdict = 'none'
+except Exception as exc:
+    print(exc, file=sys.stderr)
+print(verdict)
+'@
+        # Windows PowerShell can turn a program's error output into errors, which must not stop the uninstall.
+        $ErrorActionPreference = 'Continue'
+        $verdict = ''
+        $problem = 'Could not check the Tailscale Serve route, so it was left alone.'
+        if (Test-Path -LiteralPath $VenvPython) {
+            try {
+                $verdict = & $VenvPython -c $code $ConfigFile $tailscale.Source
+            }
+            catch {
+                Write-Warn "The Receiver's Python did not run: $($_.Exception.Message)"
+            }
+        }
+        else {
+            $problem = "The Receiver's Python is already gone, so its Tailscale Serve route cannot be checked."
+        }
+
+        switch ("$verdict") {
+            'removed' {
+                Write-Info 'Removed the Tailscale Serve route to this Receiver (other paths and ports were kept).'
+                return $false
+            }
+            'foreground' {
+                Write-Warn 'The Tailscale Serve route to this Receiver runs in the foreground; stop the process that owns it. Nothing was changed.'
+                return $false
+            }
+            'none' {
+                Write-Info 'No Tailscale Serve root route points at this Receiver, so Tailscale was left alone.'
+                return $false
+            }
+            'stopped' {
+                Write-Info 'Tailscale is not running or signed in, so its Serve routes were left alone. If you set one up, see tailscale serve status.'
+                return $false
+            }
+            'failed' {
+                Write-Warn 'Could not remove the Tailscale Serve route. To remove it, run this line in PowerShell as administrator:'
+            }
+            default {
+                Write-Warn "$problem If tailscale serve status shows a / route on port 443 to this Receiver, run this line in PowerShell as administrator:"
+            }
+        }
+        Write-Host ''
+        Write-Host '  tailscale serve --https=443 --set-path=/ off'
+        Write-Host ''
+        return $true
+    }
+
     function Uninstall-Receiver {
         if (Get-ReceiverTask) {
             try {
@@ -632,6 +735,8 @@ except PairError:
             }
         }
         Stop-Receiver
+        # Before the files: the check needs the private Python and the config.
+        $routeLeft = Remove-TailscaleRoute
         Remove-Tree $AppDir
         if (-not $Purge) {
             Write-Info 'Removed the Receiver, its logon task and its private Python.'
@@ -664,7 +769,8 @@ except PairError:
             Write-Host "  $(Get-FirewallRemoveCommand)"
             Write-Host ''
         }
-        Write-Info "Removed the Receiver and everything it owned$exception. Your GPU driver, other Python installs, shared caches and Tailscale were not touched."
+        $routeNote = if ($routeLeft) { ' Its Tailscale Serve route may be left; see the command above.' }
+        Write-Info "Removed the Receiver and everything it owned$exception.$routeNote Your GPU driver, other Python installs and shared caches were not touched."
     }
 
     if ($Help) {
