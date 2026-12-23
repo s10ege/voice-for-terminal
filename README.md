@@ -131,7 +131,7 @@ flowchart LR
 
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
-| `GET /health` | None | Empty. Optional header `X-Voice-For-Terminal-Challenge: <value>` asks the Receiver to show that it is the paired one, see [Paired Receiver check](#paired-receiver-check) | `200 {"ok": true}`, with the header `200 {"ok": true, "answer": "<answer>"}`, or `400` when the value is not 16 to 64 bytes in Base64 |
+| `GET /health` | None | Empty. Optional header `X-Voice-For-Terminal-Challenge: <value>` asks the Receiver to show that it is the paired one, see [Paired Receiver check](#paired-receiver-check) | `200 {"ok": true}`, with the header `200 {"ok": true, "answer": "<answer>"}`, or `400` when the value is not 22 to 86 Base64 characters (16 to 64 bytes), with or without padding |
 | `POST /dictate` | `Authorization: Bearer <token>` | The Clip as a raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono by the Receiver; max 25 MB and 30 minutes; the app itself stops recording at 5 minutes). The Receiver reads MP4/M4A, WAV and MP3 files and no other format. Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that Dictation; omit it to use the Receiver's config default. Optional header `X-Voice-For-Terminal-Clip: <id>` names the Clip, see [One Clip, one paste](#one-clip-one-paste) | `200 {"text": "<Transcript>", "pasted": true}`, or the snippet text when the Transcript is a saved trigger phrase. `pasted` is `false` when the text was not pasted, and is left out when `paste_enabled` is off |
 
 Error status codes on `POST /dictate`:
@@ -151,7 +151,7 @@ Error status codes on `POST /dictate`:
 
 The app sends 32 new random bytes in Base64 with `GET /health`, without the token. The answer is the Base64 HMAC-SHA256 with the token as key over these three lines, joined by a line feed: `voice-for-terminal paired receiver v1`, the value as it was sent, and the host name the phone asked for, in lower case and without the port. It is therefore good for one value, one host name and this purpose only, and needs no clock and no memory in the Receiver, so any number of phones can ask.
 
-The app asks before every Dictation, **Send Again** and **Test Connection**, on both routes, and sends the token and the Clip on the same route only after that. Once a Receiver has given the right answer, the app expects it until the next Pairing: without it, the app sends nothing, keeps the Clip as an Unsent Clip and says so. A Receiver that has never answered in this Pairing, for example an older version, works without it.
+The app asks before every upload, also with **Send Again**, and during **Test Connection**, on both routes. It sends the token and the Clip only after that, on the same route. Once a Receiver has given the right answer, the app expects it until the next Pairing: without it, the app sends nothing, keeps the Clip as an Unsent Clip and says so. A Receiver that has never answered in this Pairing, for example an older version, works without it.
 
 #### Listeners
 

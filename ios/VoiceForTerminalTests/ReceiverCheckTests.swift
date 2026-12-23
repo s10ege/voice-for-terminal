@@ -65,9 +65,9 @@ final class ReceiverCheckTests: XCTestCase {
             earlier.setValue(ReceiverChallenge().value, forHTTPHeaderField: "X-Voice-For-Terminal-Challenge")
             return (200, healthReply(to: earlier, token: "tok"))
         }),
-        ("another program", { _ in (404, Data("not found".utf8)) }),
-        ("a stopped Receiver behind Tailscale", { _ in (502, Data()) }),
-        ("a redirect", { _ in (307, Data()) }),
+        ("HTTP 404", { _ in (404, Data("not found".utf8)) }),
+        ("HTTP 502", { _ in (502, Data()) }),
+        ("HTTP 307", { _ in (307, Data()) }),
     ]
 
     private func client(_ transport: CheckedTransport) -> DictationClient {
