@@ -146,7 +146,9 @@ Environment overrides:
     }
 
     function Install-Uv {
-        if ((Test-Path $Uv) -and ("$(& $Uv --version)" -like "uv $UvVersion*")) {
+        # A damaged file does not start, which counts like a missing one.
+        $found = try { if (Test-Path $Uv) { & $Uv --version } } catch { }
+        if ("$found" -like "uv $UvVersion*") {
             return
         }
         Write-Info "Downloading uv $UvVersion, which sets up a private Python..."
@@ -158,8 +160,11 @@ Environment overrides:
             Remove-Item -LiteralPath $zip
             throw 'The uv download does not match its expected checksum. Run the installer again.'
         }
-        Expand-Archive -LiteralPath $zip -DestinationPath $uvDir -Force -ErrorAction Stop
-        Remove-Item -LiteralPath $zip
+        # Unpacked aside first, so a half-written file never has the final name.
+        $unpacked = Join-Path $uvDir 'unpacked'
+        Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force -ErrorAction Stop
+        Move-Item -LiteralPath (Join-Path $unpacked 'uv.exe') -Destination $Uv -Force
+        Remove-Item -LiteralPath $zip, $unpacked -Recurse
     }
 
     # Downloads the Receiver's source and returns the folder of its package.
