@@ -241,7 +241,7 @@ Needs macOS 13 Ventura or newer. Run this in Terminal on the Mac itself (not ove
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
 ```
 
-You do not need Python or git. On Apple Silicon with macOS 14 or newer you do not need Xcode tools either. The install is not confirmed yet on an Intel Mac or on macOS 13: some packages no longer come ready-made for them, so it may stop with a build error.
+You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source. If there is no complete set for your Mac, it stops with one clear line. The install is not confirmed yet on a real Intel Mac or on macOS 13.
 
 The installer:
 
@@ -305,7 +305,7 @@ A run on a real Intel Mac is still pending. The installer prints the expected se
 
 ```bash
 python3.12 -m venv laptop/.venv
-laptop/.venv/bin/python -m pip install ./laptop
+laptop/.venv/bin/python -m pip install --only-binary :all: ./laptop
 laptop/.venv/bin/voice-for-terminal-speed --config /dev/null
 ```
 
