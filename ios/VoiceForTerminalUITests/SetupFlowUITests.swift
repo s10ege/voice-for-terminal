@@ -236,7 +236,7 @@ final class SetupFlowUITests: XCTestCase {
         let sections = ["guideLockScreenControl", "guideActionButton", "guideLockScreenWidget", "guideControlCenter", "guideStopText"]
         var previous: XCUIElement?
         for identifier in sections {
-            let section = app.descendants(matching: .any)[identifier].firstMatch
+            let section = app.staticTexts[identifier]
             scrollUntilVisible(section, in: app)
             XCTAssertTrue(section.exists, "\(identifier) not found")
             if let previous, previous.exists {
