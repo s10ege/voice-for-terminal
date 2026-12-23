@@ -227,7 +227,7 @@ def test_dictate_accepts_non_ascii_token_sent_as_utf8() -> None:
             },
         )
         assert status == 200
-        assert payload == {"text": "merhaba Claude Code"}
+        assert payload == {"text": "merhaba Claude Code", "pasted": True}
         assert stub.received == [b"m4a-payload"]
 
 
@@ -365,7 +365,7 @@ def test_health_answers_while_a_dictation_is_transcribing() -> None:
         finally:
             release.set()
             worker.join(timeout=2)
-        assert results == [(200, {"text": "done"})]
+        assert results == [(200, {"text": "done", "pasted": True})]
 
 
 def test_dictate_returns_400_on_undecodable_audio() -> None:
@@ -427,7 +427,7 @@ def test_dictate_success_sanitizes_and_pastes() -> None:
             headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
         )
         assert status == 200
-        assert payload == {"text": "Bu branch'i commit edip PR açalım."}
+        assert payload == {"text": "Bu branch'i commit edip PR açalım.", "pasted": True}
         assert stub.received == [b"m4a-payload"]
         assert pasted == ["Bu branch'i commit edip PR açalım."]
 
@@ -466,7 +466,7 @@ def test_dictate_returns_200_even_if_paste_fails() -> None:
             headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
         )
         assert status == 200
-        assert payload == {"text": "merhaba"}
+        assert payload == {"text": "merhaba", "pasted": False}
 
 
 def _timed_out_run(cmd: list[str], **_kwargs: object) -> None:
@@ -504,7 +504,7 @@ def test_failed_omarchy_paste_keeps_the_transcript_out_of_the_log(
             headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
         )
 
-    assert (status, payload) == (200, {"text": transcript})
+    assert (status, payload) == (200, {"text": transcript, "pasted": False})
     assert "Paste failed (still returning transcript): omarchy universal paste failed: " in caplog.text
     logged = caplog.text + "".join(capfd.readouterr())
     for word in transcript.split():
@@ -542,7 +542,7 @@ def test_dictate_without_language_header_passes_none() -> None:
             headers={"Authorization": "Bearer test-secret", "Content-Type": "audio/mp4"},
         )
         assert status == 200
-        assert payload == {"text": "merhaba"}
+        assert payload == {"text": "merhaba", "pasted": True}
         assert stub.received_languages == [None]
         assert pasted == ["merhaba"]
 
@@ -572,7 +572,7 @@ def test_dictate_accepts_valid_language_header(
             },
         )
         assert status == 200
-        assert payload == {"text": "hello"}
+        assert payload == {"text": "hello", "pasted": True}
         assert stub.received_languages == [expected_lang]
         assert pasted == ["hello"]
 
@@ -693,7 +693,7 @@ def test_dictate_language_header_overrides_transcriber_config_language(
             },
         )
         assert status == 200
-        assert payload == {"text": "ok-en"}
+        assert payload == {"text": "ok-en", "pasted": True}
 
         status, payload = _request(
             addr,
@@ -706,7 +706,7 @@ def test_dictate_language_header_overrides_transcriber_config_language(
             },
         )
         assert status == 200
-        assert payload == {"text": "ok-tr"}
+        assert payload == {"text": "ok-tr", "pasted": True}
 
         status, payload = _request(
             addr,
