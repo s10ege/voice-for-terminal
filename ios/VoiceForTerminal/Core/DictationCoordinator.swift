@@ -390,17 +390,19 @@ final class DictationCoordinator: ObservableObject {
         do {
             let transcript = try await request.value
             removeUnsentClip(fileName: fileURL.lastPathComponent)
-            lastStatusMessage = transcript.isEmpty ? "Sent." : "Sent: \(transcript)"
+            lastStatusMessage = "Sent: \(transcript)"
             finishUpload()
             if updateLiveActivity {
                 await liveActivityManager.finishSent(startedAt: startedAt, preview: transcript)
             }
         } catch {
-            let message = error.localizedDescription
-            lastStatusMessage = message
+            lastStatusMessage = error.localizedDescription
             finishUpload()
             if updateLiveActivity {
-                await liveActivityManager.finishFailed(startedAt: startedAt, message: message)
+                await liveActivityManager.finishFailed(
+                    startedAt: startedAt,
+                    message: (error as? DictationClientError)?.liveActivityMessage ?? error.localizedDescription
+                )
             }
         }
     }

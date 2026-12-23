@@ -211,6 +211,62 @@ final class DictationClientTests: XCTestCase {
         }
     }
 
+    func testUploadRecordingSendsTheFileNameAsTheClipID() async throws {
+        let fileURL = try makeTempAudioFile()
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let transport = MockHTTPTransport(handlers: [
+            { _ in (Data(), self.makeHTTPResponse(path: "dictate", statusCode: 503)) },
+            { _ in (Data(#"{"text":"ok"}"#.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+        ])
+        let client = DictationClient(transport: transport)
+
+        _ = try? await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "tok")
+        _ = try await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "tok")
+
+        XCTAssertEqual(
+            transport.recordedRequests.map { $0.value(forHTTPHeaderField: "X-Voice-For-Terminal-Clip") },
+            [fileURL.lastPathComponent, fileURL.lastPathComponent]
+        )
+    }
+
+    func testUploadRecordingKeepsTheFileWhenNothingWasPasted() async throws {
+        let answers = [
+            (#"{"text":"merhaba","pasted":false}"#, "Not pasted: merhaba"),
+            (#"{"text":"","pasted":false}"#, "No words recognised, nothing pasted."),
+            (#"{"text":" \n"}"#, "No words recognised, nothing pasted."),
+        ]
+        for (answer, expected) in answers {
+            let fileURL = try makeTempAudioFile()
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+            let client = DictationClient(transport: MockHTTPTransport(handlers: [
+                { _ in (Data(answer.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+            ]))
+
+            do {
+                let text = try await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "tok")
+                XCTFail("Reported as sent: \(text)")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, expected)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        }
+    }
+
+    func testAnswerWithAPasteAndAnswerOfAnOlderReceiverCountAsSent() async throws {
+        for answer in [#"{"text":"merhaba","pasted":true}"#, #"{"text":"merhaba"}"#] {
+            let fileURL = try makeTempAudioFile()
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+            let client = DictationClient(transport: MockHTTPTransport(handlers: [
+                { _ in (Data(answer.utf8), self.makeHTTPResponse(path: "dictate", statusCode: 200)) },
+            ]))
+
+            let text = try await client.uploadRecording(at: fileURL, endpoints: endpoints, token: "tok")
+
+            XCTAssertEqual(text, "merhaba")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        }
+    }
+
     func testUploadRecordingDoesNotResendAfterTimeoutOr503AndKeepsFile() async throws {
         let failures: [MockHTTPTransport.Handler] = [
             { _ in throw URLError(.timedOut) },

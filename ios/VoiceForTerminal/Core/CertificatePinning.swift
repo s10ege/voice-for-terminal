@@ -63,13 +63,14 @@ struct PinnedURLSessionTransport: HTTPTransport {
         let delegate = PinnedSessionDelegate(expectedFingerprint: expectedFingerprint)
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
+        let progress = UploadProgress()
         do {
-            return try await session.data(for: request)
+            return try await session.data(for: request, delegate: progress)
         } catch {
             if delegate.didReject {
                 throw CertificatePinningError.mismatch
             }
-            throw error
+            throw progress.explain(error)
         }
     }
 }
