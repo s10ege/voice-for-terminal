@@ -34,6 +34,15 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
   - Provides `DictationControlWidget` (`ControlWidget`) for the Lock Screen, Control Center, and Action Button, backed by `ToggleDictationIntent` (`AudioRecordingIntent`, `LiveActivityIntent`, `authenticationPolicy = .alwaysAllowed`).
   - Renders the Lock Screen and Dynamic Island Live Activity (`DictationLiveActivity`).
 
+## When a Dictation stops
+
+- After a restart, unlock the iPhone once before using a Trigger. If a press cannot start a Dictation, check the reason under **Dictation** in the app. The app also gives iOS the reason and shows it briefly on the Lock Screen when Live Activities are available.
+- A press during a send, including **Send Again**, says `Still sending the last Clip. Press again when it is done.` It does not queue another Dictation.
+- Eight seconds without speech discards the Clip. Both **Last Dictation** and the Live Activity say `No speech detected.`
+- If a call, Siri, an alarm or an audio reset interrupts recording, the app tries to send what it recorded. On success, **Last Dictation** says `Interrupted, sent what was recorded.` before the Transcript. If another app or a call is using the microphone, try again afterwards.
+- If the app closes unexpectedly, a stale Live Activity shows `Interrupted` without a timer. Listening becomes stale after 5 minutes 15 seconds and sending after 10 minutes 30 seconds. Launching the app clears leftover activities.
+- If sending fails, the app asks iOS to light the screen and play the default Live Activity alert sound. It asks to keep the message visible for 15 minutes. When the Clip is available, the message starts with `Not sent. Open the app to send again.` Check **Last Dictation** for details and **Unsent Clips** for **Send Again**. If the Receiver did not answer, check the computer first.
+
 ## Pairing QR Code
 
 The laptop's `voice-for-terminal-pair` command shows a QR code whose text is plain JSON, not a URL, so no other app can register to receive the token. The payload fields (version 2, and version 1 still accepted) are defined in the main README's [Pairing Payload](../README.md#pairing-payload) section. A version 1 `url` follows the same rules as manual entry: `https://` only (plain `http://` only for `localhost`), with no user name, password, query or fragment. The optional version 2 `ts` URL must be `https://`. Unknown extra keys are ignored.
@@ -169,7 +178,8 @@ Every upload gets its own build number: the archive time in seconds since 1970 (
    - Tap **Scan Pairing Code**, allow camera access, and point the camera at the code. Check the server host, then tap **Save & Test**, allow **Local Network** access when iOS asks, and verify it reports `Connected over Wi-Fi (/health ok)`.
    - If you cannot scan and use the optional Tailscale route, enter your Tailscale URL (`https://<laptop>.<tailnet>.ts.net`) and bearer token manually, then tap **Test Connection**. The token is saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`.
    - Choose **Language** under **Dictation**: leave **Auto** (default) for mixed Turkish and English using the laptop's default setting, or choose **Turkish** / **English** for faster single-language dictation.
-   - Tap **Allow** next to **Microphone**.
+   - Changing only the URL keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Receiver's Wi-Fi address. Scan the pairing code to restore **Same Wi-Fi**.
+   - Tap **Allow** next to **Microphone**. If you previously denied access, tap **Open Settings**, then enable **Microphone**.
    - Confirm **Live Activities** shows `Enabled` (if not, enable it in iOS **Settings** -> **Apps** -> **/voice for terminal** -> **Live Activities**).
 2. Ensure iOS allows Lock Screen access in **Settings** -> **Face ID & Passcode** -> **Allow Access When Locked**:
    - **Control Center:** ON
@@ -226,7 +236,7 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
 2. **Locked Action Button / Lock Screen control start:** Lock the iPhone (Face ID away from face), press the Action Button or Lock Screen **Dictate** control, and confirm the orange mic dot and `Listening` Live Activity with ticking timer appear without unlocking or opening the app.
 3. **Auto-stop on silence & upload:** Speak a mixed Turkish + English prompt, pause for ~10 seconds, and confirm recording stops automatically, Live Activity transitions `Sending` -> `Sent` with transcript preview, text pastes into your laptop window, and the Live Activity auto-dismisses.
 4. **Manual second-press stop:** Start recording while locked, speak, and press the Action Button / Lock Screen control a second time mid-sentence to verify immediate stop and upload.
-5. **Failure retention & retry:** Stop the laptop receiver temporarily, dictate while locked, confirm the Live Activity displays a clear error, restart the laptop receiver, open /voice for terminal Settings, and verify **Send Again** sends the saved recording.
-6. **Bad token error:** Temporarily set a wrong token, dictate, confirm the Live Activity shows `Unauthorized (401)` without losing the saved recording.
+5. **Failure retention & retry:** Stop the laptop receiver temporarily, dictate while locked, check the Live Activity alert and retry instructions, restart the laptop receiver, open /voice for terminal Settings, and verify **Send Again** sends the saved recording.
+6. **Bad token error:** With Tailscale configured, change the token. Confirm **Same Wi-Fi** disappears and the app explains how to restore it. Dictate, check for `Unauthorized (401)` in **Last Dictation**, then scan the pairing code again.
 7. **Screen-awake & mid-recording lock check:** Set iOS Auto-Lock to 30 seconds, start an in-app dictation, speak continuously past 30 seconds without touching the screen, and confirm the screen stays awake and recording continues. Next, start an in-app dictation, press the side button to lock the iPhone mid-sentence, keep speaking, pause for ~10 seconds (or press the Lock Screen control), and confirm the Live Activity updates `Sending` -> `Sent` and the full transcript pastes on the laptop. Finally, confirm Auto-Lock turns the screen off normally again after recording finishes.
-8. **No late paste, no second paste:** Make the Receiver slow (`device = "cpu"` with a large `model`), dictate a long Clip and keep the iPhone locked. Confirm that the Live Activity shows `No answer in time` after about 30 seconds and that nothing is pasted later. Then click into another window, open the app and tap **Send Again**, and confirm that the text is pasted there once.
+8. **No late paste, no second paste:** Make the Receiver slow (`device = "cpu"` with a large `model`), dictate a long Clip and keep the iPhone locked. Confirm that **Last Dictation** shows `No answer in time` after about 30 seconds and that nothing is pasted later. Then click into another window, open the app and tap **Send Again**, and confirm that the text is pasted there once.

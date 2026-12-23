@@ -21,12 +21,25 @@
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
 
+### The app still uses the previous computer
+- Changing the URL alone keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Wi-Fi address. Scan the new Receiver's pairing code to use **Same Wi-Fi** again.
+
 ### Dictation does not start while locked
+- Unlock your iPhone once after a restart. The app can then read your Pairing while locked.
+- Check **Dictation** in the app for the reason. A short message also appears on the Lock Screen when iOS allows it. If you have not paired yet, tap **Scan Pairing Code**.
+- Under **Device Permissions**, tap **Allow** for the microphone. If you denied access earlier, tap **Open Settings** and turn on **Microphone**. If a call or another app is using it, try again afterwards.
 - Open /voice for terminal once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.
 - See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Control Center control, or Action Button (iPhone 15 Pro and newer).
 
+### Dictation stopped or a second press did nothing
+- **No speech detected** appears on the Lock Screen and under **Last Dictation** after eight seconds without speech. The app discards the Clip.
+- **Interrupted, sent what was recorded** means a call, Siri, an alarm or the microphone cut the Dictation short. Check the Transcript before continuing.
+- **Interrupted** without a timer can mean that the app closed while listening or sending. Open it to clear the old activity. Check the computer and **Unsent Clips** before trying again.
+- **Still sending the last Clip** also applies during **Send Again**. Wait for it to finish, then press again. No new Dictation is queued.
+
 ### Upload failed or timed out
+- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes. iOS controls whether the alert lights the screen or makes a sound. If you see **Not sent. Open the app to send again.**, check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
 - **"No answer in time"** means that the whole recording was sent, but the answer did not come in time. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: the Receiver pastes the finished text at once, into the window that is in front at that moment.
 - **Send Again** does not paste the same recording twice. That needs a Receiver that is up to date (run the install command again to update it) and was not restarted in between.
 - **"Not pasted"** means that the Receiver has the text but could not paste it; see [The Transcript arrives but nothing is pasted](#the-transcript-arrives-but-nothing-is-pasted). **Send Again** tries the paste again.
