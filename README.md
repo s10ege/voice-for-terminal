@@ -38,7 +38,7 @@ For your first Dictation, click into your terminal, tap **Start Dictation** in t
 The same on all three systems:
 
 - **Pasting is automatic and fits your keyboard layout.** There is nothing to choose. On a Mac you first [allow it once](#pasting-on-macos); on Linux with GNOME or KDE Plasma [you paste by hand](#pasting-on-linux). Line breaks become spaces, and the Receiver never presses Enter. The Transcript replaces what was on your clipboard and stays there, so you can paste it again by hand.
-- **Start-Dictation shortcut (optional).** The installer offers up to five keyboard shortcuts, or **Skip**. The default is `Ctrl+Alt+V` on Windows (another letter if your keyboard layout needs that one), `Cmd+Ctrl+V` on macOS and `Super+Shift+V` on Linux. Pressing it sends a "speak now" notification to your iPhone; it cannot start the microphone. It does nothing until you [set up `ntfy`](#5-optional-laptop-nudge-trigger-ntfy-chime). On Linux it works through a keybind in your desktop's own settings: the installer offers to add it on Omarchy and Hyprland, and prints the command to bind on other desktops.
+- **Start-Dictation shortcut (optional).** The installer offers up to five keyboard shortcuts, or **Skip**. The default is `Ctrl+Alt+V` on Windows (another letter if your keyboard layout needs that one), `Cmd+Ctrl+V` on macOS and `Super+Shift+V` on Linux. Pressing it sends a "speak now" notification to your iPhone; it cannot start the microphone. It does nothing until you [set up `ntfy`](#5-optional-laptop-nudge-trigger-ntfy-chime). On Linux it works through a keybind in your desktop's own settings: the installer offers to add it on Omarchy and Hyprland, and prints the command to bind on other desktops or when Hyprland uses `hyprland.lua`.
 - **Changing the shortcut later.** Open `config.toml` in a text editor: run `notepad "$env:USERPROFILE\.config\voice-for-terminal\config.toml"` in PowerShell on Windows, or `open -e ~/.config/voice-for-terminal/config.toml` in Terminal on macOS. On Linux it is `~/.config/voice-for-terminal/config.toml`. Change the letter or the keys in `start_dictation_shortcut`, for example to `"ctrl+alt+b"` on Windows, `"cmd+ctrl+b"` on macOS or `"super+shift+j"` on Linux; `""` means none. Then restart the Receiver on [Windows](#receiver-commands-on-windows) and [macOS](#receiver-commands-on-macos), or run the install command again on Linux. To see the list of choices again, delete that line and run the install command again.
 
 ### Graphics Card or Processor
@@ -243,7 +243,7 @@ Needs macOS 13 Ventura or newer. Run this in Terminal on the Mac itself (not ove
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
 ```
 
-You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source, so Intel Macs and macOS 13 may get older versions of some packages. If there is no complete set for your Mac, it stops with one clear line. The install is not confirmed yet on a real Intel Mac or on macOS 13.
+You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source, so Intel Macs and macOS 13 may get older versions of some packages. If there is no complete set for your Mac, it stops with one clear line. A complete set exists for both (checked with uv's resolver in December 2026), but the install is not confirmed yet on a real Intel Mac or on macOS 13.
 
 The installer:
 
@@ -376,7 +376,7 @@ Get-Content -Tail 50 "$env:LOCALAPPDATA\voice-for-terminal\logs\receiver.log"
 
 Neither touches your GPU driver, other Python installs or shared caches.
 
-Both also remove the Receiver's Tailscale route, but only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator. If Tailscale is stopped or signed out, its routes are left alone, so start it before you uninstall. If you use Anywhere, run the `tailscale serve` command again after a reinstall.
+Both also remove the Receiver's Tailscale route, but only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator. If Tailscale is stopped or signed out, its routes are left alone and the uninstall says so, so start it before you uninstall. If you use Anywhere, run the `tailscale serve` command again after a reinstall.
 
 ### Files on Windows
 
@@ -473,10 +473,10 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall --purge
 ```
 
-- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver, its private Python and virtualenv). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On Linux it also keeps any Start-Dictation keybind this installer added; on macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
-- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and any Start-Dictation keybind this installer added, and reminds you of the `ufw` rules to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, `uv`, other Python installs or your other files.
+- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver and its virtualenv, on macOS also its private Python). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On Linux it also keeps any Start-Dictation keybind this installer added; on macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
+- `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and any Start-Dictation keybind this installer added, and reminds you of the `ufw` rules to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, a `uv` you installed yourself, other Python installs (on Linux also a Python that `uv` downloaded for the Receiver) or your other files.
 
-The installer removes the Tailscale route only when Tailscale is running and signed in, and the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
+On Linux and macOS, the uninstall removes the Tailscale route only when Tailscale is running and signed in, and the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
 
 `--purge` also deletes your global word list with its snippets (`~/.config/voice-for-terminal/dictionary.txt`). Copy it elsewhere first if you want to keep it. Word lists in your projects are never touched.
 
@@ -666,7 +666,7 @@ This works on Windows, macOS and Linux. A laptop keybind can chime your iPhone w
 
 1. Install the `ntfy` app on your iPhone and subscribe to a private, unguessable topic (on `ntfy.sh` or your self-hosted `ntfy` server). Set its full URL in [`config.toml`](#key-settings), for example `ntfy_topic_url = "https://ntfy.sh/replace-with-unguessable-topic"`, and `ntfy_token` if the topic needs one. No restart is needed for this.
 2. `ntfy_click_url` defaults to `"voice-for-terminal://dictate"` (already set in the config the installer writes), so tapping the notification or its **Record** button opens /voice for terminal and starts a Dictation immediately. Set `ntfy_click_url = ""` in `~/.config/voice-for-terminal/config.toml` if you want the notification to stay a cue to start a Dictation yourself.
-3. On macOS, the Receiver provides the shortcut itself: choose it in [the installer](#install-on-macos) or set `start_dictation_shortcut` in `config.toml` and restart the Receiver. On Windows, choose it in [the Windows installer](#receiver-setup-windows) or set `start_dictation_shortcut` in `config.toml` (for example `"ctrl+alt+v"`) and restart the Receiver. On Linux, `install.sh` detects your keyboard layout, offers five choices plus Skip (`Super+Shift+V` by default), saves the choice as `start_dictation_shortcut` and, on Omarchy or Hyprland, offers to add a marked keybind (re-run it after changing or clearing the value; `--uninstall --purge` also removes the keybind). On other compositors it prints the command to bind. To add a keybind by hand instead:
+3. On macOS, the Receiver provides the shortcut itself: choose it in [the installer](#install-on-macos) or set `start_dictation_shortcut` in `config.toml` and restart the Receiver. On Windows, choose it in [the Windows installer](#receiver-setup-windows) or set `start_dictation_shortcut` in `config.toml` (for example `"ctrl+alt+v"`) and restart the Receiver. On Linux, `install.sh` detects your keyboard layout, offers five choices plus Skip (`Super+Shift+V` by default), saves the choice as `start_dictation_shortcut` and, on Omarchy or Hyprland, offers to add a marked keybind (re-run it after changing or clearing the value; `--uninstall --purge` also removes the keybind). On other compositors, or when Hyprland uses `~/.config/hypr/hyprland.lua`, it prints the command to bind. Without a terminal to ask on, it saves the default and prints the command instead of adding a new keybind. To add a keybind by hand instead:
 
 **Omarchy (`~/.config/hypr/bindings.lua`):**
 
@@ -674,7 +674,7 @@ This works on Windows, macOS and Linux. A laptop keybind can chime your iPhone w
 o.bind("SUPER + SHIFT + V", "/voice for terminal nudge", "~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify")
 ```
 
-**Standard Hyprland (`~/.config/hypr/hyprland.conf`):**
+**Hyprland with `~/.config/hypr/hyprland.conf` (ignored when `hyprland.lua` exists):**
 
 ```ini
 bind = SUPER SHIFT, V, exec, ~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-notify

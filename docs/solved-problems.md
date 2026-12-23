@@ -5,8 +5,8 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
 - Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.
-- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73). After a reply with the body unread, the Receiver now ends its side and reads until the client closes, for at most 1 second.
-- Stops it: `VoiceForTerminalHandler.finish` in `laptop/voice_for_terminal/server.py`; tests `test_rejection_reaches_a_client_that_is_still_uploading` (HTTP) and `..._over_https`.
+- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73) added safe closing; [#83](https://github.com/s10ege/voice-for-terminal/issues/83) replaces it by draining refused, valid HTTP bodies through Tornado up to a fixed deadline without buffering them, then sending the JSON error and closing the connection. The library rejects malformed HTTP.
+- Stops it: `VoiceForTerminalHandler.data_received` and `post` in `laptop/voice_for_terminal/server.py`; `test_rejection_reaches_a_client_that_is_still_uploading` covers all application refusals over HTTP and HTTPS.
 
 ## Overlapping Dictations lost a Transcript
 - Went wrong: two Dictations finishing together pasted the second Transcript twice and never the first.
@@ -29,7 +29,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## On Windows, two programs could share the Receiver's port
 - Went wrong: a new Receiver could start while a stale one held the port, and the stale one could keep answering.
 - Cause: Python's `allow_reuse_address` is harmless on Linux and macOS, but on Windows it lets a second program open a port already in use.
-- Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). The Receiver sets it only on Linux and macOS, and `install.ps1` accepts `/health` only when the Receiver's own program holds the port.
+- Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Tornado sets it only on Linux and macOS, and `install.ps1` accepts `/health` only when the Receiver's own program holds the port.
 - Stops it: `VoiceForTerminalServer` in `laptop/voice_for_terminal/server.py`; the taken-port steps of `test_install_upgrade_uninstall_and_purge` in `laptop/tests/test_install_windows.py`.
 
 ## install.ps1 kept going after a Windows command failed
@@ -39,9 +39,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
 ## Limits for connections on the same-Wi-Fi Receiver
-- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, and closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`; a slow upload that keeps sending is untouched.
+- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80).
-- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`).
+- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`).
 
 ## iOS async tests flaked on a cold Simulator
 - Went wrong: auto-stop unit tests failed on CI only when the Simulator started cold.
@@ -60,6 +60,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: the test pseudo-terminal echoed the typed input and nobody read it; [macOS waits for that output to drain](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_exit.c) when a session leader exits, even after SIGKILL.
 - Fix: [#88](https://github.com/s10ege/voice-for-terminal/pull/88). The test helper turns echo off, closes the terminal before waiting for exit, and kills the whole process group on timeout.
 - Stops it: `_run_with_terminal` in `laptop/tests/test_install_script_macos.py`; test `test_terminal_timeout_stops_installer_children`.
+
+## The newest packages had no wheel for Intel Macs and macOS 13
+- Went wrong: the macOS install would have tried to build `cryptography`, `zeroconf` or `av` from source, which needs compilers (found with uv's resolver, not seen on a real Mac).
+- Cause: `laptop/pyproject.toml` sets no upper limits, and uv prefers the newest version even when only its source fits the Mac.
+- Fix: [#97](https://github.com/s10ege/voice-for-terminal/issues/97). The macOS install passes `--only-binary :all:`, so uv picks the newest version with a wheel; the Receiver itself still installs from its folder with `-e`.
+- Stops it: `install_python_package_macos` in `install.sh`; tests `test_macos_install_and_upgrade_never_build_packages_from_source` and `test_macos_without_a_complete_set_of_ready_made_packages_stops_with_one_clear_line`.
 
 ## On Windows, Ctrl+Alt is AltGr and types characters on many layouts
 - Went wrong: offering a fixed list of `Ctrl+Alt` shortcuts (such as `Ctrl+Alt+V`, `B`, `J`, `Y`, `U`) would collide with characters typed via AltGr on layouts like Turkish F (which types with AltGr on `V`, `B`, `J`, `Y`, `H`, `U` and others).
