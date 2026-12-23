@@ -633,6 +633,51 @@ receiver_answers() {
   grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"
 }
 
+# Prints a systemd Environment= line for each of the named variables that is set.
+systemd_environment() {
+  local name value
+
+  for name in "$@"; do
+    value="${!name:-}"
+    [[ -n "$value" && "$value" != *$'\n'* ]] || continue
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    printf 'Environment="%s=%s"\n' "$name" "${value//%/%%}"
+  done
+}
+
+# Prints where the proxy settings for the service are: in memory only, until the next logout, because
+# they can hold a password. Only the first start needs them, to download the speech model.
+service_proxy_file() {
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    printf '%s\n' "$XDG_RUNTIME_DIR/systemd/user/$SERVICE_NAME.d/voice-for-terminal-proxy.conf"
+  fi
+}
+
+# Gives the service this shell's folder for speech models and its proxy, which systemd does not know.
+write_service_environment() {
+  local unit_dst="$1"
+  local models proxy proxy_file
+
+  models="$(systemd_environment HF_HOME HF_HUB_CACHE)"
+  if [[ -n "$models" ]]; then
+    printf '\n[Service]\n%s\n' "$models" >>"$unit_dst"
+  fi
+
+  proxy_file="$(service_proxy_file)"
+  [[ -n "$proxy_file" ]] || return 0
+  rm -f "$proxy_file"
+  if [[ -n "${http_proxy:-}${https_proxy:-}${all_proxy:-}${HTTP_PROXY:-}${HTTPS_PROXY:-}${ALL_PROXY:-}" ]]; then
+    proxy="$(systemd_environment http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY \
+      SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE)"
+    mkdir -p "$(dirname "$proxy_file")"
+    (
+      umask 077
+      printf '[Service]\n%s\n' "$proxy" >"$proxy_file"
+    )
+  fi
+}
+
 install_systemd_service() {
   local install_dir="$1"
   local systemd_dir="$2"
@@ -647,6 +692,7 @@ install_systemd_service() {
   info "Installing and starting $SERVICE_NAME..."
   mkdir -p "$systemd_dir"
   cp "$unit_src" "$unit_dst"
+  write_service_environment "$unit_dst"
   systemctl --user daemon-reload </dev/null
   systemctl --user enable "$SERVICE_NAME" </dev/null
   systemctl --user stop "$SERVICE_NAME" </dev/null
@@ -663,6 +709,10 @@ install_systemd_service() {
       warn "To allow pasting from the service, run: systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
       warn "To keep it across logins, run that import-environment command from your session autostart (for example exec-once in Hyprland)."
     fi
+  fi
+  if [[ "$(systemctl --user is-active graphical-session.target </dev/null 2>/dev/null || true)" == "inactive" ]]; then
+    warn "Your desktop does not start graphical-session.target, so nothing starts the Receiver at your next login."
+    warn "Add this command to your desktop's autostart (exec in Sway, exec-once in Hyprland): systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
   fi
 }
 
@@ -1712,11 +1762,16 @@ stop_systemd_service() {
 
 uninstall_systemd_service() {
   local unit_file="$HOME/.config/systemd/user/$SERVICE_NAME"
+  local proxy_file
 
   if command -v systemctl >/dev/null 2>&1 && ! stop_systemd_service "$unit_file"; then
     die "Could not confirm that $SERVICE_NAME stopped, so nothing was removed. Run this from your normal login session, where this works: systemctl --user stop $SERVICE_NAME. Then uninstall again."
   fi
   rm -f "$unit_file"
+  proxy_file="$(service_proxy_file)"
+  if [[ -n "$proxy_file" ]]; then
+    rm -f "$proxy_file"
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload </dev/null >/dev/null 2>&1 || true
   fi

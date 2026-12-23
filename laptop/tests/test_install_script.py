@@ -1546,6 +1546,42 @@ def test_wayland_env_hint_restarts_service_after_import(tmp_path: Path) -> None:
     ) in res.stderr
 
 
+@pytest.mark.parametrize("session_target", [True, False])
+def test_says_when_nothing_starts_the_service_at_login(tmp_path: Path, session_target: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("graphical-session.target",) if session_target else ())
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert ("nothing starts the Receiver at your next login" in res.stderr) is not session_target
+
+
+def test_the_service_gets_the_model_folder_and_until_logout_the_proxy(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    unit = h.home / ".config" / "systemd" / "user" / "voice-for-terminal.service"
+    shipped = (REPO_ROOT / "laptop" / "systemd" / unit.name).read_text(encoding="utf-8")
+    runtime = tmp_path / "runtime"
+    proxy = runtime / "systemd" / "user" / f"{unit.name}.d" / "voice-for-terminal-proxy.conf"
+    settings = {"XDG_RUNTIME_DIR": str(runtime)}
+
+    res = h.run(extra_env={**settings, "HF_HOME": '/models/my "50%"', "https_proxy": "http://me:a%40b@192.0.2.10:3128"})
+
+    assert res.returncode == 0, res.stderr
+    assert unit.read_text(encoding="utf-8") == (
+        shipped + '\n[Service]\nEnvironment="HF_HOME=/models/my \\"50%%\\""\n'
+    )
+    assert proxy.read_text(encoding="utf-8") == (
+        '[Service]\nEnvironment="https_proxy=http://me:a%%40b@192.0.2.10:3128"\n'
+    )
+    assert stat.S_IMODE(proxy.stat().st_mode) == 0o600
+    assert "a%40b" not in res.stdout + res.stderr
+
+    assert h.run(extra_env=settings).returncode == 0
+    assert unit.read_text(encoding="utf-8") == shipped
+    assert not proxy.exists()
+
+
 def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     assert h.run().returncode == 0
