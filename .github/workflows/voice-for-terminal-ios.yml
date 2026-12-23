@@ -143,6 +143,11 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Check the Release app for App Store requirements
+        run: |
+          python3 ios/Scripts/check_app_store_build.py \
+            "${RUNNER_TEMP}/unsigned-build/Build/Products/Release-iphoneos/VoiceForTerminal.app"
+
       - name: Package IPA and generate AltStore / SideStore source
         env:
           REPOSITORY: ${{ github.repository }}
