@@ -160,3 +160,20 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: confirmation failures used a Settings-only error while setup displayed connection status.
 - Fix: confirmation failures now set the connection status shared by Settings and setup; only successful health checks enable Done.
 - Stops it: both screens consume the same `ConnectionStatus`; `SetupFlowTests.testOnlyAConnectedStatusMovesTheFlowOn` covers completion gating for failures and both routes.
+
+## On Linux, wl-copy can succeed although nothing can be pasted
+- What it does now: the Receiver passes `--type text/plain`, and presses no key when the desktop has no primary selection. The Transcript is then on the clipboard and the Dictation counts as not pasted.
+- Why this way: without a type, `wl-copy` guesses one from the first words ("Article", "Pipe to"), and terminals paste only text. Reading the primary selection back works even when programs have no access to it, so the Receiver looks for the device manager they need.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_primary_selection_is_off` in `laptop/voice_for_terminal/paste.py`; tests `test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert` and `test_without_a_primary_selection_the_text_is_copied_and_no_key_is_pressed`.
+
+## A systemd user service does not know the variables of the shell
+- What it does now: `install.sh` writes `HF_HOME` and `HF_HUB_CACHE` into the unit, and the proxy variables into a drop-in in the runtime folder, which is gone after logout because they can hold a password.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `write_service_environment` in `install.sh`; test `test_the_service_gets_the_model_folder_and_until_logout_the_proxy`.
+
+## A network adapter that comes back is a new one
+- What it does now: the Receiver announces itself again when the index of an adapter changed, also with the same address.
+- Why this way: the multicast sockets belong to the adapter that was removed.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `LanAdvertiser.sync` in `laptop/voice_for_terminal/discovery.py`; test `test_the_same_address_on_a_replugged_adapter_is_announced_from_fresh_sockets`.

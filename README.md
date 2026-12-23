@@ -472,6 +472,8 @@ journalctl --user -u voice-for-terminal.service -n 50 --no-pager
 
   Hyprland ignores `hyprland.conf` when `~/.config/hypr/hyprland.lua` exists, so run the same command from the autostart of that Lua config instead.
 
+- **Sway and other desktops that do not start `graphical-session.target`:** nothing starts the Receiver at your next login. The installer says so and prints the command for your desktop's autostart.
+
 ### Uninstall
 
 The installer removes the Receiver on Linux and macOS. Run one of these from any directory:
@@ -516,7 +518,7 @@ rm -rf ~/.config/voice-for-terminal
 ### Prerequisites
 
 - A Wayland session (X11 is not supported), `git`, `curl` and a systemd user session
-- [`uv`](https://docs.astral.sh/uv/), or Python 3.11+ with `venv` (3.12 recommended)
+- [`uv`](https://docs.astral.sh/uv/), or Python 3.11+ with `venv` (3.12 recommended; a very new version can lack ready-made packages, and then you need `uv`)
 - **Same Wi-Fi** (default): iPhone and laptop on the same Wi-Fi, nothing extra to install
 - **Anywhere (needs Tailscale)**, optional: Tailscale installed and signed in to the same account on both laptop and iPhone, with **MagicDNS** and **HTTPS Certificates** enabled in the Tailscale Admin Console (DNS tab), for dictating away from that Wi-Fi or on networks that block device-to-device traffic (guest and public Wi-Fi often do)
 - Wayland paste tools: `omarchy-clipboard-paste-text` (built into Omarchy) **or** `wl-copy` (`wl-clipboard`) + `wtype`. The installer asks for both also on GNOME and KDE Plasma, where you paste by hand
@@ -750,7 +752,7 @@ If you do not install the /voice for terminal iOS app, you can use Apple's built
 ## Privacy & Security
 
 - **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, if you set up the optional Tailscale route, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
-- **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs. The Receiver keeps the last Transcripts in memory for about an hour, so that **Send Again** does not paste twice, and never writes them to disk.
+- **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs. The Receiver keeps the last Transcripts in memory for about an hour, so that **Send Again** does not paste twice, and never writes them to disk. On Linux, `wl-copy` uses a [temporary file](docs/privacy.md#data-stored-on-your-computer) for a moment.
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows), each only after you agree. On macOS it changes no firewall setting.
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a fixed title and `"Speak now"` text plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and not the Receiver's bearer token. An `ntfy_token`, if you set one, goes only to your `ntfy` server. The tap link is published to your `ntfy` server, so keep secrets out of it.
