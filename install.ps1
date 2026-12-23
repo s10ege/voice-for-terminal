@@ -165,7 +165,7 @@ Environment overrides:
             if ($owner -eq (Get-CurrentSid)) {
                 continue
             }
-            $problem = 'Could not read which account the logon task of the Receiver belongs to, so nothing was changed. Run this command from the account that installed the Receiver.'
+            $problem = 'Could not read which account the logon task of the Receiver belongs to, so nothing was changed. Run this command from the account that installed the Receiver, or in PowerShell as administrator if that is this account.'
             if ($owner) {
                 $name = try { ([Security.Principal.SecurityIdentifier]$owner).Translate([Security.Principal.NTAccount]).Value } catch { $owner }
                 $problem = "The Receiver on this PC belongs to another account ($name), so nothing was changed. Only one account can have it: upgrade or uninstall it from that account."
@@ -243,6 +243,9 @@ Environment overrides:
         $found = try { if (Test-Path $VenvPython) { & $VenvPython -c 'import platform; print(platform.python_version())' } } catch { }
         if ($unfinished -or $found -ne $PythonVersion) {
             Write-Info "Creating a private Python $PythonVersion environment in $VenvDir..."
+            if (-not $found) {
+                Remove-Tree $PythonDir  # It may be damaged, and uv would use it again as it is.
+            }
             Invoke-Program 'Could not create the private Python environment. Check the output above and try again.' `
                 $Uv @('venv', '--clear', '--managed-python', '--python', $PythonVersion, $VenvDir)
         }
@@ -675,7 +678,16 @@ except PairError:
         finally {
             # Ctrl+C runs only this block, an error both.
             if ($isUpgrade -and -not $done) {
-                Restore-Receiver (-not $failed)
+                # Ctrl+C can end the running program first, which looks like an error, and stop PowerShell a
+                # moment later. Wait for that: the inner `finally` is then safe from it.
+                $settled = $false
+                try {
+                    Start-Sleep -Seconds 1
+                    $settled = $true
+                }
+                finally {
+                    Restore-Receiver (-not ($failed -and $settled))
+                }
             }
         }
         Start-Receiver $facts.url $facts.port
@@ -870,7 +882,7 @@ print(verdict)
     }
     # The programs run in the user's own folder, so relative paths from the caller's folder become full ones.
     foreach ($name in 'HF_HOME', 'SSL_CERT_FILE', 'SSL_CERT_DIR') {
-        $path = [Environment]::GetEnvironmentVariable($name)
+        $path = [Environment]::ExpandEnvironmentVariables("$([Environment]::GetEnvironmentVariable($name))")
         if ($path -and -not [IO.Path]::IsPathRooted($path)) {
             $settings[$name] = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)
         }
@@ -890,7 +902,8 @@ print(verdict)
     finally {
         [Net.ServicePointManager]::SecurityProtocol = $previousProtocol
         foreach ($name in $previous.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $previous[$name])
+            # Not SetEnvironmentVariable: from PowerShell 7.5 on it leaves an empty variable instead of none.
+            Set-Item -LiteralPath "Env:$name" -Value $previous[$name]
         }
         Pop-Location -ErrorAction SilentlyContinue  # An uninstall may have removed the caller's folder.
     }

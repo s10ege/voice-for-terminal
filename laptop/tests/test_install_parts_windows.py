@@ -41,6 +41,7 @@ class Installer:
         self.app_dir.mkdir(parents=True)
         self.script = tmp_path / "install.ps1"
         self.log = tmp_path / "steps.log"
+        self.reached = tmp_path / "reached"
         self.env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
         self.env |= {"LOCALAPPDATA": str(self.profile / "Local"), "USERPROFILE": str(self.profile)}
 
@@ -231,7 +232,7 @@ def test_the_installer_works_the_same_from_any_folder(installer: Installer, flag
 
     result = installer.run(
         f"try {{ & {quote(installer.script)} {flags} }} catch {{ Write-Host \"failed: $_\" }}; "
-        "Write-Host \"after: $PWD [$env:PYTHONSAFEPATH] [$env:HF_HOME]\"",
+        "Write-Host \"after: $PWD [$(Test-Path Env:PYTHONSAFEPATH)] [$env:HF_HOME]\"",
         cwd=folder,
     )
 
@@ -244,7 +245,7 @@ def test_the_installer_works_the_same_from_any_folder(installer: Installer, flag
     (after,) = (line for line in result.stdout.splitlines() if line.startswith("after: "))
     place, settings = after.removeprefix("after: ").split(" [", 1)
     assert Path(place).samefile(folder)
-    assert settings == "] [my models]"
+    assert settings == "False] [my models]"
 
 
 # --- Interrupted and failed upgrades ------------------------------------------------------------
@@ -261,7 +262,9 @@ def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: b
     installer.replace(
         f"$VenvPython = {quote(python)}\n$global:state = 'Running'\n"
         f"function At($Name) {{ Step $Name; if ($Name -eq '{at}') {{ {action} }} }}\n"
-        "function Wait-Here { Step 'waiting'; Start-Sleep 60 }\n"
+        # A file of its own: Windows PowerShell cannot write a log that another program is reading.
+        f"function Set-Reached {{ $null = New-Item -Force -ItemType File {quote(installer.reached)} }}\n"
+        "function Wait-Here { Set-Reached; Start-Sleep 60 }\n"
         "function Get-ScheduledTask { [pscustomobject]@{ State = $global:state } }\n"
         "function Stop-ScheduledTask { Step 'stop'; $global:state = 'Ready' }\n"
         "function Start-ScheduledTask { Step 'start'; $global:state = 'Running' }\n"
@@ -269,7 +272,7 @@ def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: b
         f"function Get-ReceiverFacts {{ {facts} }}\n"
         "function Read-Host { At 'question'; 'n' }\n"
         "function Get-ReceiverSource { 'laptop' }\n"
-        "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { $true }\n"
+        "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { Start-Sleep -Milliseconds 300; $true }\n"
         "function Assert-Platform { }\nfunction Assert-OwnTask { }\nfunction Install-Uv { }\nfunction Initialize-Config { }\n"
         "function Remove-Tree { }\nfunction Select-StartDictationShortcut { }\nfunction Assert-PortsFree { }\n"
         "function Register-ReceiverTask { }\nfunction Test-TailscaleRoute { $false }\nfunction Show-Reachability { }\n"
@@ -277,26 +280,36 @@ def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: b
 
 
 def interrupt(installer: Installer) -> str:
-    """Run the installer and stop it at `Wait-Here`, the way the console does for Ctrl+C."""
+    """Run the installer and stop it after `Set-Reached`, the way the console does for Ctrl+C."""
+    installer.reached.unlink(missing_ok=True)
     result = installer.run(
         "$shell = [powershell]::Create(); "
         f"$null = $shell.AddScript([IO.File]::ReadAllText({quote(installer.script)})); $run = $shell.BeginInvoke(); "
         f"$until = (Get-Date).AddSeconds(40); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
-        f"@(Get-Content {quote(installer.log)} -ErrorAction SilentlyContinue) -notcontains 'waiting') {{ Start-Sleep -Milliseconds 100 }}; "
+        f"-not (Test-Path {quote(installer.reached)})) {{ Start-Sleep -Milliseconds 100 }}; "
         "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }"
     )
-    assert "waiting" in installer.steps()
+    assert installer.reached.exists()
     return result.stdout
 
 
-@pytest.mark.parametrize("at", ["pip install", "question"])
-def test_an_interrupted_upgrade_starts_the_receiver_again(installer: Installer, at: str) -> None:
-    fake_upgrade(installer, at, "Wait-Here")
+@pytest.mark.parametrize(
+    ("at", "action"),
+    [
+        ("pip install", "Wait-Here"),
+        ("question", "Wait-Here"),
+        # Ctrl+C also reaches the program that runs, which can end before PowerShell itself stops.
+        ("pip install", "Set-Reached; throw 'uv ended'"),
+    ],
+    ids=["packages", "question", "program-ends-first"],
+)
+def test_an_interrupted_upgrade_starts_the_receiver_again(installer: Installer, at: str, action: str) -> None:
+    fake_upgrade(installer, at, action)
 
     output = interrupt(installer)
 
     assert installer.steps()[0] == "stop"
-    assert installer.steps()[-2:] == ["waiting", "start"]
+    assert installer.steps()[-2:] == [at, "start"]
     assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
     assert "Run this installer again to finish the upgrade." in output
     assert "failed" not in output
@@ -343,3 +356,19 @@ def test_a_run_after_an_interrupted_package_step_builds_the_environment_again(in
     fake_upgrade(installer)
     assert installer.run().returncode == 0
     assert "venv --clear" not in installer.steps()
+
+
+def test_a_private_python_that_does_not_run_is_replaced(installer: Installer) -> None:
+    fake_upgrade(installer)
+    broken = installer.folder / "broken.exe"
+    broken.write_bytes(b"half a file")
+    broken.chmod(0o755)
+    text = installer.script.read_text(encoding="ascii")
+    start = "    if ($Help) {\n"
+    changes = f"$VenvPython = {quote(broken)}\nfunction Remove-Tree($Path) {{ Step \"remove $(Split-Path -Leaf $Path)\" }}\n"
+    installer.script.write_text(text.replace(start, changes + start), encoding="ascii")
+
+    installer.run()
+
+    steps = installer.steps()
+    assert steps[steps.index("venv --clear") - 1] == "remove python"

@@ -47,14 +47,14 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## Ctrl+C during a Windows upgrade left the Receiver stopped
 - Went wrong: after Ctrl+C at the firewall question or during the package step, the Receiver stayed stopped, without a message.
 - Cause: PowerShell runs only `finally` after Ctrl+C, never `catch`, and the Receiver was started again only from `catch`.
-- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). `finally` starts it again unless the upgrade got through; a mark file makes the next run rebuild an environment whose package step was cut off.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). `finally` starts it again unless the upgrade got through, after a short wait because Ctrl+C can end `uv` before PowerShell; a mark file makes the next run rebuild an environment whose package step was cut off.
 - Stops it: `Install-Receiver` and `Install-ReceiverPackage` in `install.ps1`; tests `test_an_interrupted_upgrade_starts_the_receiver_again` and `test_a_run_after_an_interrupted_package_step_builds_the_environment_again`.
 
 ## A damaged program file blocked the repair
-- Went wrong: with a damaged `uv.exe`, every later run of `install.ps1` stopped before it could download a new one.
+- Went wrong: with a damaged `uv.exe` or private Python, every later run of `install.ps1` stopped before it could download a new one.
 - Cause: the check for the installed version started the file, and PowerShell throws when a program cannot start.
 - Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). A program that does not run counts as missing, and `uv.exe` gets its final name only after it is unpacked.
-- Stops it: `Install-Uv` in `install.ps1`; test `test_a_uv_that_does_not_run_is_downloaded_again`.
+- Stops it: `Install-Uv` and `Install-ReceiverPackage` in `install.ps1`; tests `test_a_uv_that_does_not_run_is_downloaded_again` and `test_a_private_python_that_does_not_run_is_replaced`.
 
 ## The logon task has one name for all accounts of a PC
 - Went wrong: an install or uninstall from an administrator window could replace or remove the Receiver's logon task of another account.
