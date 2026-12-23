@@ -93,7 +93,7 @@ The app says "Not pasted", shows the text and keeps the recording under **Unsent
 
 The log line `Speech engine:` names the engine, model and device chosen at the start. A later line with `CUDA failed` means the Receiver switched to the processor. With `device = "auto"`, Windows and Linux use an NVIDIA GPU if there is one, else the processor. If the GPU runs out of memory, the Receiver switches to the processor until it restarts. On Windows it also does that for any other CUDA failure; on Linux another CUDA failure is reported as an error. If you added an NVIDIA GPU or driver after installing, run the install command again. See [Graphics Card or Processor](../README.md#graphics-card-or-processor).
 
-/voice for terminal is a personal project. Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary; the first run on a real Intel Mac, and on macOS 13, is still pending.
+/voice for terminal is a personal project. Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary. It has been tried by hand on a Windows computer and on an Intel Mac with macOS 13.
 
 ### The Start-Dictation shortcut does nothing
 

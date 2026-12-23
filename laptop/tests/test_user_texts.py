@@ -27,3 +27,12 @@ def test_words_land_where_the_cursor_is() -> None:
         assert "in a terminal, browser, chat, e-mail or document" in text
         assert "GNOME" in text and "KDE Plasma" in text
         assert "runs as administrator" in text
+
+
+def test_computers_tried_by_hand_are_named() -> None:
+    for path in ("README.md", "docs/support.md"):
+        text = _read(path)
+        assert "tried by hand on a Windows computer and on an Intel Mac with macOS 13" in text, path
+        assert "still pending" not in text, path
+        assert "not confirmed yet on a real Intel Mac" not in text, path
+    assert "Install, Pairing and Dictation work on an Intel Mac with macOS 13" in _read("README.md")
