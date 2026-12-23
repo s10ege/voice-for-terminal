@@ -257,7 +257,9 @@ To show the Pairing QR code again later, for example for another iPhone:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1))) -Uninstall
 ```
 
-Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs, shared caches or Tailscale.
+Add `-Purge` after `-Uninstall` to remove those and the Receiver's firewall rules too. Neither touches your GPU driver, other Python installs or shared caches.
+
+Both also remove the Receiver's Tailscale route, but only when the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept. If the route cannot be checked or removed, for example because Windows wants administrator rights, the uninstall still finishes and prints the exact command to run in PowerShell as administrator.
 
 | What | Where |
 | --- | --- |
