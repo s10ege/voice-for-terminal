@@ -142,10 +142,10 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `begin_update`, `undo_update`, `finish_update` and `ensure_receiver_packages` in `install.sh`; tests `test_macos_pending_update_recovers_before_installation` and the Linux and macOS environment repair tests.
 
-## Receiver health checks use the local connection
-- What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, so it connects directly to the Receiver even when proxy variables are set.
+## Requests to the Receiver on this computer connect directly
+- What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, `install.ps1` passes `-NoProxy` where PowerShell has it, and `client.py`, which the demo uses, has an empty `ProxyHandler`, so all connect directly even when proxy variables are set.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
-- Stops it: `receiver_answers` in `install.sh`; test `test_real_curl_against_local_health_endpoint`, which also runs with a proxy set.
+- Stops it: `receiver_answers` in `install.sh`, `Test-Health` in `install.ps1` and `_open_directly` in `laptop/voice_for_terminal/client.py`; tests `test_real_curl_against_local_health_endpoint`, `test_requests_to_the_receiver_connect_directly_when_a_proxy_is_set` and `test_the_health_check_connects_directly_when_a_proxy_is_set`.
 
 ## The Linux and macOS installer works the same from any folder
 - What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths in the variables it knows (its own, and the usual ones of `uv`, `pip` and certificates) still count from the caller's folder, including each entry of package and certificate path lists.
