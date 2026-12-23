@@ -1533,6 +1533,23 @@ def test_omarchy_gets_a_lua_keybind_with_the_default(tmp_path: Path) -> None:
     assert conf.read_text(encoding="utf-8") == "source = x\n"
 
 
+def test_hyprland_with_a_lua_config_gets_manual_instructions_not_a_dead_keybind(tmp_path: Path) -> None:
+    # Hyprland 0.57 loads hyprland.lua and ignores a leftover hyprland.conf.
+    h = InstallerHarness(tmp_path)
+    conf = _hypr_file(h, "hyprland.conf", "source = x\n")
+    lua = _hypr_file(h, "hyprland.lua", "-- mine\n")
+
+    res = h.run_with_terminal("\ny\n")
+
+    assert res.returncode == 0, res.stderr
+    assert _shortcut(h) == "super+shift+v"
+    assert conf.read_text(encoding="utf-8") == "source = x\n"
+    assert lua.read_text(encoding="utf-8") == "-- mine\n"
+    assert "Add the keybind" not in res.stdout
+    assert "bind Super+Shift+V in your" in res.stdout
+    assert _manual_command(h) in res.stdout
+
+
 @pytest.mark.parametrize(("typed", "saved"), [("s\n", ""), ("2\nn\n", "super+alt+v")])
 def test_skip_or_declining_leaves_the_compositor_config_alone(tmp_path: Path, typed: str, saved: str) -> None:
     h = InstallerHarness(tmp_path)

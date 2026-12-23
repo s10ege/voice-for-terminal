@@ -1241,6 +1241,9 @@ PY
       file="$HOME/.config/hypr/bindings.lua"
       comment="--"
       line="o.bind(\"$combo\", \"/voice for terminal nudge\", \"$NOTIFY_COMMAND\")"
+    elif [[ -f "$HOME/.config/hypr/hyprland.lua" ]]; then
+      # Current Hyprland loads hyprland.lua and ignores a leftover hyprland.conf.
+      info "Hyprland uses $HOME/.config/hypr/hyprland.lua, which this installer does not edit."
     elif [[ -f "$HOME/.config/hypr/hyprland.conf" ]]; then
       file="$HOME/.config/hypr/hyprland.conf"
       comment="#"
