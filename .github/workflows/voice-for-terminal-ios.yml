@@ -9,6 +9,10 @@ on:
         description: Archive and upload a TestFlight build
         type: boolean
         default: false
+      app_store_screenshots:
+        description: Take the App Store pictures in the Simulator
+        type: boolean
+        default: false
 
 jobs:
   voice-for-terminal-build-and-test:
@@ -631,4 +635,112 @@ jobs:
         with:
           name: voice-for-terminal-ui-test-screenshots
           path: ios/build/screenshots
+          if-no-files-found: warn
+
+  voice-for-terminal-app-store-screenshots:
+    name: App Store Screenshots
+    if: github.event_name == 'workflow_dispatch' && inputs.app_store_screenshots
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          python -m pip install "pillow>=12,<14"
+          brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      # Apple asks for a large and a medium display with Dynamic Island, which are the newest
+      # Pro Max and Pro. The app is built for iPhone only, so there are no iPad pictures.
+      - name: Select one Simulator per display size
+        run: |
+          xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          found = {}
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if "SimRuntime.iOS-" not in runtime:
+                  continue
+              version = tuple(int(n) for n in re.findall(r"\d+", runtime))
+              for device in devices:
+                  match = re.fullmatch(r"iPhone (\d+) Pro( Max)?", device["name"])
+                  if match:
+                      display = "LARGE" if match[2] else "MEDIUM"
+                      candidate = (version, int(match[1]), device["name"], device["udid"])
+                      found[display] = max(candidate, found.get(display, candidate))
+          if len(found) != 2:
+              sys.exit(f"Expected a Pro Max and a Pro Simulator, found: {found}")
+          for display, (_, _, name, udid) in found.items():
+              print(f"{display}={udid}")
+              print(display, name, file=sys.stderr)
+          ' >> "$GITHUB_ENV"
+
+      - name: Build app and UI tests for the Simulator
+        run: |
+          xcodebuild build-for-testing \
+            -project ios/VoiceForTerminal.xcodeproj \
+            -scheme VoiceForTerminalUITests \
+            -destination "platform=iOS Simulator,id=${LARGE}" \
+            -derivedDataPath ios/build/DerivedData \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=-
+
+      - name: Take the pictures
+        run: |
+          set -euo pipefail
+          APP=ios/build/DerivedData/Build/Products/Debug-iphonesimulator/VoiceForTerminal.app
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          for DISPLAY_AND_ID in "large ${LARGE}" "medium ${MEDIUM}"; do
+            read -r DISPLAY_SIZE SIM_ID <<< "$DISPLAY_AND_ID"
+            RAW="$PWD/ios/build/app-store/raw/${DISPLAY_SIZE}"
+            mkdir -p "$RAW"
+            xcrun simctl boot "$SIM_ID" || true
+            xcrun simctl bootstatus "$SIM_ID" -b
+            sleep 10
+            xcrun simctl status_bar "$SIM_ID" override \
+              --time "9:41" \
+              --batteryState charged \
+              --batteryLevel 100 \
+              --dataNetwork wifi \
+              --wifiMode active \
+              --wifiBars 3 \
+              --cellularMode active \
+              --cellularBars 4 \
+              --operatorName ""
+            xcrun simctl install "$SIM_ID" "$APP"
+            xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
+            TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_DIR="$RAW" \
+            xcodebuild test-without-building \
+              -project ios/VoiceForTerminal.xcodeproj \
+              -scheme VoiceForTerminalUITests \
+              -only-testing:VoiceForTerminalUITests/AppStoreScreenshotTests \
+              -destination "platform=iOS Simulator,id=${SIM_ID}" \
+              -derivedDataPath ios/build/DerivedData \
+              -resultBundlePath "ios/build/AppStore-${DISPLAY_SIZE}.xcresult" \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY=-
+            xcrun simctl shutdown "$SIM_ID"
+          done
+
+      - name: Put the line of text above each picture
+        run: python ios/Scripts/app_store_screenshots.py ios/build/app-store/raw ios/build/app-store/final
+
+      - name: Upload App Store pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-app-store-screenshots
+          path: ios/build/app-store/
           if-no-files-found: warn

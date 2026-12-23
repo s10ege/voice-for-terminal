@@ -8,11 +8,14 @@ struct DebugLaunchConfiguration: Equatable {
     static let tokenEnvKey = "VOICE_FOR_TERMINAL_TEST_TOKEN"
     static let sampleClipPathEnvKey = "VOICE_FOR_TERMINAL_SAMPLE_CLIP_PATH"
     static let requestTimeoutEnvKey = "VOICE_FOR_TERMINAL_TEST_TIMEOUT"
+    static let transcriptEnvKey = "VOICE_FOR_TERMINAL_TEST_TRANSCRIPT"
 
     let baseURL: String?
     let token: String?
     let sampleClipURL: URL
     let requestTimeout: TimeInterval?
+    /// Pairs a made-up Receiver that answers every Clip with this text, without any network (App Store pictures).
+    let transcript: String?
 
     static var current: DebugLaunchConfiguration? {
         DebugLaunchConfiguration(environment: ProcessInfo.processInfo.environment)
@@ -35,6 +38,8 @@ struct DebugLaunchConfiguration: Equatable {
         self.requestTimeout = environment[Self.requestTimeoutEnvKey]
             .flatMap(Double.init)
             .flatMap { ($0 >= 5.0 && $0 <= DictationClient.maxDictateTimeout) ? $0 : nil }
+        let rawTranscript = environment[Self.transcriptEnvKey]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.transcript = (rawTranscript?.isEmpty == false) ? rawTranscript : nil
     }
 
     func applySettings(to store: SettingsStore) {
@@ -45,6 +50,45 @@ struct DebugLaunchConfiguration: Equatable {
         if let token {
             try? store.saveToken(token)
         }
+        if transcript != nil {
+            store.baseURLString = ""
+            store.localReceiver = LocalReceiver(
+                host: "example-host.local",
+                port: 8766,
+                fingerprint: String(repeating: "ab", count: 32)
+            )
+        }
+    }
+
+    func makeClient() -> DictationClient {
+        guard let transcript else {
+            return DictationClient(dictateTimeout: requestTimeout)
+        }
+        return DictationClient(pinnedTransport: { _ in CannedReceiverTransport(transcript: transcript) })
+    }
+
+    /// With a canned Transcript the test ends the Dictation itself, so it can look at the listening state.
+    @MainActor
+    func makeRecorder() -> SampleClipAudioRecorder {
+        guard transcript != nil else {
+            return SampleClipAudioRecorder(clipURL: sampleClipURL)
+        }
+        return SampleClipAudioRecorder(clipURL: sampleClipURL, autoStopDelay: 300)
+    }
+}
+
+/// Answers like a Receiver that is always ready, without opening a connection.
+struct CannedReceiverTransport: HTTPTransport {
+    let transcript: String
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+        else {
+            throw URLError(.badURL)
+        }
+        let body: [String: Any] = url.lastPathComponent == "health" ? ["ok": true] : ["text": transcript]
+        return (try JSONSerialization.data(withJSONObject: body), response)
     }
 }
 
@@ -148,6 +192,14 @@ final class SampleClipAudioRecorder: AudioRecording {
 
 extension DebugLaunchConfiguration {
     static let unpairedEnvKey = "VOICE_FOR_TERMINAL_TEST_UNPAIRED"
+    static let pairingCodeEnvKey = "VOICE_FOR_TERMINAL_TEST_PAIRING_CODE"
+
+    /// The text of a Pairing QR code to use instead of opening the camera, which the Simulator does not have.
+    static func scannedPairingCode(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        environment[pairingCodeEnvKey]
+    }
 
     /// Lets a simulator UI test start from a fresh, unpaired app even when an earlier test paired one.
     static func resetPairingIfRequested(

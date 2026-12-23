@@ -211,6 +211,16 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
   - `SetupFlowTests`: the install command for each computer system, the setup flow opening at launch only while no Receiver is paired, dismissing it for the rest of that launch, the connection-mode defaults, step presentation and Windows `tailscale serve` command for **Same Wi-Fi** and **Anywhere (needs Tailscale)** across macOS, Windows and Linux, one computer choice shared by the install command and the Tailscale steps, and only a successful health check allowing **Done**.
 - **Proven by the `voice-for-terminal-simulator-demo` job** (pull requests, manual **Run workflow** and pushes to `main`): it starts `voice-for-terminal-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. `SetupFlowUITests` starts the app unpaired and checks the install step for all three systems, both connection choices (**Same Wi-Fi** and **Anywhere (needs Tailscale)** with its computer choice and Tailscale walkthrough, including **Copy Command** and **Share Command** on the Windows `tailscale serve` command) on the Pairing step and in the Setup Guide, the computer choice above the Tailscale steps at the largest text size, and **Skip** to Settings; it does not scan a code or complete a Pairing. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `voice-for-terminal-simulator-demo-video` artifact and the setup screenshots as `voice-for-terminal-ui-test-screenshots`; the separate `voice-for-terminal-unsigned-ipa` job checks the Release build without the Debug-only sample-clip code on PRs too.
 
+### App Store Pictures
+
+The `voice-for-terminal-app-store-screenshots` job takes the pictures for the App Store page. It runs only when started by hand:
+
+```bash
+gh workflow run voice-for-terminal-ios.yml --ref <branch> -f app_store_screenshots=true
+```
+
+`AppStoreScreenshotTests` drives a Debug build with made-up data and no Receiver, on one Simulator for each [display size Apple asks for](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications). `ios/Scripts/app_store_screenshots.py` then puts one line of text above each picture and stops if one is missing or has a size Apple does not accept. The `voice-for-terminal-app-store-screenshots` artifact holds the finished pictures in `final/` and the plain ones in `raw/`. Run it again after a change to a screen it shows.
+
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 
 1. **Settings & health check:** With the iPhone on the same Wi-Fi as the laptop, scan the `voice-for-terminal-pair` QR code and tap **Save & Test**. Confirm iOS shows the **Local Network** prompt (allow it), the app shows `Connected over Wi-Fi (/health ok)`, and grant Microphone permission.

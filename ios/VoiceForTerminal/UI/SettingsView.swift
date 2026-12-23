@@ -509,6 +509,13 @@ struct SettingsView: View {
 
     private func scanPairingCode() async {
         pairingError = nil
+        #if DEBUG
+        if let code = DebugLaunchConfiguration.scannedPairingCode() {
+            scannedPairingCode = code
+            handleScannedPairingCode()
+            return
+        }
+        #endif
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
             break
