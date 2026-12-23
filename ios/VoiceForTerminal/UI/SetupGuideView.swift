@@ -16,21 +16,36 @@ struct SetupGuideView: View {
             )
 
             Section {
-                GuideStepRow(number: 1, text: "Open iOS Settings -> Action Button.")
-                GuideStepRow(number: 2, text: "Swipe to Controls and tap Choose a Control.")
-                GuideStepRow(number: 3, text: "Search for /voice for terminal and select Dictate.")
-            } header: {
-                Label("Trigger: Action Button", systemImage: "button.vertical.left.press")
-            } footer: {
-                Text("Available on iPhones with an Action Button (iPhone 15 Pro and newer).")
-            }
-
-            Section {
                 GuideStepRow(number: 1, text: "Touch and hold your Lock Screen, tap Customize, then select Lock Screen.")
                 GuideStepRow(number: 2, text: "Tap - on a bottom corner control to free a slot, then tap +.")
                 GuideStepRow(number: 3, text: "Search for /voice for terminal, choose Dictate, and tap Done.")
             } header: {
                 Label("Trigger: Lock Screen Control", systemImage: "lock.fill")
+                    .accessibilityIdentifier("guideLockScreenControl")
+            } footer: {
+                Text("Starts without unlocking.")
+            }
+
+            Section {
+                GuideStepRow(number: 1, text: "Open iOS Settings -> Action Button.")
+                GuideStepRow(number: 2, text: "Swipe to Controls and tap Choose a Control.")
+                GuideStepRow(number: 3, text: "Search for /voice for terminal and select Dictate.")
+            } header: {
+                Label("Trigger: Action Button", systemImage: "button.vertical.left.press")
+                    .accessibilityIdentifier("guideActionButton")
+            } footer: {
+                Text("Starts without unlocking. Available on iPhones with an Action Button (iPhone 15 Pro and newer).")
+            }
+
+            Section {
+                GuideStepRow(number: 1, text: "Touch and hold your Lock Screen, tap Customize, then select Lock Screen.")
+                GuideStepRow(number: 2, text: "Tap the row under the clock and choose /voice for terminal.")
+                GuideStepRow(number: 3, text: "Add Dictate and tap Done.")
+            } header: {
+                Label("Trigger: Round Lock Screen Widget", systemImage: "circle.circle")
+                    .accessibilityIdentifier("guideLockScreenWidget")
+            } footer: {
+                Text("Needs Face ID or your passcode first.")
             }
 
             Section {
@@ -39,6 +54,18 @@ struct SetupGuideView: View {
                 GuideStepRow(number: 3, text: "Search for /voice for terminal and add Dictate.")
             } header: {
                 Label("Trigger: Control Center", systemImage: "switch.2")
+                    .accessibilityIdentifier("guideControlCenter")
+            } footer: {
+                Text("Starts without unlocking.")
+            }
+
+            Section {
+                Text("Pause for about 10 seconds. To stop sooner, press again or tap Stop in the Live Activity; iOS may ask for Face ID or your passcode first.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("guideStopText")
+            } header: {
+                Label("Stop and Send", systemImage: "stop.circle")
             }
 
             Section {

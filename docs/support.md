@@ -32,7 +32,7 @@
 - Under **Device Permissions**, tap **Allow** for the microphone. If you denied access earlier, tap **Open Settings** and turn on **Microphone**. If a call or another app is using it, try again afterwards.
 - Open /voice for terminal once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.
-- See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Control Center control, or Action Button (iPhone 15 Pro and newer).
+- See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Action Button (iPhone 15 Pro and newer), round Lock Screen widget, or Control Center control. The round widget works after Face ID or your passcode.
 
 ### Dictation stopped or a second press did nothing
 - **No speech detected** appears on the Lock Screen and under **Last Dictation** after eight seconds without speech. The app discards the Clip.

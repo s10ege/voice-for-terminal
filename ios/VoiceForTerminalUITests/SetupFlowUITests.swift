@@ -220,6 +220,35 @@ final class SetupFlowUITests: XCTestCase {
     }
 
     @MainActor
+    func testSetupGuideListsTheTriggersEasiestFirst() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
+        app.launch()
+
+        XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
+        app.buttons["setupFlowSkipButton"].tap()
+        let link = app.descendants(matching: .any)["setupGuideLink"]
+        scrollUntilVisible(link, in: app)
+        link.tap()
+        XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 5))
+
+        // Scrolling only down finds each one only when it is below the one before.
+        let sections = ["guideLockScreenControl", "guideActionButton", "guideLockScreenWidget", "guideControlCenter", "guideStopText"]
+        var previous: XCUIElement?
+        for identifier in sections {
+            let section = app.descendants(matching: .any)[identifier].firstMatch
+            scrollUntilVisible(section, in: app)
+            XCTAssertTrue(section.exists, "\(identifier) not found")
+            if let previous, previous.exists {
+                XCTAssertLessThan(previous.frame.minY, section.frame.minY, identifier)
+            }
+            previous = section
+        }
+        XCTAssertTrue(app.staticTexts["guideStopText"].label.contains("Face ID or your passcode"))
+        attachScreenshot("9-setup-guide-triggers")
+    }
+
+    @MainActor
     func testTailscaleComputerChoiceWorksWithTheLargestText() throws {
         let app = XCUIApplication()
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"

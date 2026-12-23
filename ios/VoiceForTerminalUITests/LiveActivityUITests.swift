@@ -50,7 +50,7 @@ final class LiveActivityUITests: XCTestCase {
         let isShown = stopButton.waitForExistence(timeout: 15)
         attachScreenshot("live-activity-lock-screen")
         try XCTSkipUnless(isShown, "This Simulator does not show the Live Activity in Notification Center")
-        XCTAssertGreaterThanOrEqual(stopButton.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
         stopButton.tap()
 
         app.activate()

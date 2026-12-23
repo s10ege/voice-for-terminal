@@ -22,7 +22,7 @@ _iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip
 
 One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Next: Pair with Your Receiver**, then **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. If you skipped the setup flow, **Scan Pairing Code** is on the app's main screen. See [iPhone Setup](#iphone-setup) for the app itself.
 
-For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Action Button and the Lock Screen control need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
+For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Lock Screen control, the Action Button and the round Lock Screen widget need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
 
 | Your computer | Install steps | Speech runs on | First download |
 | --- | --- | --- | --- |
@@ -738,7 +738,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 
 - Configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
 - Pairing the iPhone on the same Wi-Fi by scanning the Receiver's Pairing QR code (or, for Tailscale only, by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually)
-- Setting up a Trigger on the **Action Button**, **Lock Screen**, or **Control Center**
+- Setting up a Trigger on the **Lock Screen** (control or round widget), **Action Button**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so a Dictation can start without unlocking
 
 ### No-App Fallback: iOS Shortcut
