@@ -634,6 +634,26 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "is ready" not in output and "\u2588" not in output
     assert healthy()
     assert machine.identity() == paired
+
+    # One that is stopped at the firewall question, the way the console does for Ctrl+C, starts it again too.
+    reached = machine.stubs.parent / "reached"
+    script = (
+        f"function Read-Host {{ $null = New-Item '{reached}'; Start-Sleep 60 }}; "
+        f"Get-Content -Raw '{INSTALL_SCRIPT}' | Invoke-Expression"
+    ).replace("'", "''")
+    output = machine.install(
+        f"$shell = [powershell]::Create(); $null = $shell.AddScript('{script}'); $run = $shell.BeginInvoke(); "
+        "$until = (Get-Date).AddSeconds(300); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
+        f"-not (Test-Path '{reached}')) {{ Start-Sleep -Milliseconds 100 }}; "
+        "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }; "
+        "Write-Host \"after [$env:UV_CACHE_DIR$env:PYTHONSAFEPATH$env:VFT_REMOVE_PATH]\""
+    )
+    assert reached.exists()
+    assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
+    assert "The upgrade failed" not in output
+    assert "after []" in output
+    assert healthy()
+    assert machine.identity() == paired
     receiver = machine.listener(8765)
 
     # A re-run where the user says yes but Windows approval is refused still succeeds. The TCP rule
@@ -701,7 +721,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
         output = machine.install(f"{refused}& '{INSTALL_SCRIPT}' {flags}")
         assert machine.returncode != 0
         # PowerShell wraps error messages at the console width.
-        assert "Accessisdenied.RunthesamecommandinPowerShellasadministrator." in "".join(output.split())
+        assert "Accessisdenied.RunthesamecommandfromthisaccountinPowerShellasadministrator." in "".join(output.split())
         assert "Removed the Receiver" not in output
         assert machine.task() is not None
         assert (machine.app_dir / "venv" / "Scripts" / "pythonw.exe").is_file()
@@ -798,6 +818,29 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     output = machine.install(f"& '{INSTALL_SCRIPT}' -Uninstall")
     assert machine.returncode == 0
     assert "Windows Firewall rules" not in output
+
+
+@windows_only
+@pytest.mark.skipif("VFT_WINDOWS_INSTALL_E2E" not in os.environ, reason="changes the real user profile")
+def test_a_real_logon_task_of_another_account_is_left_alone(machine: Machine) -> None:
+    owner = "Get-ScheduledTask voice-for-terminal | ForEach-Object { @{ State = \"$($_.State)\"; User = $_.Principal.UserId } }"
+    machine.query(
+        "Register-ScheduledTask -TaskName voice-for-terminal -Action (New-ScheduledTaskAction -Execute cmd.exe) "
+        "-Principal (New-ScheduledTaskPrincipal -UserId S-1-5-19 -LogonType ServiceAccount) | "
+        "ForEach-Object { @{ Name = $_.TaskName } }"
+    )
+    try:
+        before = machine.query(owner)
+        for flags in ("", "-Uninstall", "-Uninstall -Purge"):
+            output = machine.install(f"& '{INSTALL_SCRIPT}' {flags}")
+            assert machine.returncode != 0
+            # PowerShell wraps error messages at the console width.
+            assert "belongstoanotheraccount" in "".join(output.split())
+            assert "Downloading" not in output and "Removed" not in output
+            assert machine.query(owner) == before
+            assert not machine.app_dir.exists()
+    finally:
+        powershell("Unregister-ScheduledTask -TaskName voice-for-terminal -Confirm:$false")
 
 
 # CTranslate2 finds cuBLAS and cuDNN by these file names, so look them up the same way it does.

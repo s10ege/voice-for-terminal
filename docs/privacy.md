@@ -41,7 +41,7 @@ It keeps the last Transcripts, at most 1,000 completed Clips, in memory for abou
 ### What Uninstalling Keeps
 
 - **Plain uninstall** (`install.sh --uninstall`, `install.ps1 -Uninstall`): removes the program, its autostart and the Receiver's own Tailscale route. Your Pairing settings and word list stay, so installing again needs no new Pairing. The logs and speech models stay too, on Windows the firewall rules, and on Linux the Start-Dictation keybind if the installer added one.
-- **Full removal** (`install.sh --uninstall --purge`, `install.ps1 -Uninstall -Purge`): also removes the Pairing settings and the global word list. On Windows and macOS it also removes the Receiver's logs and its own speech models, and on Windows its firewall rules. On Linux it also removes the Start-Dictation keybind if the installer added one.
+- **Full removal** (`install.sh --uninstall --purge`, `install.ps1 -Uninstall -Purge`): also removes the Pairing settings and the global word list. On Linux and macOS, nothing behind a link is deleted: if the settings folder or a file in it is a link, the installer names what was kept. On Windows and macOS it also removes the Receiver's logs and its own speech models, and on Windows its firewall rules. On Linux it also removes the Start-Dictation keybind if the installer added one.
 - **Always left for you:** on Linux, the speech model in the shared Hugging Face cache, a Python that `uv` downloaded, the journal and any `ufw` rule; on macOS, the Accessibility and Firewall entries in System Settings; on Windows, a model folder you chose yourself with `HF_HOME`; Tailscale routes that do not belong to the Receiver, and the Receiver's own route if the uninstall could not check or remove it (it then says so); and word lists inside your own projects.
 
 ## Permissions
@@ -59,7 +59,7 @@ On your computer:
 - **macOS, incoming connections:** needed so your iPhone can reach the Receiver.
 - **Windows, one administrator approval (optional):** adds two firewall rules for the Receiver's own program, only on Private networks and only for devices on your local network. The Receiver itself runs without administrator rights.
 - **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges.
-- **Linux and macOS, `sudo` for Tailscale (optional):** if Tailscale is signed in but needs operator permission to serve the Receiver, the installer says so and runs `sudo tailscale set --operator` for your account without a separate question. `sudo` may ask for your password.
+- **Linux and macOS, `sudo` for Tailscale (optional):** if Tailscale is signed in but needs operator permission to serve the Receiver, the installer asks first, and Enter means no. Only after a yes does it run `sudo tailscale set --operator` for your account; `sudo` may ask for your password. Your account may from then on manage Tailscale on this computer without `sudo`. Uninstalling does not change this; to take it back, run `sudo tailscale set --operator=""`.
 
 ## Third-Party Services & Tracking
 

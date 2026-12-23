@@ -30,6 +30,7 @@ INSTALL_SCRIPT = REPO_ROOT / "install.sh"
 # Real host coreutils safe to expose inside the isolated test PATH.
 CORE_BINARIES = (
     "awk",
+    "basename",
     "bash",
     "cat",
     "chmod",
@@ -46,6 +47,7 @@ CORE_BINARIES = (
     "mkdir",
     "mktemp",
     "mv",
+    "readlink",
     "rm",
     "rmdir",
     "sed",
@@ -124,6 +126,20 @@ class InstallerHarness:
             if real:
                 (self.bin_dir / name).symlink_to(real)
 
+        # The Receiver's Python reads these ufw settings instead of the computer's own.
+        self.python_dir = tmp_path / "python"
+        self.python_dir.mkdir()
+        self.ufw_conf = self.state_dir / "ufw.conf"
+        self.ufw_conf.write_text("ENABLED=yes\n", encoding="utf-8")
+        (self.python_dir / "sitecustomize.py").write_text(
+            "import builtins\n"
+            "real_open = builtins.open\n"
+            "def open_with_own_ufw_conf(file, *args, **kwargs):\n"
+            f"    return real_open({str(self.ufw_conf)!r} if file == '/etc/ufw/ufw.conf' else file, *args, **kwargs)\n"
+            "builtins.open = open_with_own_ufw_conf\n",
+            encoding="utf-8",
+        )
+
         # Default stubs for a healthy CPU-only Wayland + uv + Tailscale machine.
         self.set_paste_tool("omarchy")
         self.set_nvidia(present=False)
@@ -180,15 +196,21 @@ echo "uv $*" >> "{self.log_file}"
 case "${{1:-}}" in
   venv)
     venv_dir="${{@: -1}}"
+    if [[ -e "$venv_dir" || -L "$venv_dir" ]]; then
+      echo "error: Failed to create virtual environment" >&2
+      echo "  Caused by: A virtual environment already exists at $venv_dir" >&2
+      exit 2
+    fi
     mkdir -p "$venv_dir/bin"
     cat > "$venv_dir/bin/python" <<'VENVPY'
 #!/usr/bin/env bash
 echo "venv-python $*" >> "{self.log_file}"
-PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
+PYTHONPATH="{self.python_dir}:{laptop_dir}" exec "{sys.executable}" "$@"
 VENVPY
     chmod +x "$venv_dir/bin/python"
     ;;
   pip)
+    {self.package_step_stub()}
     py_path=""
     prev=""
     for arg in "$@"; do
@@ -219,6 +241,33 @@ SPEED
 esac
 """,
         )
+
+    @property
+    def package_step(self) -> Path:
+        """Write "fail", "interrupt" or "kill" here to end the next package install that way.
+
+        "fail-old" fails only in a virtualenv marked with `old-environment`, and
+        "caught-interrupt" catches Ctrl+C and exits with 1, like pip.
+        Like a real one that ends halfway, it has by then removed a package that was there.
+        """
+        return self.state_dir / "package-step"
+
+    def package_step_stub(self) -> str:
+        venv = self.home / ".local" / "share" / "voice-for-terminal" / ".venv"
+        package = venv / "old-package"
+        return f"""[[ ! -e "{self.package_step}" ]] || rm -f "{package}"
+case "$(cat "{self.package_step}" 2>/dev/null)" in
+  kill) kill -KILL 0 ;;
+  fail) echo "error: Failed to fetch the package index" >&2; exit 1 ;;
+  fail-old) if [[ -e "{venv / 'old-environment'}" ]]; then echo "error: Failed to read metadata" >&2; exit 2; fi ;;
+  caught-interrupt) trap 'exit 1' INT; kill -INT 0; sleep 5; exit 1 ;;
+  interrupt) kill -INT 0; sleep 5; exit 1 ;;  # what Ctrl+C does: every process of the run gets it
+esac"""
+
+    def commit_to_origin(self, message: str) -> None:
+        git = ["git", "-C", str(self.origin), "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+        subprocess.run([*git, "add", "-A"], check=True, capture_output=True)
+        subprocess.run([*git, "commit", "-m", message], check=True, capture_output=True)
 
     def speed_stub(self) -> str:
         """Speed command stub: prints the estimate, or fails when speed-fails exists."""
@@ -256,6 +305,10 @@ if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "venv" ]]; then
 set -euo pipefail
 if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
   echo "venv-pip $*" >> "{self.log_file}"
+  if [[ "${{3:-}}" == "--version" ]]; then
+    exit 0
+  fi
+  {self.package_step_stub()}
   bin_dir="$(dirname "$0")"
   cat > "$bin_dir/voice-for-terminal-pair" <<'PAIR'
 #!/usr/bin/env bash
@@ -270,7 +323,7 @@ SPEED
   chmod +x "$bin_dir/voice-for-terminal-speed"
   exit 0
 fi
-PYTHONPATH="{laptop_dir}" exec "{sys.executable}" "$@"
+PYTHONPATH="{self.python_dir}:{laptop_dir}" exec "{sys.executable}" "$@"
 INNER
   chmod +x "$venv_dir/bin/python"
   exit 0
@@ -627,6 +680,7 @@ exit 7
         *,
         piped: bool = False,
         extra_env: dict[str, str] | None = None,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = self.env(extra_env)
         if piped:
@@ -636,6 +690,7 @@ exit 7
                 text=True,
                 capture_output=True,
                 env=env,
+                cwd=cwd,
                 start_new_session=True,
                 timeout=30,
             )
@@ -645,8 +700,11 @@ exit 7
             text=True,
             capture_output=True,
             env=env,
+            cwd=cwd,
             start_new_session=True,
             timeout=30,
+            # A test run started in the background ignores Ctrl+C, and its children would too.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
 
     def run_with_terminal(
@@ -683,6 +741,58 @@ exit 7
                     # Close before Popen waits so an exit drain cannot block on an open master.
                     terminal.close()
         return subprocess.CompletedProcess(command, proc.returncode, stdout, stderr)
+
+    def run_piped_on_terminal(
+        self,
+        typed: str,
+        *,
+        timeout: float = 60,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run `curl ... | bash` in a terminal window: the script is on stdin, and both the
+        output and /dev/tty are the terminal. `typed` is what the person types."""
+        on_terminal = (
+            "import fcntl, os, sys, termios\n"
+            "fcntl.ioctl(1, termios.TIOCSCTTY, 0)\n"
+            "os.execv(sys.argv[1], sys.argv[1:])\n"
+        )
+        command = [sys.executable, "-c", on_terminal, str(self.bin_dir / "bash")]
+        master, slave = pty.openpty()
+        attrs = termios.tcgetattr(slave)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        os.write(master, typed.encode())
+        output = bytearray()
+
+        def read_terminal() -> None:
+            # Linux reports EIO, and macOS end of file, once nothing has the terminal open.
+            try:
+                while chunk := os.read(master, 65536):
+                    output.extend(chunk)
+            except OSError:
+                pass
+
+        with INSTALL_SCRIPT.open("rb") as script, subprocess.Popen(
+            command,
+            stdin=script,
+            stdout=slave,
+            stderr=slave,
+            env=self.env(extra_env),
+            start_new_session=True,
+        ) as proc:
+            os.close(slave)
+            reader = threading.Thread(target=read_terminal, daemon=True)
+            reader.start()
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                raise
+            finally:
+                reader.join(timeout=10)
+                os.close(master)
+        text = output.decode("utf-8").replace("\r\n", "\n")
+        return subprocess.CompletedProcess(command, proc.returncode, text, "")
 
     def calls(self) -> list[str]:
         if not self.log_file.exists():
@@ -866,20 +976,76 @@ def test_existing_config_with_empty_token_fails_without_modifying_file(tmp_path:
     assert config_file.read_text(encoding="utf-8") == original
 
 
-def test_tailscale_operator_permission_explains_sudo_and_retries(tmp_path: Path) -> None:
+TAILSCALE_QUESTION = "Allow this account to manage Tailscale without sudo? [y/N]:"
+
+
+@pytest.mark.parametrize("piped", [False, True])
+def test_tailscale_operator_permission_is_granted_after_a_yes(tmp_path: Path, piped: bool) -> None:
     h = InstallerHarness(tmp_path)
     h.set_tailscale(serve_mode="needs-operator")
 
-    res = h.run()
-    assert res.returncode == 0, res.stderr
+    # The first line answers the shortcut question.
+    res = h.run_piped_on_terminal("\ny\n") if piped else h.run_with_terminal("\ny\n")
+    assert res.returncode == 0, res.stdout + res.stderr
 
-    assert "operator permission" in res.stdout.lower()
-    assert "sudo tailscale set --operator=testuser" in res.stdout
+    assert TAILSCALE_QUESTION in res.stdout
+    before_question = res.stdout[: res.stdout.index(TAILSCALE_QUESTION)]
+    assert "manage Tailscale on this computer without sudo" in before_question
+    assert 'take it back with: sudo tailscale set --operator=""' in before_question
     calls = h.calls()
     assert "sudo tailscale set --operator=testuser" in calls
     assert "tailscale set --operator=testuser" in calls
     assert calls.count("tailscale serve --bg http://127.0.0.1:8765") == 2
     assert calls.count("tailscale serve status --json") == 4
+    assert "Tailscale is set up too" in res.stdout
+
+
+@pytest.mark.parametrize("typed", ["\n\n", "\nn\n", "\nwhat\n", None])
+@pytest.mark.parametrize("piped", [False, True])
+def test_tailscale_operator_permission_is_not_granted_without_a_yes(
+    tmp_path: Path, typed: str | None, piped: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="needs-operator")
+
+    if typed is None:
+        res = h.run(piped=piped)
+    else:
+        res = h.run_piped_on_terminal(typed) if piped else h.run_with_terminal(typed)
+
+    output = res.stdout + res.stderr
+    assert res.returncode == 0, output
+    assert (TAILSCALE_QUESTION in output) is (typed is not None)
+    assert not any("--operator" in c for c in h.calls())
+    assert "run: sudo tailscale set --operator=testuser" in output
+    assert "Receiver on this Wi-Fi:" in res.stdout
+    assert "Receiver over Tailscale" not in res.stdout
+    assert "Tailscale: not set up" in res.stdout
+    assert "Tailscale is set up too" not in res.stdout
+    assert "/voice for terminal laptop receiver is ready." in res.stdout
+
+
+def test_tailscale_command_is_printed_when_sudo_fails_after_a_yes(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="needs-operator")
+    _write_exec(h.bin_dir / "sudo", '#!/usr/bin/env bash\n[[ "$*" == "-n true" ]]\n')
+
+    res = h.run_with_terminal("\ny\n")
+
+    assert res.returncode == 0, res.stderr
+    assert "That did not work. Run it yourself: sudo tailscale set --operator=testuser" in res.stderr
+    assert "Tailscale is set up too" not in res.stdout
+
+
+def test_tailscale_that_already_may_serve_asks_nothing(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+
+    res = h.run_with_terminal("\n")
+
+    assert res.returncode == 0, res.stderr
+    assert TAILSCALE_QUESTION not in res.stdout
+    assert not any(c.startswith("sudo ") for c in h.calls())
+    assert "Tailscale is set up too" in res.stdout
 
 
 @pytest.mark.parametrize(
@@ -1019,7 +1185,7 @@ def test_tailscale_rechecks_root_after_operator_grant(tmp_path: Path, matching: 
     }
     h.set_tailscale(serve_mode="needs-operator", operator_serve_config=config)
 
-    res = h.run()
+    res = h.run_with_terminal("\ny\n")
 
     assert res.returncode == 0, res.stderr
     assert ("Receiver over Tailscale" in res.stdout) is matching
@@ -1080,7 +1246,7 @@ def test_tailscale_operator_permission_noninteractive_without_sudo_prints_fix(tm
 
     res = h.run()
     assert res.returncode == 0, res.stderr
-    assert "sudo tailscale set --operator=testuser" in res.stderr
+    assert "run: sudo tailscale set --operator=testuser" in res.stdout
     assert "Receiver on this Wi-Fi:" in res.stdout
     assert "Tailscale: not set up" in res.stdout
 
@@ -1317,6 +1483,34 @@ def test_install_explains_an_active_ufw_and_prints_exact_commands_without_a_term
     assert "Receiver on this Wi-Fi:" in res.stdout
 
 
+@pytest.mark.parametrize("answer", ["y", ""])
+def test_piped_install_asks_before_it_opens_the_ufw_port(tmp_path: Path, answer: str) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("ufw",))
+    _write_exec(h.bin_dir / "ufw", "#!/usr/bin/env bash\nexit 0\n")
+
+    # The first line answers the shortcut question.
+    res = h.run_piped_on_terminal(f"\n{answer}\n")
+
+    assert res.returncode == 0, res.stdout
+    assert "Open the port now with sudo? [y/N]" in res.stdout
+    opened = [c for c in h.calls() if c.startswith("sudo ufw allow from ")]
+    assert len(opened) == (3 if answer == "y" else 0)
+    assert ("Port opened for your local network." in res.stdout) is (answer == "y")
+    assert ("To open it yourself, run:" in res.stdout) is (answer != "y")
+
+
+def test_install_says_nothing_about_ufw_that_is_installed_but_off(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("ufw",))
+    h.ufw_conf.write_text("ENABLED=no\n", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "firewall" not in (res.stdout + res.stderr).lower()
+
+
 def test_fresh_install_uv_only_without_system_python3(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     h.set_python3(enabled=False)
@@ -1391,7 +1585,543 @@ def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> N
     assert config_file.read_text(encoding="utf-8") == saved_config
 
 
-def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
+def _head(checkout: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _changes(checkout: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(checkout), "status", "--porcelain"], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def test_update_after_a_killed_one_still_knows_the_version_from_before(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    (install_dir / ".venv" / "old-package").touch()
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+    h.package_step.write_text("kill", encoding="utf-8")
+    assert h.run().returncode != 0
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "1\n"
+    assert (install_dir / ".venv" / "old-package").exists()
+    h.package_step.unlink()
+    assert h.run().returncode == 0
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+
+
+def test_update_interrupted_while_git_writes_files_leaves_no_mix(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    (h.origin / ".gitattributes").write_text("VERSION filter=slow\n", encoding="utf-8")
+    h.commit_to_origin("attributes")
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    # Ctrl+C reaches the processes in the installer's own group while git writes the new files.
+    slow = _write_exec(
+        h.state_dir / "slow",
+        f'#!/usr/bin/env bash\nkill -INT -- "-$(cat "{h.state_dir}/group")"\nsleep 1\ncat\n',
+    )
+    subprocess.run(["git", "-C", str(install_dir), "config", "filter.slow.smudge", str(slow)], check=True)
+    early_check = (h.bin_dir / "systemctl").read_text(encoding="utf-8")
+    # The installer is its group's leader and the parent of this early check.
+    _write_exec(
+        h.bin_dir / "systemctl",
+        early_check.replace("#!/usr/bin/env bash\n", f'#!/usr/bin/env bash\necho "$PPID" > "{h.state_dir}/group"\n', 1),
+    )
+    for name in "abc":
+        (h.origin / name).write_text("new\n", encoding="utf-8")
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+
+    h.run()
+
+    assert _changes(install_dir) == "?? .venv/\n"
+
+
+def test_update_with_autostash_does_not_mix_in_conflicting_changes(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    subprocess.run(["git", "-C", str(install_dir), "config", "merge.autoStash", "true"], check=True)
+    (install_dir / "VERSION").write_text("mine\n", encoding="utf-8")
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "Could not fast-forward" in res.stderr
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "mine\n"
+
+
+@pytest.mark.parametrize("uv", [True, False])
+@pytest.mark.parametrize("ending", ["fail", "interrupt"])
+def test_update_that_stops_before_its_packages_are_in_puts_the_old_version_back(
+    tmp_path: Path, uv: bool, ending: str
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    old_commit = _head(install_dir)
+    # What the user changed in the checkout stays: an edit, a staged file and a file of their own.
+    example = install_dir / "laptop" / "config.example.toml"
+    example.write_text(example.read_text(encoding="utf-8") + "# my note\n", encoding="utf-8")
+    (install_dir / "staged.txt").write_text("mine\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(install_dir), "add", "staged.txt"], check=True)
+    (install_dir / "own.txt").write_text("mine\n", encoding="utf-8")
+    changes = _changes(install_dir)
+    (install_dir / ".venv" / "old-package").touch()
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    (h.origin / "laptop" / "new_module.py").write_text("import something_new\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "1\n"
+    assert not (install_dir / "laptop" / "new_module.py").exists()
+    assert _head(install_dir) == old_commit
+    assert example.read_text(encoding="utf-8").endswith("# my note\n")
+    assert (install_dir / "staged.txt").read_text(encoding="utf-8") == "mine\n"
+    assert (install_dir / "own.txt").read_text(encoding="utf-8") == "mine\n"
+    assert _changes(install_dir) == changes
+    assert (install_dir / ".venv" / "old-package").exists()
+    assert not (install_dir / ".previous-version").exists()
+    assert "The update did not finish, so the version from before was put back." in res.stderr
+    # The Receiver that still runs is left alone.
+    assert not any("stop voice-for-terminal.service" in c for c in h.calls())
+
+    h.package_step.unlink()
+    again = h.run()
+    assert again.returncode == 0, again.stderr
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+    assert "was put back" not in again.stderr
+
+
+def test_failed_run_without_a_newer_version_does_not_mention_an_old_one(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "was put back" not in res.stderr
+
+
+def _venv(h: InstallerHarness) -> Path:
+    return h.home / ".local" / "share" / "voice-for-terminal" / ".venv"
+
+
+def _drop_receiver_dependency(h: InstallerHarness, name: str = "tornado", version: str = "6.6.2") -> None:
+    packages = _venv(h) / "packages"
+    metadata = packages / f"{name}-{version}.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text(f"Name: {name}\nVersion: {version}\n", encoding="utf-8")
+    (packages / "sitecustomize.py").write_text(f"import sys\nsys.modules[{name!r}] = None\n", encoding="utf-8")
+    python = _venv(h) / "bin" / "python"
+    python.rename(python.with_name("python-with-packages"))
+    _write_exec(
+        python,
+        f'''#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
+  exec "$0-with-packages" "$@"
+fi
+PYTHONPATH="{packages}:{REPO_ROOT / 'laptop'}" exec "{sys.executable}" "$@"
+''',
+    )
+    (_venv(h) / "old-environment").touch()
+
+
+def _keep_receiver_dependency_unavailable(h: InstallerHarness) -> None:
+    with (h.python_dir / "sitecustomize.py").open("a", encoding="utf-8") as custom:
+        custom.write(
+            "original_import = builtins.__import__\n"
+            "def import_without_tornado(name, *args, **kwargs):\n"
+            "    if name == 'tornado' or name.startswith('tornado.'):\n"
+            "        raise ModuleNotFoundError(\"No module named 'tornado'\")\n"
+            "    return original_import(name, *args, **kwargs)\n"
+            "builtins.__import__ = import_without_tornado\n"
+        )
+
+
+@pytest.mark.parametrize("uv", [True, False])
+@pytest.mark.parametrize("available", [True, False])
+def test_receiver_dependencies_are_usable_after_environment_repair(
+    tmp_path: Path, uv: bool, available: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h)
+    python = _venv(h) / "bin" / "python"
+    metadata = subprocess.run(
+        [str(python), "-c", "from importlib.metadata import version; print(version('tornado'))"],
+        capture_output=True, text=True, check=True,
+    )
+    assert metadata.stdout.strip() == "6.6.2"
+    assert subprocess.run([str(python), "-c", "import tornado.httpserver"], capture_output=True).returncode != 0
+    if not available:
+        _keep_receiver_dependency_unavailable(h)
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("Receiver version")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert (res.returncode == 0) is available, res.stderr
+    assert (_venv(h) / "old-environment").exists() is (not available)
+    assert not (_venv(h) / ".venv").exists()
+    assert not (_venv(h).parent / ".previous-version").exists()
+    assert (_venv(h).parent / "VERSION").read_text(encoding="utf-8") == ("2\n" if available else "1\n")
+    creations = [c for c in h.calls() if c.startswith(("uv venv ", "python3 -m venv "))]
+    assert len(creations) == 1
+    if available:
+        assert subprocess.run([str(python), "-c", "import voice_for_terminal.server"], capture_output=True).returncode == 0
+    else:
+        assert "could not be loaded in the new Python environment" in res.stderr
+        assert not any(c.startswith("systemctl --user restart ") for c in h.calls())
+
+
+@pytest.mark.parametrize("uv", [True, False])
+@pytest.mark.parametrize(("ending", "creations"), [("fail-old", 1), ("fail", 1), ("caught-interrupt", 0)])
+def test_failed_package_install_makes_the_environment_anew_once(
+    tmp_path: Path, uv: bool, ending: str, creations: int
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    (_venv(h) / "old-environment").touch()
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    repaired = ending == "fail-old"
+    assert (res.returncode == 0) is repaired, res.stderr
+    assert (_venv(h) / "old-environment").exists() is (not repaired)
+    assert (_venv(h).parent / "VERSION").read_text(encoding="utf-8") == ("2\n" if repaired else "1\n")
+    assert not (_venv(h).parent / ".previous-version").exists()
+    assert len([c for c in h.calls() if c.startswith(("uv venv ", "python3 -m venv "))]) == creations
+    assert ("Could not install the Receiver's packages." in res.stderr) is (ending == "fail")
+
+
+def test_pairing_dependency_is_usable_after_environment_repair(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h, "segno", "1.6.6")
+    python = _venv(h) / "bin" / "python"
+    metadata = subprocess.run(
+        [str(python), "-c", "from importlib.metadata import version; print(version('segno'))"],
+        capture_output=True, text=True, check=True,
+    )
+    assert metadata.stdout.strip() == "1.6.6"
+    assert subprocess.run([str(python), "-c", "import voice_for_terminal.server"], capture_output=True).returncode == 0
+    assert subprocess.run([str(python), "-c", "import segno"], capture_output=True).returncode != 0
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert not (_venv(h) / "old-environment").exists()
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == 1
+    assert subprocess.run([str(python), "-c", "import voice_for_terminal.pair"], capture_output=True).returncode == 0
+
+
+@pytest.mark.parametrize("uv", [True, False])
+def test_first_install_checks_dependencies_once(tmp_path: Path, uv: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    _keep_receiver_dependency_unavailable(h)
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert "could not be loaded in the new Python environment" in res.stderr
+    assert "was put back" not in res.stderr
+    assert len([c for c in h.calls() if c.startswith(("uv venv ", "python3 -m venv "))]) == 1
+
+
+def test_ordinary_package_install_keeps_a_usable_environment(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    _drop_receiver_dependency(h)
+    uv = h.bin_dir / "uv"
+    uv.rename(h.bin_dir / "uv-install")
+    python = _venv(h) / "bin" / "python"
+    _write_exec(
+        uv,
+        f'''#!/usr/bin/env bash
+"{h.bin_dir / 'uv-install'}" "$@" || exit
+if [[ "$1" == pip ]]; then
+  cp "{python.with_name('python-with-packages')}" "{python}"
+fi
+''',
+    )
+    h.log_file.unlink()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (_venv(h) / "old-environment").exists()
+    assert not any(c.startswith("uv venv ") for c in h.calls())
+
+
+PYTHON_WITHOUT_PIP = f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" && "${{2:-}}" == "pip" ]]; then
+  echo "$0: No module named pip" >&2
+  exit 1
+fi
+PYTHONPATH="{REPO_ROOT / 'laptop'}" exec "{sys.executable}" "$@"
+"""
+
+
+def _drop_pip(h: InstallerHarness) -> None:
+    """Leave a virtualenv whose Python runs, but which has no pip."""
+    _write_exec(_venv(h) / "bin" / "python", PYTHON_WITHOUT_PIP)
+    (_venv(h) / "old-environment").touch()
+
+
+def test_install_works_once_the_missing_venv_package_is_there(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    working_python3 = (h.bin_dir / "python3").read_text(encoding="utf-8")
+    # Debian and Ubuntu without python3-venv: the command fails and leaves a virtualenv without pip.
+    template = _write_exec(h.state_dir / "python-without-pip", PYTHON_WITHOUT_PIP)
+    _write_exec(
+        h.bin_dir / "python3",
+        f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-m" ]]; then
+  mkdir -p "$3/bin"
+  cp "{template}" "$3/bin/python"
+  echo "The virtual environment was not created successfully because ensurepip is not available." >&2
+  exit 1
+fi
+exec "{sys.executable}" "$@"
+""",
+    )
+    first = h.run()
+    assert first.returncode != 0
+    assert "python3-venv" in first.stderr
+    _write_exec(h.bin_dir / "python3", working_python3)
+
+    second = h.run()
+
+    assert second.returncode == 0, second.stderr
+
+
+def test_rerun_replaces_a_virtualenv_without_pip_when_there_is_no_uv(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    assert h.run().returncode == 0
+    _drop_pip(h)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert not (_venv(h) / "old-environment").exists()
+    assert not (_venv(h).parent / ".previous-version").exists()
+
+
+def test_rerun_with_uv_keeps_a_virtualenv_without_pip(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    assert h.run().returncode == 0
+    _drop_pip(h)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (_venv(h) / "old-environment").exists()
+
+
+@pytest.mark.parametrize("uv", [True, False])
+def test_rerun_replaces_a_virtualenv_whose_python_is_gone(tmp_path: Path, uv: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    python = _venv(h) / "bin" / "python"
+    python.unlink()
+    python.symlink_to(tmp_path / "removed-python")
+    (_venv(h) / "old-environment").touch()
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert not (_venv(h) / "old-environment").exists()
+
+
+@pytest.mark.parametrize("ending", ["fail", "interrupt"])
+def test_replaced_virtualenv_comes_back_when_the_new_one_gets_no_packages(tmp_path: Path, ending: str) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    assert h.run().returncode == 0
+    # A virtualenv that uv made has no pip but still runs the Receiver, so it must not get lost.
+    _drop_pip(h)
+    h.package_step.write_text(ending, encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    assert (_venv(h) / "old-environment").exists()
+    assert not (_venv(h).parent / ".previous-version").exists()
+
+
+def _project_folder(h: InstallerHarness) -> Path:
+    """A folder with Python and uv files of its own, and an uv that reads its settings there."""
+    project = h.tmp_path / "project"
+    project.mkdir()
+    (project / "pyproject.toml").write_text('[tool.uv.pip]\nindex-url = "https://example.invalid"\n', encoding="utf-8")
+    for folder in (project, h.home):
+        for module in ("secrets.py", "json.py"):
+            (folder / module).write_text('raise SystemExit("used a file of this folder")\n', encoding="utf-8")
+    uv = h.bin_dir / "uv"
+    if uv.exists():
+        uv.rename(h.bin_dir / "uv-without-settings")
+        _write_exec(
+            uv,
+            f"""#!/usr/bin/env bash
+if [[ -e pyproject.toml ]]; then
+  echo "error: used the uv settings of $PWD" >&2
+  exit 2
+fi
+exec "{h.bin_dir / 'uv-without-settings'}" "$@"
+""",
+        )
+    return project
+
+
+@pytest.mark.parametrize("uv", [True, False])
+def test_install_works_the_same_from_any_folder(tmp_path: Path, uv: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    project = _project_folder(h)
+
+    for _ in ("install", "upgrade"):
+        res = h.run(cwd=project)
+        assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("name", ["../origin-repo", "origin-link", "bare"])
+def test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path, name: str) -> None:
+    h = InstallerHarness(tmp_path)
+    project = _project_folder(h)
+    (project / "origin-link").symlink_to(h.origin)
+    subprocess.run(
+        ["git", "clone", "--bare", str(h.origin), str(project / "bare.git")], check=True, capture_output=True
+    )
+
+    res = h.run(cwd=project, extra_env={"VOICE_FOR_TERMINAL_REPO_URL": name})
+
+    assert res.returncode == 0, res.stderr
+    assert (h.home / ".local" / "share" / "voice-for-terminal" / "VERSION").is_file()
+
+
+def test_relative_home_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+
+    res = h.run(cwd=tmp_path, extra_env={"HOME": "home"})
+
+    assert res.returncode == 0, res.stderr
+    assert (h.home / ".config" / "voice-for-terminal" / "config.toml").is_file()
+    assert not (h.home / "home").exists()
+
+
+def test_relative_package_folder_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    (tmp_path / "wheels").mkdir()
+    seen = h.state_dir / "seen-wheels"
+    uv = h.bin_dir / "uv"
+    uv.write_text(
+        uv.read_text(encoding="utf-8").replace("set -euo pipefail\n", f'printf "%s" "$UV_FIND_LINKS" > "{seen}"\n', 1),
+        encoding="utf-8",
+    )
+
+    res = h.run(cwd=tmp_path, extra_env={"UV_FIND_LINKS": "wheels"})
+
+    assert res.returncode == 0, res.stderr
+    assert seen.read_text(encoding="utf-8") == str(tmp_path / "wheels")
+
+
+@pytest.mark.parametrize(
+    ("name", "separator", "uv"),
+    [("UV_FIND_LINKS", ",", True), ("PIP_FIND_LINKS", " ", False),
+     ("SSL_CERT_DIR", ":", True), ("SSL_CERT_DIR", ":", False)],
+)
+def test_relative_path_lists_keep_the_callers_folders(
+    tmp_path: Path, name: str, separator: str, uv: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    relative = ["first-folder", "second-folder"]
+    if name != "PIP_FIND_LINKS":
+        relative[0] = "first folder"
+    absolute = tmp_path / "absolute-folder"
+    for path in [*(tmp_path / entry for entry in relative), absolute]:
+        path.mkdir()
+    entries = [*relative, str(absolute)]
+    expected = [*(str(tmp_path / entry) for entry in relative), str(absolute)]
+    if name == "SSL_CERT_DIR":
+        entries = ["", *entries, ""]
+        expected = ["", *expected, ""]
+    else:
+        entries.append("https://example.invalid/wheels")
+        expected.append("https://example.invalid/wheels")
+    value = separator.join(entries)
+    if name == "PIP_FIND_LINKS":
+        value = "\t".join(entries[:2]) + "\n" + " ".join(entries[2:])
+    seen = h.state_dir / "path-list"
+    command = h.bin_dir / ("uv" if uv else "python3")
+    base = command.with_name(command.name + "-install")
+    command.rename(base)
+    _write_exec(
+        command,
+        f'''#!/usr/bin/env bash
+printf '%s' "${{{name}}}" > "{seen}"
+exec "{base}" "$@"
+''',
+    )
+
+    res = h.run(cwd=tmp_path, extra_env={name: value})
+
+    assert res.returncode == 0, res.stderr
+    result = seen.read_text(encoding="utf-8")
+    assert (result.split() if name == "PIP_FIND_LINKS" else result.split(separator)) == expected
+
+
+def test_relative_model_cache_is_read_from_the_folder_the_installer_starts_in(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    models = tmp_path / "models"
+    models.mkdir()
+    seen = h.state_dir / "seen-model-cache"
+    uv = h.bin_dir / "uv"
+    uv.write_text(
+        uv.read_text(encoding="utf-8").replace(
+            f'echo "{SPEED_ESTIMATE}"', f'printf "%s" "$HF_HOME" > "{seen}"\necho "{SPEED_ESTIMATE}"'
+        ),
+        encoding="utf-8",
+    )
+
+    res = h.run(cwd=tmp_path, extra_env={"HF_HOME": "models"})
+
+    assert res.returncode == 0, res.stderr
+    assert seen.read_text(encoding="utf-8") == str(models)
+
+
+@pytest.mark.parametrize("proxy_variable", [None, "http_proxy", "all_proxy"])
+def test_real_curl_against_local_health_endpoint(tmp_path: Path, proxy_variable: str | None) -> None:
     h = InstallerHarness(tmp_path)
 
     class _HealthHandler(BaseHTTPRequestHandler):
@@ -1424,7 +2154,8 @@ def test_real_curl_against_local_health_endpoint(tmp_path: Path) -> None:
             encoding="utf-8",
         )
 
-        res = h.run()
+        # Nothing listens on port 9, so a request that goes to the proxy fails.
+        res = h.run(extra_env={proxy_variable: "http://127.0.0.1:9"} if proxy_variable else None)
         assert res.returncode == 0, res.stderr
         assert "Receiver on this Wi-Fi: https://vft-" in res.stdout
         assert any(ch in res.stdout for ch in ("▀", "▄", "█"))

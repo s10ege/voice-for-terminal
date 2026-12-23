@@ -52,7 +52,7 @@
 
 The Receiver works on Windows 10/11, macOS 13+ and Wayland Linux. The commands to stop, start and check it, read its log and show the Pairing QR code again are in the README, for [Windows](../README.md#receiver-commands-on-windows), [macOS](../README.md#receiver-commands-on-macos) and [Linux](../README.md#receiver-commands-on-linux).
 
-If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code.
+If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code. On Linux and macOS, that includes making the Receiver's Python environment anew when it is damaged. If an update there stops before it is complete, for example without internet, the installer puts the version from before back.
 
 ### Is the Receiver running?
 
@@ -61,6 +61,14 @@ Open this address in a browser on the computer itself: `http://127.0.0.1:8765/he
 ### The installer stops with "Timed out" or "was not ready after 300 seconds"
 
 The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then run the install command again to see the Pairing QR code.
+
+### An upgrade on Windows was interrupted
+
+After `Ctrl+C` or an error during an upgrade, the installer tries to start the installed Receiver again and says whether it runs. Wait for that message before you close the window. If package replacement was interrupted, the Receiver may stay stopped; the installer says so. If the window was closed or the computer lost power, the Receiver may also stay stopped. In each case, run the install command again: it finishes the upgrade and replaces half-installed packages and a private Python that no longer runs. If you press `Ctrl+C` while the installer waits for the new Receiver to be ready, the Receiver keeps running.
+
+### The Windows installer says that the Receiver belongs to another account
+
+Only one account on a PC can have the Receiver, so the installer changed nothing. Upgrade or uninstall it from the account it names. To use it in your own account instead, first uninstall it from that one. If that account no longer exists, or the installer could not read which account it is and nobody on the PC uses the Receiver, run the line that the installer prints in PowerShell as administrator, then run your command again.
 
 ### Firewall
 
