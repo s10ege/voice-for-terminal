@@ -224,25 +224,25 @@ final class SetupFlowUITests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 15))
-        attachScreenshot("9-setup-step1-largest-text")
+        // The list only creates rows near the screen, and at this size the rows below start further down.
+        XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
         let nextButton = app.buttons["setupFlowNextButton"]
-        scrollUntilVisible(nextButton, in: app)
+        scrollUntilVisible(nextButton, in: app, maxSwipes: 20)
         nextButton.tap()
 
         let anywhereButton = app.buttons["connectionModeAnywhereButton"]
-        XCTAssertTrue(anywhereButton.waitForExistence(timeout: 5), "Anywhere (needs Tailscale) choice did not appear")
-        scrollUntilVisible(anywhereButton, in: app)
+        XCTAssertTrue(app.navigationBars["Step 2 of 2"].waitForExistence(timeout: 5), "Step 2 did not open")
+        scrollUntilVisible(anywhereButton, in: app, maxSwipes: 20)
         anywhereButton.tap()
 
         let tailscaleSystems = app.segmentedControls["tailscaleComputerSystemPicker"]
-        scrollUntilVisible(tailscaleSystems, in: app)
+        scrollUntilVisible(tailscaleSystems, in: app, maxSwipes: 20)
         tailscaleSystems.buttons["Windows"].tap()
         XCTAssertTrue(tailscaleSystems.buttons["Windows"].isSelected, "Computer choice did not switch to Windows")
         attachScreenshot("10-setup-step2-anywhere-windows-largest-text")
 
         let tailscaleCommand = app.staticTexts["tailscaleCommandText"]
-        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 12)
+        scrollUntilVisible(tailscaleCommand, in: app, maxSwipes: 20)
         XCTAssertEqual(tailscaleCommand.label, "tailscale serve --bg http://127.0.0.1:8765")
     }
 }
