@@ -14,6 +14,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#71](https://github.com/s10ege/voice-for-terminal/pull/71). One lock covers the copy and the keystroke on every platform.
 - Stops it: `_paste_lock` in `laptop/voice_for_terminal/paste.py`; tests `test_concurrent_wayland_pastes_are_serialized`, `test_macos_concurrent_dictations_do_not_interleave`, `test_overlapping_dictations_each_reach_the_wayland_paste_once`.
 
+## A failed paste wrote the Transcript into the log
+- Went wrong: on Omarchy, a paste command that failed or timed out put the complete Transcript into the Receiver's log.
+- Cause: the Transcript is an argument of that command, and `str()` of Python's `CalledProcessError` and `TimeoutExpired` repeats the whole command; a traceback of the chained error does too.
+- Fix: [#98](https://github.com/s10ege/voice-for-terminal/issues/98). Every paste backend reports only the tool and the reason, and raises `PasteError` with `from None`.
+- Stops it: `_failure_reason` in `laptop/voice_for_terminal/paste.py`; tests `test_failed_paste_command_names_tool_and_reason_but_not_the_transcript`, `test_failed_windows_paste_names_the_reason_but_not_the_transcript`, `test_failed_omarchy_paste_keeps_the_transcript_out_of_the_log`.
+
 ## Automatic GPU mode failed when the GPU ran out of memory
 - Went wrong: a Dictation failed with 503 on a computer whose GPU was too small for the model.
 - Cause: automatic mode picked the GPU and never retried elsewhere.
