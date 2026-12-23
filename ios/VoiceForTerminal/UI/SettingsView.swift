@@ -176,7 +176,7 @@ struct SettingsView: View {
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("dictationErrorLabel")
                         if let code = coordinator.microphoneStartErrorCode {
-                            Text("Code: \(String(code))")
+                            Text("Code: \(code)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .accessibilityIdentifier("microphoneStartErrorCode")

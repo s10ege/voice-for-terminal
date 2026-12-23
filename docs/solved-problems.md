@@ -4,9 +4,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 
 ## Lock Screen microphone starts used a nonmixing session
 - Went wrong: a Lock Screen press did not start listening and blamed another app, while an in-app start worked.
-- Cause: intent starts used `.record`; iOS can refuse nonmixing background activation with `cannotInterruptOthers`. Category and activation failures also bypassed the recorder's cleanup.
-- Fix: [#118](https://github.com/s10ege/voice-for-terminal/issues/118). Explicit intent origin selects `.playAndRecord` with only `.mixWithOthers` and requests the built-in microphone; other starts and encoder settings stay unchanged. Every failed capture start attempts deactivation. The refusal names the Lock Screen fallback; only the app keeps the raw code.
-- Stops it: `AudioRecorderTests` and `DictationCoordinatorTests` cover caller settings, each failed start step, the three session error messages and app-only code retention. Background permission and headphone routing still require the real-iPhone checks in `ios/README.md`.
+- Cause: a Trigger outside the app starts in the background, and there iOS refuses a session that does not mix with others ([`cannotInterruptOthers`](https://developer.apple.com/documentation/coreaudiotypes/avaudiosession/errorcode/cannotinterruptothers)); intent starts used `.record`. With mixing, the same press works on a locked iPhone.
+- Fix: [#118](https://github.com/s10ege/voice-for-terminal/issues/118). Intent starts use `.playAndRecord` with `.mixWithOthers` and `.allowBluetoothA2DP`, which keeps other apps' sound on Bluetooth headphones; other starts keep `.record`. No input is chosen, because `setPreferredInput` could outlast the Dictation. Every failed start deactivates the session.
+- Stops it: `AudioRecorderTests`, `DictationCoordinatorTests` and `OfflineMicTestControllerTests` cover the settings per caller, each failed step, the texts and the code shown only in the app. Only a real iPhone shows what iOS allows; see the checks in `ios/README.md`.
 
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).

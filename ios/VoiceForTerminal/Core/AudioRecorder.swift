@@ -6,17 +6,28 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
     case microphoneBusy
     case backgroundStartNotAllowed
 
-    static func startFailure(_ error: Error) -> AudioRecorderError {
+    static func startFailure(_ error: Error, origin: RecordingOrigin) -> AudioRecorderError {
         let system = error as NSError
-        if system.domain == NSOSStatusErrorDomain,
-           system.code == Int(AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue) {
+        guard system.domain == NSOSStatusErrorDomain else { return .failedToStart }
+        // Apple describes both codes as a start from the background: without and with mixing.
+        let background: [AVAudioSession.ErrorCode] = [.cannotInterruptOthers, .cannotStartRecording]
+        if origin == .intent, background.contains(where: { Int($0.rawValue) == system.code }) {
             return .backgroundStartNotAllowed
         }
         let busy: [AVAudioSession.ErrorCode] = [.insufficientPriority, .isBusy]
-        if system.domain == NSOSStatusErrorDomain, busy.contains(where: { Int($0.rawValue) == system.code }) {
+        if busy.contains(where: { Int($0.rawValue) == system.code }) {
             return .microphoneBusy
         }
         return .failedToStart
+    }
+
+    /// The system's error for a report, shown only inside the app.
+    static func reportCode(for error: Error) -> String {
+        // AVAudioRecorder.record() only returns false, without a code.
+        if error is AudioRecorderError { return "AVAudioRecorder" }
+        let system = error as NSError
+        let domain = system.domain == NSOSStatusErrorDomain ? "AVAudioSession" : system.domain
+        return "\(domain) \(system.code)"
     }
 
     var errorDescription: String? { String(localized: localizedStringResource) }
@@ -38,14 +49,9 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
 protocol RecordingAudioSession: AnyObject {
     func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws
     func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
-    func preferBuiltInMicrophone() throws
 }
 
-extension AVAudioSession: RecordingAudioSession {
-    func preferBuiltInMicrophone() throws {
-        try setPreferredInput(availableInputs?.first { $0.portType == .builtInMic })
-    }
-}
+extension AVAudioSession: RecordingAudioSession {}
 
 /// The recorder operations used by capture, including a refused record() start.
 @MainActor
@@ -169,15 +175,12 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
             attemptedFileURL = fileURL
 
             if origin == .intent {
-                try session.setCategory(.playAndRecord, mode: .default, options: .mixWithOthers)
+                // Bluetooth headphones stay an output for other apps; their microphone is not used.
+                try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothA2DP])
             } else {
                 try session.setCategory(.record, mode: .default, options: [])
             }
             try session.setActive(true, options: [])
-            if origin == .intent {
-                // playAndRecord adds output routing; keep capture on the phone's microphone.
-                try session.preferBuiltInMicrophone()
-            }
 
             let newRecorder = try makeRecorder(fileURL, Self.recordingSettings)
             newRecorder.isMeteringEnabled = true

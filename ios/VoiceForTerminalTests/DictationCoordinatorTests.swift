@@ -1322,7 +1322,7 @@ final class DictationCoordinatorTests: XCTestCase {
                         : "Unable to start microphone recording."
                 )
                 XCTAssertEqual(
-                    fixture.coordinator.microphoneStartErrorCode.map { "\($0)" },
+                    fixture.coordinator.microphoneStartErrorCode,
                     "AVAudioSession \(code.rawValue)"
                 )
                 XCTAssertEqual(fixture.liveActivity.lastFailedMessage, fixture.coordinator.dictationErrorMessage)
@@ -1337,7 +1337,7 @@ final class DictationCoordinatorTests: XCTestCase {
         fixture.recorder.startError = AudioRecorderError.failedToStart
         await fixture.coordinator.startDictationFromApp()
         XCTAssertEqual(fixture.coordinator.dictationErrorMessage, "Unable to start microphone recording.")
-        XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode.map { "\($0)" }, "AVAudioRecorder")
+        XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode, "AVAudioRecorder")
     }
 
     @MainActor
@@ -1385,7 +1385,6 @@ final class DictationCoordinatorTests: XCTestCase {
             XCTAssertEqual(session.categoryOptions, [caller == "intent" ? [.mixWithOthers, .allowBluetoothA2DP] : []], caller)
             XCTAssertEqual(session.activations, [true], caller)
             XCTAssertEqual(session.activationOptions, [[]], caller)
-            XCTAssertEqual(session.inputRequests, 0, caller)
             XCTAssertEqual(capture.startCount, 1, caller)
             XCTAssertTrue(capture.isMeteringEnabled, caller)
             XCTAssertEqual(settings as NSDictionary, AudioRecorder.recordingSettings as NSDictionary, caller)
@@ -1426,7 +1425,7 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.isRecording)
         XCTAssertEqual(session.activations.filter { $0 }.count, 1)
         XCTAssertEqual(capture.startCount, 0)
-        XCTAssertEqual(coordinator.microphoneStartErrorCode.map { "\($0)" }, "AVAudioSession 560557684")
+        XCTAssertEqual(coordinator.microphoneStartErrorCode, "AVAudioSession 560557684")
         XCTAssertFalse(activity.lastFailedMessage?.contains("560557684") ?? true)
     }
 
@@ -1446,7 +1445,7 @@ final class DictationCoordinatorTests: XCTestCase {
                 } else {
                     await fixture.coordinator.startDictationFromApp()
                 }
-                XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode.map { "\($0)" }, "AVAudioSession \(code.rawValue)")
+                XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode, "AVAudioSession \(code.rawValue)")
                 XCTAssertFalse(fixture.liveActivity.lastFailedMessage?.contains("Code:") ?? true)
                 XCTAssertFalse(fixture.liveActivity.lastFailedMessage?.contains(String(code.rawValue)) ?? true)
                 XCTAssertEqual(fixture.recorder.startCount, 1)

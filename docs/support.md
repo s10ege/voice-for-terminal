@@ -27,8 +27,8 @@
 ### Dictation does not start while locked
 - Unlock your iPhone once after a restart. The app can then read your Pairing while locked.
 - Check **Dictation** in the app for the reason. A short message also appears on the Lock Screen when iOS allows it. If you have not paired yet, tap **Scan Pairing Code**.
-- `iOS did not allow the microphone from the Lock Screen. Open the app and start there.` means iOS refused that microphone start (`cannotInterruptOthers`). Open the app to start a Dictation. `Another app or a call is using the microphone. Try again afterwards.` is used for `insufficientPriority` and `isBusy` only.
-- A failed microphone start with a system error also shows a small `Code: ...` under **Dictation**, readable with VoiceOver. Include that number when reporting the problem. It appears only inside the app, clears on the next start or a different error, and is never shown on the Lock Screen. There is no automatic second start.
+- `iOS did not allow the microphone from the Lock Screen. Open the app and start there.` means iOS refused a start from outside the app (`cannotInterruptOthers` or `cannotStartRecording`). Open the app to start a Dictation. `Another app or a call is using the microphone. Try again afterwards.` is used for `insufficientPriority` and `isBusy` only.
+- A failed microphone start also shows a small `Code: ...` under **Dictation**, for example `Code: AVAudioSession 560557684`, readable with VoiceOver. Include it when reporting the problem. It appears only inside the app, clears on the next start or a different error, and is never shown on the Lock Screen. There is no automatic second start.
 - Under **Device Permissions**, tap **Allow** for the microphone. If you denied access earlier, tap **Open Settings** and turn on **Microphone**. If a call or another app is using it, try again afterwards.
 - Open /voice for terminal once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.

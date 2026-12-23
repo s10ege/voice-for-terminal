@@ -85,7 +85,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var uploadingClipID: String?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
-    @Published private(set) var microphoneStartErrorCode: Int?
+    @Published private(set) var microphoneStartErrorCode: String?
     @Published private(set) var pendingPairingRequest: PairingRequest?
 
     private let settingsStore: SettingsStore
@@ -325,10 +325,8 @@ final class DictationCoordinator: ObservableObject {
             setRecordingActive(false)
             recorder.cancelRecording()
             // Keep the original code only in app state, before mapping to safe Lock Screen text.
-            if !(error is AudioRecorderError) {
-                microphoneStartErrorCode = (error as NSError).code
-            }
-            let failure = AudioRecorderError.startFailure(error)
+            microphoneStartErrorCode = AudioRecorderError.reportCode(for: error)
+            let failure = AudioRecorderError.startFailure(error, origin: origin)
             if requestPermissionIfNeeded {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: failure.localizedDescription, alert: false)
             }

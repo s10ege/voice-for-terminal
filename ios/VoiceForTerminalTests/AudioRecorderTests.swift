@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class RecordingTestSession: RecordingAudioSession {
     enum Failure {
-        case category, activation, input
+        case category, activation
     }
 
     var failure: Failure?
@@ -14,7 +14,6 @@ final class RecordingTestSession: RecordingAudioSession {
     private(set) var categoryOptions: [AVAudioSession.CategoryOptions] = []
     private(set) var activations: [Bool] = []
     private(set) var activationOptions: [AVAudioSession.SetActiveOptions] = []
-    private(set) var inputRequests = 0
 
     func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws {
         categories.append(category)
@@ -27,11 +26,6 @@ final class RecordingTestSession: RecordingAudioSession {
         activations.append(active)
         activationOptions.append(options)
         if active, failure == .activation { throw Self.error }
-    }
-
-    func preferBuiltInMicrophone() throws {
-        inputRequests += 1
-        if failure == .input { throw Self.error }
     }
 
     static var error: NSError {
@@ -75,7 +69,6 @@ final class AudioRecorderTests: XCTestCase {
 
     @MainActor
     func testEveryFailingStartStepDeactivatesWithoutRetrying() throws {
-        // The input selection step is exercised through the intent path in coordinator tests.
         for step in ["directory", "category", "activation", "creation", "record"] {
             let session = RecordingTestSession()
             let capture = RecordingTestCapture()
@@ -123,16 +116,17 @@ final class AudioRecorderTests: XCTestCase {
         let refused = "iOS did not allow the microphone from the Lock Screen. Open the app and start there."
         for (code, message) in [
             (AVAudioSession.ErrorCode.cannotInterruptOthers, refused),
+            (.cannotStartRecording, refused),
             (.insufficientPriority, busy),
             (.isBusy, busy),
         ] {
             let error = NSError(domain: NSOSStatusErrorDomain, code: Int(code.rawValue))
-            let failure = AudioRecorderError.startFailure(error)
+            let failure = AudioRecorderError.startFailure(error, origin: .intent)
             XCTAssertEqual(failure.localizedDescription, message)
             XCTAssertEqual(String(localized: failure.localizedStringResource), message)
             let otherDomain = NSError(domain: "TestError", code: Int(code.rawValue))
-            XCTAssertEqual(AudioRecorderError.startFailure(otherDomain), .failedToStart)
+            XCTAssertEqual(AudioRecorderError.startFailure(otherDomain, origin: .intent), .failedToStart)
         }
-        XCTAssertEqual(AudioRecorderError.startFailure(NSError(domain: NSOSStatusErrorDomain, code: -1)), .failedToStart)
+        XCTAssertEqual(AudioRecorderError.startFailure(NSError(domain: NSOSStatusErrorDomain, code: -1), origin: .intent), .failedToStart)
     }
 }
