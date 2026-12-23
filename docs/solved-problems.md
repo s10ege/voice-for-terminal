@@ -2,6 +2,12 @@
 
 Problems already fixed that could come back somewhere else. Terms are in [GLOSSARY.md](../GLOSSARY.md). Each entry has at most five lines: what went wrong, the cause, the fix, and what stops it coming back.
 
+## Lock Screen microphone starts used a nonmixing session
+- Went wrong: a Lock Screen press did not start listening and blamed another app, while an in-app start worked.
+- Cause: intent starts used `.record`; iOS can refuse nonmixing background activation with `cannotInterruptOthers`. Category and activation failures also bypassed the recorder's cleanup.
+- Fix: [#118](https://github.com/s10ege/voice-for-terminal/issues/118). Explicit intent origin selects `.playAndRecord` with only `.mixWithOthers` and requests the built-in microphone; other starts and encoder settings stay unchanged. Every failed capture start attempts deactivation. The refusal names the Lock Screen fallback; only the app keeps the raw code.
+- Stops it: `AudioRecorderTests` and `DictationCoordinatorTests` cover caller settings, each failed start step, the three session error messages and app-only code retention. Background permission and headphone routing still require the real-iPhone checks in `ios/README.md`.
+
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
 - Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.
