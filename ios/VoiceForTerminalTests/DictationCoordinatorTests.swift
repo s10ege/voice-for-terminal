@@ -1050,6 +1050,73 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: clipURL.path))
     }
 
+    // MARK: - One Clip, one paste
+
+    @MainActor
+    func testClipThatWasNotPastedIsKeptAndSendAgainPastesItWithTheSameID() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in
+            (Data(#"{"text":"secret words","pasted":false}"#.utf8), okResponse)
+        }
+
+        try await fixture.coordinator.startRecording()
+        await fixture.coordinator.stopAndUpload()
+
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Not pasted: secret words")
+        XCTAssertEqual(fixture.liveActivity.finishSentCount, 0)
+        // The Lock Screen hides the text of a sent Dictation, but shows the message of a failed one.
+        XCTAssertEqual(
+            fixture.liveActivity.lastFailedMessage,
+            "Not pasted. Open the app to see the text or Send Again."
+        )
+        let clip = try XCTUnwrap(fixture.coordinator.unsentClips.first)
+
+        fixture.transport.setDefaultHandler { _ in
+            (Data(#"{"text":"secret words","pasted":true}"#.utf8), okResponse)
+        }
+        await fixture.coordinator.retryUnsentClip(clip)
+
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "Sent: secret words")
+        XCTAssertTrue(fixture.coordinator.unsentClips.isEmpty)
+        XCTAssertEqual(
+            fixture.transport.recordedRequests.map { $0.value(forHTTPHeaderField: "X-Voice-For-Terminal-Clip") },
+            [clip.fileName, clip.fileName]
+        )
+    }
+
+    @MainActor
+    func testLiveActivityMessageForAMissingAnswerFitsTwoLines() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }
+
+        try await fixture.coordinator.startRecording()
+        await fixture.coordinator.stopAndUpload()
+
+        XCTAssertEqual(
+            fixture.liveActivity.lastFailedMessage,
+            "No answer in time. The text may already be on your computer."
+        )
+        let message = try XCTUnwrap(fixture.coordinator.lastStatusMessage)
+        XCTAssertTrue(message.contains("Send Again does not paste it twice"), message)
+        XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
+    }
+
+    @MainActor
+    func testClipWithoutWordsIsKeptAndNotReportedAsSent() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in (Data(#"{"text":""}"#.utf8), okResponse) }
+
+        try await fixture.coordinator.startRecording()
+        await fixture.coordinator.stopAndUpload()
+
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "No words recognised, nothing pasted.")
+        XCTAssertEqual(fixture.liveActivity.finishSentCount, 0)
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "No words recognised, nothing pasted.")
+        XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
+    }
+
     // MARK: - Idle timer & recording lifecycle
 
     @MainActor

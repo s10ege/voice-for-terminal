@@ -166,7 +166,8 @@ def test_server_pastes_the_expanded_snippet(tmp_path: Path) -> None:
 
     lists = _lists(tmp_path, "[snippets]\ncode review => Check tests.\n", None)
     server = VoiceForTerminalServer(
-        ("127.0.0.1", 0), token="t", transcriber=Stub(), paster=lambda t: pasted.append(t) or "x", word_lists=lists  # type: ignore[arg-type]
+        ("127.0.0.1", 0), token="t", transcriber=Stub(),
+        paster=lambda t, *, before_paste: before_paste() or pasted.append(t) or "x", word_lists=lists
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
