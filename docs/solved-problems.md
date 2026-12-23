@@ -44,6 +44,29 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Such calls pass `-ErrorAction Stop` themselves when a failure must stop the installer.
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
+## Ctrl+C during a Windows upgrade left the Receiver stopped
+- Went wrong: after Ctrl+C at the firewall question or during the package step, the Receiver stayed stopped, without a message.
+- Cause: PowerShell runs only `finally` after Ctrl+C, never `catch`, and the Receiver was started again only from `catch`.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). `finally` starts it again unless the upgrade got through; a mark file makes the next run rebuild an environment whose package step was cut off.
+- Stops it: `Install-Receiver` and `Install-ReceiverPackage` in `install.ps1`; tests `test_an_interrupted_upgrade_starts_the_receiver_again` and `test_a_run_after_an_interrupted_package_step_builds_the_environment_again`.
+
+## A damaged program file blocked the repair
+- Went wrong: with a damaged `uv.exe`, every later run of `install.ps1` stopped before it could download a new one.
+- Cause: the check for the installed version started the file, and PowerShell throws when a program cannot start.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). A program that does not run counts as missing, and `uv.exe` gets its final name only after it is unpacked.
+- Stops it: `Install-Uv` in `install.ps1`; test `test_a_uv_that_does_not_run_is_downloaded_again`.
+
+## The logon task has one name for all accounts of a PC
+- Went wrong: an install or uninstall from an administrator window could replace or remove the Receiver's logon task of another account.
+- Cause: a task name exists once per PC, and the installer took any task with its name for its own.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). The installer compares the task's account with its own by SID and stops before any change when they differ or the account cannot be read.
+- Stops it: `Assert-OwnTask` in `install.ps1`; tests `test_the_logon_task_of_another_account_is_left_alone` and `test_a_real_logon_task_of_another_account_is_left_alone`.
+
+## The Windows installer works the same from any folder
+- What it does now: `install.ps1` runs its programs from the user's own folder with `PYTHONSAFEPATH=1`, makes relative `HF_HOME` and `SSL_CERT_*` paths full first, and puts the folder and the environment of the window back at the end.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
+- Stops it: the settings at the end of `install.ps1`; test `test_the_installer_works_the_same_from_any_folder`.
+
 ## Limits for connections on the same-Wi-Fi Receiver
 - What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once, `MAX_CONNECTIONS_PER_ADDRESS` of them from one address other than this computer's own (where Tailscale connects from), and closes extra ones, closes a connection `CONNECTION_TIMEOUT` after it opened unless a Clip was accepted on it (the time starts again with the Transcript), closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80), [#105](https://github.com/s10ege/voice-for-terminal/issues/105).

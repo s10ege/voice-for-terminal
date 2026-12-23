@@ -45,6 +45,10 @@ Open this address in a browser on the computer itself: `http://127.0.0.1:8765/he
 
 The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then run the install command again to see the Pairing QR code.
 
+### An upgrade on Windows was interrupted
+
+After `Ctrl+C` or an error, the installer starts the installed Receiver again and says whether it runs. Wait for that message before you close the window. If the window was closed or the computer lost power, the Receiver may stay stopped. In each case, run the install command again: it finishes the upgrade and replaces damaged or half-installed files.
+
 ### The Windows installer says that the Receiver belongs to another account
 
 Only one account on a PC can have the Receiver, so the installer changed nothing. Upgrade or uninstall it from the account it names. To use it in your own account instead, first uninstall it from that one. If that account no longer exists, or the installer could not read which account it is and nobody on the PC uses the Receiver, run the line that the installer prints in PowerShell as administrator, then run your command again.
