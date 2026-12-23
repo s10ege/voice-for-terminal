@@ -532,7 +532,7 @@ print(json.dumps({
 
     function Wait-Receiver([string]$Url, [int]$Port) {
         $timeout = if ($env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT) { [int]$env:VOICE_FOR_TERMINAL_HEALTH_TIMEOUT } else { 300 }
-        Write-Info "Waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
+        Write-Info "Starting the Receiver and waiting for $Url/health (the first run downloads the speech model and may take a few minutes)..."
         $started = Get-Date
         $lastRunning = $started
         while ($true) {

@@ -47,7 +47,7 @@ The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDI
 
 ### An upgrade on Windows was interrupted
 
-After `Ctrl+C` or an error during an upgrade, the installer tries to start the installed Receiver again and says whether it runs. Wait for that message before you close the window. If package replacement was interrupted, the Receiver may stay stopped; the installer says so. If the window was closed or the computer lost power, the Receiver may also stay stopped. In each case, run the install command again: it finishes the upgrade and replaces half-installed packages and a private Python that no longer runs. Once the start command succeeds, waiting for readiness does not restart the Receiver, even after a timeout or `Ctrl+C`.
+After `Ctrl+C` or an error during an upgrade, the installer tries to start the installed Receiver again and says whether it runs. Wait for that message before you close the window. If package replacement was interrupted, the Receiver may stay stopped; the installer says so. If the window was closed or the computer lost power, the Receiver may also stay stopped. In each case, run the install command again: it finishes the upgrade and replaces half-installed packages and a private Python that no longer runs. If you press `Ctrl+C` while the installer waits for the new Receiver to be ready, the Receiver keeps running.
 
 ### The Windows installer says that the Receiver belongs to another account
 
