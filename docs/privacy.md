@@ -46,7 +46,6 @@ The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Tr
 
 On your iPhone:
 
-
 - **Microphone:** Used only when you actively start dictation or run the Offline Mic Test.
 - **Camera:** Used only to read the pairing QR code shown on your laptop after you tap **Scan Pairing Code**. /voice for terminal does not save or upload camera images.
 - **Local Network:** Used only to connect to your own laptop on your Wi-Fi. iOS asks the first time the app connects. /voice for terminal does not scan or contact any other device.
