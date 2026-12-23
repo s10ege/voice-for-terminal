@@ -152,19 +152,30 @@ set_aside_venv() {
   fi
 }
 
+# Runs the given install command and checks that the packages load. A virtualenv from before
+# this run in which either fails is made anew once.
 ensure_receiver_packages() {
   local install_dir="$1"
   local venv_created="$2"
   local install_function="$3"
+  local failure="$4"
+  shift 4
 
-  # MLX is not in this list: without it the Receiver uses the CPU engine.
-  if "$install_dir/.venv/bin/python" -c 'import voice_for_terminal.server, voice_for_terminal.pair, faster_whisper, onnxruntime' </dev/null; then
-    return 0
+  # uv and pip catch Ctrl+C and exit with an ordinary error code, so the script notes it itself.
+  trap 'exit 130' INT
+  if "$@" </dev/null; then
+    # MLX is not in this list: without it the Receiver uses the CPU engine.
+    if "$install_dir/.venv/bin/python" -c 'import voice_for_terminal.server, voice_for_terminal.pair, faster_whisper, onnxruntime' </dev/null; then
+      trap - INT
+      return 0
+    fi
+    failure="The Receiver's packages could not be loaded in the new Python environment. Check the output above and re-run."
   fi
+  trap - INT
   if [[ "$venv_created" -eq 1 ]]; then
-    die "The Receiver's packages could not be loaded in the new Python environment. Check the output above and re-run."
+    die "$failure"
   fi
-  info "The Receiver's packages could not be loaded; creating its Python environment anew..."
+  info "The Receiver's packages could not be installed or loaded; creating its Python environment anew..."
   set_aside_venv "$install_dir"
   "$install_function" "$install_dir"
 }
@@ -510,11 +521,13 @@ install_python_package() {
   fi
 
   if [[ "$use_uv" -eq 1 ]]; then
-    uv pip install --python "$venv_python" -e "$install_spec" </dev/null
+    set -- uv pip install --python "$venv_python" -e "$install_spec"
   else
-    "$venv_python" -m pip install -e "$install_spec" </dev/null
+    set -- "$venv_python" -m pip install -e "$install_spec"
   fi
-  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package \
+    "Could not install the Receiver's packages. Check the output above and re-run." \
+    "$@"
 }
 
 ensure_config() {
@@ -1068,9 +1081,9 @@ install_python_package_macos() {
   info "Installing the Receiver..."
   # Newest versions can lack a wheel for Intel or macOS 13, and building one needs compilers.
   # uv still installs the Receiver itself from its folder: the option does not cover -e.
-  "$uv_bin" pip install --python "$venv_python" --only-binary :all: -e "$install_dir/laptop" </dev/null \
-    || die "Could not install the Receiver's packages. If uv says above that it found no solution, some package has no ready-made version for this Mac, and this installer never builds packages from source. Otherwise check your connection and re-run."
-  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package_macos
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package_macos \
+    "Could not install the Receiver's packages. If uv says above that it found no solution, some package has no ready-made version for this Mac, and this installer never builds packages from source. Otherwise check your connection and re-run." \
+    "$uv_bin" pip install --python "$venv_python" --only-binary :all: -e "$install_dir/laptop"
 }
 
 xml_escape() {

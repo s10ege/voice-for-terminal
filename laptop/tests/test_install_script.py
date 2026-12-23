@@ -246,16 +246,21 @@ esac
     def package_step(self) -> Path:
         """Write "fail", "interrupt" or "kill" here to end the next package install that way.
 
+        "fail-old" fails only in a virtualenv marked with `old-environment`, and
+        "caught-interrupt" catches Ctrl+C and exits with 1, like pip.
         Like a real one that ends halfway, it has by then removed a package that was there.
         """
         return self.state_dir / "package-step"
 
     def package_step_stub(self) -> str:
-        package = self.home / ".local" / "share" / "voice-for-terminal" / ".venv" / "old-package"
+        venv = self.home / ".local" / "share" / "voice-for-terminal" / ".venv"
+        package = venv / "old-package"
         return f"""[[ ! -e "{self.package_step}" ]] || rm -f "{package}"
 case "$(cat "{self.package_step}" 2>/dev/null)" in
   kill) kill -KILL 0 ;;
   fail) echo "error: Failed to fetch the package index" >&2; exit 1 ;;
+  fail-old) if [[ -e "{venv / 'old-environment'}" ]]; then echo "error: Failed to read metadata" >&2; exit 2; fi ;;
+  caught-interrupt) trap 'exit 1' INT; kill -INT 0; sleep 5; exit 1 ;;
   interrupt) kill -INT 0; sleep 5; exit 1 ;;  # what Ctrl+C does: every process of the run gets it
 esac"""
 
@@ -1787,6 +1792,31 @@ def test_receiver_dependencies_are_usable_after_environment_repair(
     else:
         assert "could not be loaded in the new Python environment" in res.stderr
         assert not any(c.startswith("systemctl --user restart ") for c in h.calls())
+
+
+@pytest.mark.parametrize("uv", [True, False])
+@pytest.mark.parametrize(("ending", "creations"), [("fail-old", 1), ("fail", 1), ("caught-interrupt", 0)])
+def test_failed_package_install_makes_the_environment_anew_once(
+    tmp_path: Path, uv: bool, ending: str, creations: int
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=uv)
+    assert h.run().returncode == 0
+    (_venv(h) / "old-environment").touch()
+    (h.origin / "VERSION").write_text("2\n", encoding="utf-8")
+    h.commit_to_origin("v2")
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    repaired = ending == "fail-old"
+    assert (res.returncode == 0) is repaired, res.stderr
+    assert (_venv(h) / "old-environment").exists() is (not repaired)
+    assert (_venv(h).parent / "VERSION").read_text(encoding="utf-8") == ("2\n" if repaired else "1\n")
+    assert not (_venv(h).parent / ".previous-version").exists()
+    assert len([c for c in h.calls() if c.startswith(("uv venv ", "python3 -m venv "))]) == creations
+    assert ("Could not install the Receiver's packages." in res.stderr) is (ending == "fail")
 
 
 def test_pairing_dependency_is_usable_after_environment_repair(tmp_path: Path) -> None:

@@ -91,7 +91,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `test_question_is_asked_and_answered_on_a_real_terminal` in `laptop/tests/test_firewall.py` and `test_piped_install_asks_before_it_opens_the_ufw_port` in `laptop/tests/test_install_script.py`, both with a real pseudo-terminal.
 
 ## Installer updates preserve the working version
-- What it does now: `install.sh` keeps the source and virtualenv from before an update until the packages are installed and the Receiver's startup imports succeed. It makes an unusable environment anew once, preserves the private macOS runtime, and restores the saved version when installation fails. Pending recovery runs before downloading an update.
+- What it does now: `install.sh` keeps the source and virtualenv from before an update until the packages are installed and the Receiver's startup imports succeed. When the packages cannot be installed or loaded in an environment from before the run, it makes that environment anew once. It preserves the private macOS runtime and restores the saved version when installation fails. Pending recovery runs before downloading an update.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `begin_update`, `undo_update`, `finish_update` and `ensure_receiver_packages` in `install.sh`; tests `test_macos_pending_update_recovers_before_installation` and the Linux and macOS environment repair tests.
 

@@ -765,6 +765,28 @@ def test_macos_receiver_dependencies_are_usable_after_environment_repair(tmp_pat
         assert not any(c.startswith("launchctl bootout ") for c in h.calls())
 
 
+@pytest.mark.parametrize(("ending", "creations"), [("fail-old", 1), ("fail", 1), ("caught-interrupt", 0)])
+def test_macos_failed_package_install_makes_the_environment_anew_once(
+    tmp_path: Path, ending: str, creations: int
+) -> None:
+    h = _mac(tmp_path)
+    assert h.run().returncode == 0
+    (h.install_dir / ".venv" / "old-environment").touch()
+    h.make_archive(version="2")
+    h.package_step.write_text(ending, encoding="utf-8")
+    h.log_file.unlink()
+
+    res = h.run()
+
+    repaired = ending == "fail-old"
+    assert (res.returncode == 0) is repaired, res.stderr
+    assert (h.install_dir / ".venv" / "old-environment").exists() is (not repaired)
+    assert (h.install_dir / "VERSION").read_text(encoding="utf-8") == ("2\n" if repaired else "1\n")
+    assert not (h.install_dir / ".previous-version").exists()
+    assert len([c for c in h.calls() if c.startswith("uv venv ")]) == creations
+    assert ("some package has no ready-made version for this Mac" in res.stderr) is (ending == "fail")
+
+
 def test_macos_first_install_checks_dependencies_once(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     _keep_receiver_dependency_unavailable(h)
