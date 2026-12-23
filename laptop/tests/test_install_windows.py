@@ -634,6 +634,26 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert "is ready" not in output and "\u2588" not in output
     assert healthy()
     assert machine.identity() == paired
+
+    # One that is stopped at the firewall question, the way the console does for Ctrl+C, starts it again too.
+    reached = machine.stubs.parent / "reached"
+    script = (
+        f"function Read-Host {{ $null = New-Item '{reached}'; Start-Sleep 60 }}; "
+        f"Get-Content -Raw '{INSTALL_SCRIPT}' | Invoke-Expression"
+    ).replace("'", "''")
+    output = machine.install(
+        f"$shell = [powershell]::Create(); $null = $shell.AddScript('{script}'); $run = $shell.BeginInvoke(); "
+        "$until = (Get-Date).AddSeconds(300); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
+        f"-not (Test-Path '{reached}')) {{ Start-Sleep -Milliseconds 100 }}; "
+        "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }; "
+        "Write-Host \"after [$env:UV_CACHE_DIR$env:PYTHONSAFEPATH$env:VFT_REMOVE_PATH]\""
+    )
+    assert reached.exists()
+    assert output.count("The upgrade was interrupted, but the installed Receiver is running again.") == 1
+    assert "The upgrade failed" not in output
+    assert "after []" in output
+    assert healthy()
+    assert machine.identity() == paired
     receiver = machine.listener(8765)
 
     # A re-run where the user says yes but Windows approval is refused still succeeds. The TCP rule

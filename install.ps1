@@ -193,8 +193,12 @@ Environment overrides:
         if (Test-Path -LiteralPath $Path) {
             # rmdir removes links without following them, and \\?\ allows paths over 260 characters.
             $env:VFT_REMOVE_PATH = "\\?\$Path"
-            & "$env:SystemRoot\System32\cmd.exe" /d /v:on /c rmdir /s /q '"!VFT_REMOVE_PATH!"'
-            $env:VFT_REMOVE_PATH = $null
+            try {
+                & "$env:SystemRoot\System32\cmd.exe" /d /v:on /c rmdir /s /q '"!VFT_REMOVE_PATH!"'
+            }
+            finally {
+                $env:VFT_REMOVE_PATH = $null
+            }
             if (Test-Path -LiteralPath $Path) {
                 throw "Could not remove $Path. Close programs that use it and try again."
             }

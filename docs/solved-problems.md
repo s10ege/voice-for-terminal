@@ -44,22 +44,22 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#26](https://github.com/s10ege/voice-for-terminal/issues/26). Such calls pass `-ErrorAction Stop` themselves when a failure must stop the installer.
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
-## Ctrl+C during a Windows upgrade left the Receiver stopped
-- Went wrong: after Ctrl+C at the firewall question or during the package step, the Receiver stayed stopped, without a message.
-- Cause: PowerShell runs only `finally` after Ctrl+C, never `catch`, and the Receiver was started again only from `catch`.
-- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). `finally` starts it again unless the upgrade got through, after a short wait because Ctrl+C can end `uv` before PowerShell; a mark file makes the next run rebuild an environment whose package step was cut off.
+## An interrupted Windows upgrade starts the Receiver again
+- What it does now: after an error or Ctrl+C, `install.ps1` starts the installed Receiver again once and says whether the upgrade failed or was interrupted. The next run rebuilds an environment whose package step was cut off.
+- Why this way: PowerShell runs only `finally` after Ctrl+C, never `catch`, and Ctrl+C can end `uv` a moment before PowerShell, so `finally` waits briefly before it decides which of the two it was.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
 - Stops it: `Install-Receiver` and `Install-ReceiverPackage` in `install.ps1`; tests `test_an_interrupted_upgrade_starts_the_receiver_again` and `test_a_run_after_an_interrupted_package_step_builds_the_environment_again`.
 
-## A damaged program file blocked the repair
-- Went wrong: with a damaged `uv.exe` or private Python, every later run of `install.ps1` stopped before it could download a new one.
-- Cause: the check for the installed version started the file, and PowerShell throws when a program cannot start.
-- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). A program that does not run counts as missing, and `uv.exe` gets its final name only after it is unpacked.
+## The Windows installer replaces a program that does not run
+- What it does now: a `uv.exe` or private Python that does not start counts as missing and is downloaded again. `uv.exe` gets its final name only after it is unpacked.
+- Why this way: PowerShell throws when a program cannot start, so each version check has its own `try`.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
 - Stops it: `Install-Uv` and `Install-ReceiverPackage` in `install.ps1`; tests `test_a_uv_that_does_not_run_is_downloaded_again` and `test_a_private_python_that_does_not_run_is_replaced`.
 
-## The logon task has one name for all accounts of a PC
-- Went wrong: an install or uninstall from an administrator window could replace or remove the Receiver's logon task of another account.
-- Cause: a task name exists once per PC, and the installer took any task with its name for its own.
-- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107). The installer compares the task's account with its own by SID and stops before any change when they differ or the account cannot be read.
+## The Windows installer handles only the logon task of its own account
+- What it does now: `install.ps1` compares the account of the logon task with its own by SID, and stops before any change when they differ or the account cannot be read. An uninstall goes on when Windows hides the task from a normal window.
+- Why this way: a task name exists once per PC, and an account name can be the same for a local and a domain account.
+- Fix: [#107](https://github.com/s10ege/voice-for-terminal/issues/107).
 - Stops it: `Assert-OwnTask` in `install.ps1`; tests `test_the_logon_task_of_another_account_is_left_alone` and `test_a_real_logon_task_of_another_account_is_left_alone`.
 
 ## The Windows installer works the same from any folder

@@ -284,7 +284,8 @@ def interrupt(installer: Installer) -> str:
     installer.reached.unlink(missing_ok=True)
     result = installer.run(
         "$shell = [powershell]::Create(); "
-        f"$null = $shell.AddScript([IO.File]::ReadAllText({quote(installer.script)})); $run = $shell.BeginInvoke(); "
+        f"$null = $shell.AddScript({quote(f'Get-Content -Raw {quote(installer.script)} | Invoke-Expression')}); "
+        "$run = $shell.BeginInvoke(); "
         f"$until = (Get-Date).AddSeconds(40); while (-not $run.IsCompleted -and (Get-Date) -lt $until -and "
         f"-not (Test-Path {quote(installer.reached)})) {{ Start-Sleep -Milliseconds 100 }}; "
         "$shell.Stop(); $shell.Streams.Information | ForEach-Object { Write-Host $_.MessageData }"

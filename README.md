@@ -336,7 +336,7 @@ The command works the same from any folder. It installs the Receiver for your Wi
 
 **Administrator rights:** the install itself needs none, but both ways to connect need an administrator to approve something once: the firewall rules for Same Wi-Fi, or `tailscale serve` for Anywhere. Without that, your iPhone cannot reach this computer.
 
-**PCs with several accounts:** one account on the PC can have the Receiver. When its logon task belongs to another account, or Windows does not show whose it is, installing and uninstalling stop before anything is changed and say what to do. To move the Receiver to your account, first uninstall it from the other one.
+**PCs with several accounts:** one account on the PC can have the Receiver. When its logon task belongs to another account, or the installer cannot read whose it is, installing and uninstalling stop before anything is changed and say what to do. Only when Windows hides the task from a normal window does an uninstall go on: it removes the files of your own account and leaves that task alone. To move the Receiver to your account, first uninstall it from the other one.
 
 **Where pasting stops:** Windows does not let the Receiver press keys in a window that runs as administrator. The Transcript is on the clipboard, so paste it there by hand.
 
