@@ -14,6 +14,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#71](https://github.com/s10ege/voice-for-terminal/pull/71). One lock covers the copy and the keystroke on every platform.
 - Stops it: `_paste_lock` in `laptop/voice_for_terminal/paste.py`; tests `test_concurrent_wayland_pastes_are_serialized`, `test_macos_concurrent_dictations_do_not_interleave`, `test_overlapping_dictations_each_reach_the_wayland_paste_once`.
 
+## A Clip was pasted late, and again with Send Again
+- Went wrong: when a Transcript took longer than the iPhone waited, the app said "Cannot reach Receiver"; the Receiver still pasted later into whatever window was in front, and **Send Again** pasted a second time.
+- Cause: the work ran on after its client had left, a repeated request could not be told from a new one, and the app reported every failure after sending as a failure to connect.
+- Fix: [#108](https://github.com/s10ege/voice-for-terminal/issues/108). The app names each Clip, the Receiver keeps its result shared until every request using it finishes, and each paste backend checks the connection immediately before invoking the paste command or keystroke. Expiry is checked on lookup and by periodic cleanup; iOS cancellation before a progress callback is an uncertain outcome, not an unreachable Receiver.
+- Stops it: `RecentClips` and `_paste_once` in `laptop/voice_for_terminal/server.py`, `UploadProgress` in `ios/VoiceForTerminal/Core/DictationClient.swift`; tests in `laptop/tests/test_one_paste.py` and `ios/VoiceForTerminalTests/UploadProgressTests.swift`.
+
 ## A failed paste wrote the Transcript into the log
 - Went wrong: on Omarchy, a paste command that failed or timed out put the complete Transcript into the Receiver's log.
 - Cause: the Transcript is an argument of that command, and `str()` of Python's `CalledProcessError` and `TimeoutExpired` repeats the whole command; a traceback of the chained error does too.
@@ -84,6 +90,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#105](https://github.com/s10ege/voice-for-terminal/issues/105).
 - Stops it: `_LogHandler`, `_log_request` and `_shorten` in `laptop/voice_for_terminal/server.py`; tests `test_request_log_lines_hold_the_method_status_and_a_short_path`, `test_the_log_stays_small_while_the_receiver_runs`, `test_the_log_stays_small_when_launchd_opened_it`.
 
+## A Live Activity kept timing a Dictation after the app closed
+- Went wrong: the Lock Screen could keep showing Listening or Sending after the app stopped.
+- Cause: neither phase had a stale date and cleanup waited until the next Dictation.
+- Fix: [#109](https://github.com/s10ege/voice-for-terminal/issues/109). Take the list of leftover activities before scheduling cleanup so a Trigger that launches the app cannot lose its new activity. Give each running phase its own deadline.
+- Stops it: `LiveActivityManager.init` captures the list synchronously and `testStaleActivityReplacesOnlyRunningPhasesWithInterrupted` checks deadlines and the state used by both widget views.
+
 ## iOS async tests flaked on a cold Simulator
 - Went wrong: auto-stop unit tests failed on CI only when the Simulator started cold.
 - Cause: they waited 2 seconds for work on the main actor, which a cold start can stall for longer.
@@ -94,7 +106,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Went wrong: the setup UI tests sometimes failed on CI because the Tailscale share sheet did not open.
 - Cause: `isHittable` is true for a row with only 2 points on screen, so the tap landed on the home indicator; separately, the first share sheet on a cold Simulator took longer than the 5-second wait.
 - Fix: [#94](https://github.com/s10ege/voice-for-terminal/pull/94). The scroll helpers continue until the row is clear of the home indicator or navigation bar, and the share sheet gets 30 seconds to open.
-- Stops it: `scrollUntilVisible`, `scrollUpUntilVisible` and `checkTailscaleShare` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`.
+- Stops it: `scrollUntilVisible`, `scrollUpUntilVisible` and `checkTailscaleShare` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`. The caption can load after the sheet appears, so it also gets 30 seconds.
 
 ## iOS UI tests scrolled past a row
 - Went wrong: the Setup Guide UI test passed on some CI runs and failed on others because it could not find a row, such as the computer choice above the Tailscale steps.

@@ -25,15 +25,35 @@ Install /voice for terminal from TestFlight now, for early testing. The App Stor
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
 
+### The app still uses the previous computer
+- Changing the URL alone keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Wi-Fi address. Scan the new Receiver's pairing code to use **Same Wi-Fi** again.
+
 ### Dictation does not start while locked
+- Unlock your iPhone once after a restart. The app can then read your Pairing while locked.
+- Check **Dictation** in the app for the reason. A short message also appears on the Lock Screen when iOS allows it. If you have not paired yet, tap **Scan Pairing Code**.
+- Under **Device Permissions**, tap **Allow** for the microphone. If you denied access earlier, tap **Open Settings** and turn on **Microphone**. If a call or another app is using it, try again afterwards.
 - Open /voice for terminal once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.
 - See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Control Center control, or Action Button (iPhone 15 Pro and newer).
 
+### Dictation stopped or a second press did nothing
+- **No speech detected** appears on the Lock Screen and under **Last Dictation** after eight seconds without speech. The app discards the Clip.
+- **Interrupted, sent what was recorded** means a call, Siri, an alarm or the microphone cut the Dictation short. Check the Transcript before continuing.
+- **Stopped after 5 minutes, sent what was recorded** means that the Dictation reached the 5-minute limit. Anything you said after that was not recorded. Start a new Dictation for the rest.
+- **Interrupted** without a timer can mean that the app closed while listening or sending. Open it to clear the old activity. Check the computer and **Unsent Clips** before trying again.
+- **Still sending the last Clip** also applies during **Send Again**. Wait for it to finish, then press again. No new Dictation is queued.
+
 ### Upload failed or timed out
-- /voice for terminal never auto-resends a failed recording so text is not pasted twice.
+- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes, or until the last Unsent Clip is sent or discarded. iOS controls whether the alert lights the screen or makes a sound. Check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
+- **"Not sent"** means that the Receiver did not take the recording. If the message says **Pair again in the app**, scan a new pairing code from your computer first, then tap **Send Again**. If it says **The Clip is too large**, make a shorter Dictation.
+- **"No Transcript made"** means that the Receiver got the recording but could not turn it into text. Tap **Send Again**.
+- **"No answer in time"** means that the whole recording was sent but the answer did not come in time, or iOS cancelled the upload before reporting how much was sent. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: if the Receiver has the finished text, it pastes it at once, into the window that is in front at that moment.
+- **Send Again** does not paste the same recording twice. That needs a Receiver that is up to date (run the install command again to update it) and was not restarted in between. One exception: if a paste tool pastes but then reports an error or takes longer than 5 seconds, the Receiver counts that as not pasted, and **Send Again** pastes the text a second time. When the app says "Not pasted", look at the screen of your computer before you tap **Send Again**.
+- **"Not pasted"** means that the Receiver has the text but could not paste it; see [The Transcript arrives but nothing is pasted](#the-transcript-arrives-but-nothing-is-pasted). **Send Again** tries the paste again.
+- **"No words recognised"** means that the Receiver heard no speech in the recording. Nothing was pasted.
+- /voice for terminal never sends a recording again by itself.
 - Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs. Starting a new dictation never replaces an earlier unsent recording.
-- Once your receiver is reachable again, open /voice for terminal and tap **Send Again** (or **Discard Clip**) on each recording under **Unsent Clips**.
+- Once your receiver is reachable again, open /voice for terminal, click into the window you want on your computer, and tap **Send Again** (or **Discard Clip**) on each recording under **Unsent Clips**.
 
 ## The Receiver on Your Computer
 
@@ -67,7 +87,7 @@ Only one account on a PC can have the Receiver, so the installer changed nothing
 
 ### The Transcript arrives but nothing is pasted
 
-The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
+The app says "Not pasted", shows the text and keeps the recording under **Unsent Clips**. If you paste the text by hand, tap **Discard Clip** or leave it; it is deleted after an hour. The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.

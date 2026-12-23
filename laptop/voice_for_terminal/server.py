@@ -16,10 +16,11 @@ import ssl
 import sys
 import threading
 import time
-from typing import Callable, Protocol
+from typing import Protocol
 
 from tornado.http1connection import HTTP1ServerConnection
 from tornado.httpserver import HTTPServer
+from tornado.ioloop import PeriodicCallback
 from tornado.iostream import IOStream
 from tornado.netutil import bind_sockets
 from tornado.web import Application, RequestHandler, stream_request_body
@@ -29,7 +30,7 @@ from voice_for_terminal.discovery import LanAdvertiser
 from voice_for_terminal.engine import load_transcriber
 from voice_for_terminal.hotkey import register_start_dictation
 from voice_for_terminal.macos import MacMainLoop
-from voice_for_terminal.paste import PasteError, paste_text, sanitize_for_paste
+from voice_for_terminal.paste import PasteError, Paster, paste_text, sanitize_for_paste
 from voice_for_terminal.tls import TlsIdentity, ensure_identity, server_ssl_context
 from voice_for_terminal.transcribe import AudioDecodeError, AudioTooLongError, TranscriptionError
 from voice_for_terminal.win32 import WinHotkeys
@@ -50,6 +51,10 @@ MAX_CONNECTIONS_PER_ADDRESS = 16
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
+CLIP_HEADER = "X-Voice-For-Terminal-Clip"
+CLIP_ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
+RECENT_CLIP_LIFETIME = 60 * 60.0
+MAX_RECENT_CLIPS = 1000
 
 
 class Transcriber(Protocol):
@@ -134,6 +139,68 @@ class _CappedHTTPServer(HTTPServer):
         super().on_close(server_conn)
 
 
+class _Clip:
+    """The answer to one Clip, shared by every request that brings this Clip."""
+
+    def __init__(self) -> None:
+        self.answer: Future[tuple[int, dict[str, str]]] = Future()
+        self.pasted = False
+        self.users = 0
+        self.forget_at: float | None = None
+
+
+class RecentClips:
+    """Transcripts by Clip id, so that a Clip sent again is not transcribed or pasted twice. Never on disk."""
+
+    def __init__(self) -> None:
+        # Held from the check that the phone still waits until the Clip is marked as pasted.
+        self.paste_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._clips: dict[str, _Clip] = {}
+
+    def find(self, clip_id: str | None) -> tuple[_Clip, bool]:
+        """Return the Clip, and whether it is new, so that this request has to make its Transcript."""
+        with self._lock:
+            self._prune()
+            if clip_id in self._clips:
+                clip = self._clips[clip_id]
+                clip.users += 1
+                return clip, False
+            clip = _Clip()
+            clip.users = 1
+            if clip_id is not None:
+                self._clips[clip_id] = clip
+            return clip, True
+
+    def release(self, clip_id: str | None) -> None:
+        """Remember a Clip whose Transcript is ready for RECENT_CLIP_LIFETIME, or forget it now."""
+        if clip_id is None:
+            return
+        with self._lock:
+            clip = self._clips[clip_id]
+            clip.users -= 1
+            if clip.users:
+                return
+            clip = self._clips.pop(clip_id)
+            if clip.answer.exception() is None and clip.answer.result()[1].get("text"):
+                clip.forget_at = time.monotonic() + RECENT_CLIP_LIFETIME
+                self._clips[clip_id] = clip
+            self._prune()
+
+    def forget_old(self) -> None:
+        with self._lock:
+            self._prune()
+
+    def _prune(self) -> None:
+        now = time.monotonic()
+        for key, clip in list(self._clips.items()):
+            if not clip.users and clip.forget_at is not None and clip.forget_at <= now:
+                del self._clips[key]
+        ready = [key for key, clip in self._clips.items() if not clip.users]
+        for key in ready[:-MAX_RECENT_CLIPS]:
+            del self._clips[key]
+
+
 class VoiceForTerminalServer:
     """Receiver state and lifecycle; Tornado owns connections and HTTP."""
 
@@ -144,7 +211,7 @@ class VoiceForTerminalServer:
         token: str,
         transcriber: Transcriber,
         paste_enabled: bool = True,
-        paster: Callable[[str], str] = paste_text,
+        paster: Paster = paste_text,
         max_body_bytes: int = MAX_BODY_BYTES,
         ssl_context: ssl.SSLContext | None = None,
         word_lists: WordLists | None = None,
@@ -152,6 +219,7 @@ class VoiceForTerminalServer:
         request_header_timeout: float = REQUEST_HEADER_TIMEOUT,
         body_idle_timeout: float | None = None,
         connection_timeout: float = CONNECTION_TIMEOUT,
+        recent_clips: RecentClips | None = None,
     ) -> None:
         self.token = token
         self.word_lists = word_lists
@@ -164,6 +232,7 @@ class VoiceForTerminalServer:
         self.request_header_timeout = request_header_timeout
         self.body_idle_timeout = LAN_IDLE_TIMEOUT if body_idle_timeout is None else body_idle_timeout
         self.connection_timeout = connection_timeout
+        self.recent_clips = RecentClips() if recent_clips is None else recent_clips
         self._deadlines: dict[IOStream, asyncio.TimerHandle] = {}
         # Tornado avoids SO_REUSEADDR on Windows, where it permits two owners of a port.
         self._sockets = bind_sockets(server_address[1], server_address[0], family=socket.AF_INET)
@@ -191,9 +260,12 @@ class VoiceForTerminalServer:
                 max_body_size=sys.maxsize, body_timeout=None, chunk_size=65536,
             )
             server.add_sockets(self._sockets)
+            cleanup = PeriodicCallback(self.recent_clips.forget_old, min(60.0, RECENT_CLIP_LIFETIME) * 1000)
+            cleanup.start()
             try:
                 await self._stop.wait()
             finally:
+                cleanup.stop()
                 server.stop()
                 await server.close_all_connections()
 
@@ -238,12 +310,14 @@ class VoiceForTerminalHandler(RequestHandler):
         self._idle_timer: asyncio.TimerHandle | None = None
         self._rejection: tuple[int, str] | None = None
         self._language: str | None = None
+        self._clip_id: str | None = None
 
     def prepare(self) -> None:
         headers = self.request.headers
         if self.request.method == "POST":
             scheme, _, supplied = headers.get("Authorization", "").partition(" ")
             languages = headers.get_list(LANGUAGE_HEADER)
+            clip_ids = [value.strip(" \t") for value in headers.get_list(CLIP_HEADER)]
             lengths = headers.get_list("Content-Length")
             length = lengths[0] if lengths else None
             try:
@@ -260,6 +334,10 @@ class VoiceForTerminalHandler(RequestHandler):
                 self._rejection = (400, f"multiple {LANGUAGE_HEADER} headers")
             elif languages and languages[0].strip(" \t") not in LANGUAGE_HEADER_VALUES:
                 self._rejection = (400, f"unsupported {LANGUAGE_HEADER} value")
+            elif len(clip_ids) > 1:
+                self._rejection = (400, f"multiple {CLIP_HEADER} headers")
+            elif clip_ids and not CLIP_ID.fullmatch(clip_ids[0]):
+                self._rejection = (400, f"unsupported {CLIP_HEADER} value")
             elif length is None:
                 self._rejection = (400, "missing Content-Length header")
             elif size <= 0:
@@ -268,6 +346,8 @@ class VoiceForTerminalHandler(RequestHandler):
                 self._rejection = (413, "body exceeds 25 MB limit")
             if languages:
                 self._language = languages[0].strip(" \t")
+            if clip_ids:
+                self._clip_id = clip_ids[0]
             if self._rejection is None:
                 # From here the idle timer watches the upload, and the Transcript may take minutes.
                 self.receiver.cancel_deadline(self.request.connection.stream)
@@ -314,12 +394,13 @@ class VoiceForTerminalHandler(RequestHandler):
             stream = self.request.connection.stream
             self.finish({"error": error}).add_done_callback(lambda _: stream.close())
             return
-        future: Future[tuple[int, dict[str, str]]] = Future()
+        stream = self.request.connection.stream
+        future: Future[tuple[int, dict[str, object]]] = Future()
         future.set_running_or_notify_cancel()
 
         def run() -> None:
             try:
-                future.set_result(self._dictate())
+                future.set_result(self._dictate(stream))
             except BaseException as exc:
                 future.set_exception(exc)
 
@@ -327,13 +408,52 @@ class VoiceForTerminalHandler(RequestHandler):
         try:
             status, payload = await asyncio.wrap_future(future)
         finally:
-            stream = self.request.connection.stream
             if not stream.closed():
                 self.receiver.start_deadline(stream)
         self.set_status(status)
         self.write(payload)
 
-    def _dictate(self) -> tuple[int, dict[str, str]]:
+    def _dictate(self, stream: IOStream) -> tuple[int, dict[str, object]]:
+        recent_clips = self.receiver.recent_clips
+        clip, is_new = recent_clips.find(self._clip_id)
+        try:
+            if is_new:
+                try:
+                    clip.answer.set_result(self._transcribe())
+                except BaseException as exc:
+                    clip.answer.set_exception(exc)
+            else:
+                self._body.clear()  # This request may wait for minutes and does not need its audio.
+            return self._paste_once(clip, stream)
+        finally:
+            recent_clips.release(self._clip_id)
+
+    def _paste_once(self, clip: _Clip, stream: IOStream) -> tuple[int, dict[str, object]]:
+        """Wait for the Transcript and paste it, unless that was done already or this phone has left."""
+        server = self.receiver
+        status, transcript = clip.answer.result()
+        if status != 200 or not server.paste_enabled:
+            return status, dict(transcript)
+        text = transcript["text"]
+
+        def before_paste() -> None:
+            if stream.closed() or server._stop.is_set():
+                raise PasteError("the phone closed the connection or the Receiver stopped")
+
+        with server.recent_clips.paste_lock:
+            if text and not clip.pasted and not server._stop.is_set():
+                if stream.closed():
+                    logger.info("Not pasted: the phone closed the connection")
+                else:
+                    try:
+                        backend = server.paster(text, before_paste=before_paste)
+                        clip.pasted = True
+                        logger.info("Pasted transcript via %s backend", backend)
+                    except PasteError as exc:
+                        logger.error("Paste failed (still returning transcript): %s", exc)
+            return status, {"text": text, "pasted": clip.pasted}
+
+    def _transcribe(self) -> tuple[int, dict[str, str]]:
         server = self.receiver
         started = time.perf_counter()
         try:
@@ -356,12 +476,6 @@ class VoiceForTerminalHandler(RequestHandler):
         if server.word_lists is not None:
             text = server.word_lists.expand(text)
         logger.info("Dictate completed in %.0f ms (%d chars)", elapsed_ms, len(text))
-        if server.paste_enabled and text and not server._stop.is_set():
-            try:
-                backend = server.paster(text)
-                logger.info("Pasted transcript via %s backend", backend)
-            except PasteError as exc:
-                logger.error("Paste failed (still returning transcript): %s", exc)
         return 200, {"text": text}
 
 
@@ -369,7 +483,7 @@ def create_server(
     config: Config,
     *,
     transcriber: Transcriber | None = None,
-    paster: Callable[[str], str] = paste_text,
+    paster: Paster = paste_text,
     word_lists: WordLists | None = None,
 ) -> VoiceForTerminalServer:
     """Create a configured VoiceForTerminalServer ready to serve requests."""
@@ -392,8 +506,9 @@ def create_lan_server(
     identity: TlsIdentity,
     *,
     transcriber: Transcriber,
-    paster: Callable[[str], str] = paste_text,
+    paster: Paster = paste_text,
     word_lists: WordLists | None = None,
+    recent_clips: RecentClips | None = None,
 ) -> VoiceForTerminalServer:
     """Create the HTTPS receiver that phones on the same network connect to."""
     return VoiceForTerminalServer(
@@ -404,6 +519,7 @@ def create_lan_server(
         paster=paster,
         ssl_context=server_ssl_context(identity),
         word_lists=word_lists,
+        recent_clips=recent_clips,
     )
 
 
@@ -458,7 +574,8 @@ def main(argv: list[str] | None = None) -> int:
         server = create_server(config, word_lists=word_lists)
         identity = ensure_identity(config.tls_dir)
         lan_server = create_lan_server(
-            config, identity, transcriber=server.transcriber, paster=server.paster, word_lists=word_lists
+            config, identity, transcriber=server.transcriber, paster=server.paster, word_lists=word_lists,
+            recent_clips=server.recent_clips,
         )
     except (ConfigError, TranscriptionError) as exc:
         logger.error("Startup failed: %s", exc)

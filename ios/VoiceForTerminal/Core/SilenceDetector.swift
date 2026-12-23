@@ -6,6 +6,7 @@ struct SilenceDetector: Sendable {
         case silenceAfterSpeech
         case noSpeechTimeout
         case maxDurationReached
+        case interrupted
     }
 
     enum Decision: Equatable, Sendable {

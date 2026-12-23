@@ -13,7 +13,46 @@ struct URLSessionTransport: HTTPTransport {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await session.data(for: request)
+        let progress = UploadProgress()
+        do {
+            return try await session.data(for: request, delegate: progress)
+        } catch {
+            throw progress.explain(error, sending: request.httpBody)
+        }
+    }
+}
+
+/// How much of a Clip was sent. A URLError does not say, but only a Clip that was sent completely can
+/// have been pasted.
+final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent: Int64 = 0
+    private var total: Int64 = 0
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        lock.withLock {
+            sent = totalBytesSent
+            total = totalBytesExpectedToSend
+        }
+    }
+
+    func explain(_ error: Error, sending body: Data?) -> Error {
+        lock.withLock {
+            if body != nil, sent == 0,
+               (error as? URLError)?.code == .cancelled || error is CancellationError {
+                return DictationClientError.noAnswer
+            }
+            // iOS reports progress late, but a connection can only be lost after it was made.
+            let wasReached = sent > 0 || (error as? URLError)?.code == .networkConnectionLost
+            guard body != nil, wasReached else { return error }
+            return sent == 0 || sent < total ? DictationClientError.uploadInterrupted : DictationClientError.noAnswer
+        }
     }
 }
 
@@ -28,6 +67,10 @@ enum DictationClientError: Error, Equatable, LocalizedError {
     case serverError(statusCode: Int)
     case invalidResponse
     case networkError(String)
+    case uploadInterrupted
+    case noAnswer
+    case noWordsRecognised
+    case notPasted(text: String)
     case certificateMismatch
     case localNetworkUnreachable(tailscalePaired: Bool)
 
@@ -54,6 +97,14 @@ enum DictationClientError: Error, Equatable, LocalizedError {
             return "Unexpected response from Receiver."
         case .networkError(let detail):
             return "Cannot reach Receiver: \(detail)"
+        case .uploadInterrupted:
+            return "Connection lost while sending. The Clip did not fully reach your Receiver."
+        case .noAnswer:
+            return "No answer in time. The text may already be on your computer. Send Again does not paste it twice if your Receiver is up to date."
+        case .noWordsRecognised:
+            return "No words recognised, nothing pasted."
+        case .notPasted(let text):
+            return "Not pasted: \(text)"
         case .certificateMismatch:
             return "The device answering on this Wi-Fi is not the Receiver you paired with. Scan a new pairing code from your computer."
         case .localNetworkUnreachable(let tailscalePaired):
@@ -61,6 +112,27 @@ enum DictationClientError: Error, Equatable, LocalizedError {
                 return "Can't reach your Receiver on Wi-Fi or over Tailscale. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other, that the computer is awake, and that Tailscale is connected on both."
             }
             return "Can't reach your Receiver. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other (guest and public networks often block this), that the computer is awake, and that Local Network access is on for /voice for terminal in iOS Settings."
+        }
+    }
+
+    /// Never put a Transcript or a system error in a Lock Screen alert.
+    static func liveActivityMessage(for error: Error, kept: Bool) -> String {
+        let retry = kept ? " Open the app to send again." : ""
+        switch error {
+        case DictationClientError.unauthorized, DictationClientError.certificateMismatch:
+            return "Not sent. Pair again in the app" + (kept ? ", then send again." : ".")
+        case DictationClientError.recordingTooLarge:
+            return "Not sent. The Clip is too large."
+        case DictationClientError.transcriptionFailed:
+            return "No Transcript made." + retry
+        case DictationClientError.notPasted:
+            return "Not pasted." + retry
+        case DictationClientError.noWordsRecognised:
+            return "No words recognised. Try a new Dictation."
+        case DictationClientError.noAnswer:
+            return "No answer in time. Check your computer" + (kept ? " before you send again." : ".")
+        default:
+            return "Not sent." + retry
         }
     }
 
@@ -81,6 +153,7 @@ struct DictationClient: Sendable {
     static let maxDictateTimeout: TimeInterval = 600
     static let dictateTimeoutPerAudioSecond: TimeInterval = 2.0
     static let languageHeaderField = "X-Voice-For-Terminal-Language"
+    static let clipIDHeaderField = "X-Voice-For-Terminal-Clip"
     private static let fallbackEstimatedBytesPerSecond: Double = 4_000.0
 
     private struct HealthResponse: Decodable {
@@ -89,6 +162,8 @@ struct DictationClient: Sendable {
 
     private struct DictationResponse: Decodable {
         let text: String
+        /// Missing from an older Receiver, and from one that has pasting switched off.
+        let pasted: Bool?
     }
 
     /// How long the same-Wi-Fi receiver gets to answer before the Tailscale address is tried instead.
@@ -166,6 +241,7 @@ struct DictationClient: Sendable {
         token: String,
         audioData: Data,
         language: DictationLanguage = .auto,
+        clipID: String? = nil,
         timeoutInterval: TimeInterval = defaultDictateTimeout
     ) throws -> URLRequest {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -185,6 +261,9 @@ struct DictationClient: Sendable {
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
         if let languageCode = language.headerValue {
             request.setValue(languageCode, forHTTPHeaderField: Self.languageHeaderField)
+        }
+        if let clipID {
+            request.setValue(clipID, forHTTPHeaderField: Self.clipIDHeaderField)
         }
         request.httpBody = audioData
         request.timeoutInterval = timeoutInterval
@@ -211,6 +290,12 @@ struct DictationClient: Sendable {
         case 200:
             guard let decoded = try? JSONDecoder().decode(DictationResponse.self, from: data) else {
                 throw DictationClientError.invalidResponse
+            }
+            guard !decoded.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw DictationClientError.noWordsRecognised
+            }
+            guard decoded.pasted != false else {
+                throw DictationClientError.notPasted(text: decoded.text)
             }
             return decoded.text
         case 401:
@@ -242,6 +327,7 @@ struct DictationClient: Sendable {
         endpoints: ReceiverEndpoints,
         token: String,
         language: DictationLanguage = .auto,
+        clipID: String? = nil,
         audioDuration: TimeInterval? = nil
     ) async throws -> String {
         try await perform(on: endpoints, probeBeforeUpload: true) { route in
@@ -251,13 +337,15 @@ struct DictationClient: Sendable {
                 transport: route.transport,
                 token: token,
                 language: language,
+                clipID: clipID,
                 audioDuration: audioDuration
             )
         }
     }
 
-    /// Uploads the recording at `fileURL` once.
-    /// Deletes the file on success; keeps the file on disk if upload fails.
+    /// Uploads the recording at `fileURL` once. Its file name is unique, so it tells the receiver when the
+    /// same Clip comes again.
+    /// Deletes the file on success; keeps the file on disk if upload fails or nothing was pasted.
     func uploadRecording(
         at fileURL: URL,
         endpoints: ReceiverEndpoints,
@@ -279,6 +367,7 @@ struct DictationClient: Sendable {
             endpoints: endpoints,
             token: token,
             language: language,
+            clipID: fileURL.lastPathComponent,
             audioDuration: measuredDuration
         )
         try? fileManager.removeItem(at: fileURL)
@@ -368,6 +457,7 @@ struct DictationClient: Sendable {
         transport: HTTPTransport,
         token: String,
         language: DictationLanguage,
+        clipID: String?,
         audioDuration: TimeInterval?
     ) async throws -> String {
         let timeout = resolvedDictateTimeout(audioDuration: audioDuration, fileSize: data.count)
@@ -376,6 +466,7 @@ struct DictationClient: Sendable {
             token: token,
             audioData: data,
             language: language,
+            clipID: clipID,
             timeoutInterval: timeout
         )
         let (responseData, response) = try await send(request, using: transport)
@@ -387,6 +478,8 @@ struct DictationClient: Sendable {
             return try await transport.data(for: request)
         } catch CertificatePinningError.mismatch {
             throw DictationClientError.certificateMismatch
+        } catch let error as DictationClientError {
+            throw error
         } catch {
             throw DictationClientError.networkError(error.localizedDescription)
         }
