@@ -57,7 +57,8 @@ On your computer:
 - **macOS, Accessibility:** needed to press `Cmd+V` for you and to read the focused window's title. The permission belongs to the Receiver's own private Python.
 - **macOS, incoming connections:** needed so your iPhone can reach the Receiver.
 - **Windows, one administrator approval (optional):** adds two firewall rules for the Receiver's own program, only on Private networks and only for devices on your local network. The Receiver itself runs without administrator rights.
-- **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges, or to let Tailscale serve the Receiver.
+- **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges.
+- **Linux, `sudo` for Tailscale (optional):** if Tailscale is signed in but needs operator permission to serve the Receiver, the installer says so and runs `sudo tailscale set --operator` for your account without a separate question. `sudo` may ask for your password.
 
 ## Third-Party Services & Tracking
 
