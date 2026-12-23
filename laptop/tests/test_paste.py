@@ -163,7 +163,8 @@ def test_without_wtype_the_text_is_copied_and_the_paste_still_counts_as_failed()
 
 @pytest.mark.parametrize(("offered", "is_pasted"), [
     ('wl_registry@2.global(44, "zwp_primary_selection_device_manager_v1", 1)', True),
-    ('wl_registry@2.global(25, "zwlr_data_control_manager_v1", 2)', False),
+    ('wl_registry@2.global(25, "zwlr_data_control_manager_v1", 2)\n'
+     "zwlr_data_control_device_v1@5.primary_selection(zwlr_data_control_offer_v1@4278190081)", False),
     ("Failed to connect to a Wayland server", True),
 ])
 def test_without_a_primary_selection_the_text_is_copied_and_no_key_is_pressed(offered: str, is_pasted: bool) -> None:
@@ -289,7 +290,7 @@ class FakeWaylandRunner:
                 self.clipboard = kwargs["input"].decode("utf-8")  # type: ignore[union-attr]
         elif tool == "wtype":
             self.pasted.append(self.clipboard or "")
-        else:
+        elif tool == OMARCHY_PASTE_CMD:
             with self._guard:
                 self.in_flight += 1
                 self.max_in_flight = max(self.max_in_flight, self.in_flight)

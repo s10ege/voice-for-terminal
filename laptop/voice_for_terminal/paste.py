@@ -147,7 +147,7 @@ def _primary_selection_is_off(wl_paste_bin: str | None, run: Callable[..., objec
     except (OSError, subprocess.SubprocessError):
         return False
     offered = getattr(listed, "stderr", None) or b""
-    return b"wl_registry" in offered and b"primary_selection" not in offered
+    return b"wl_registry" in offered and b"primary_selection_device_manager" not in offered
 
 
 def _paste_cleaned(
