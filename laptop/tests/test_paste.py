@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import subprocess
 import threading
 import time
+import traceback
 from typing import Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,7 +19,7 @@ from voice_for_terminal.paste import (
     sanitize_for_paste,
     select_paste_backend,
 )
-from voice_for_terminal.win32 import Foreground
+from voice_for_terminal.win32 import Foreground, Win32Error
 
 
 def test_sanitize_removes_newlines_and_preserves_turkish_utf8() -> None:
@@ -119,6 +122,73 @@ def test_paste_wraps_subprocess_failure() -> None:
     bins = {OMARCHY_PASTE_CMD: "/usr/bin/omarchy-clipboard-paste-text"}
     with pytest.raises(PasteError, match="omarchy universal paste failed"):
         paste_text("hello", which=bins.get, run=failing_run, platform="linux")
+
+
+TRANSCRIPT = "gizli dünya passphrase"
+
+
+def _assert_hides_the_transcript(error: PasteError) -> None:
+    # The printed traceback includes the chained errors, as logger.exception would log them.
+    printed = str(error) + "".join(traceback.format_exception(error))
+    for word in TRANSCRIPT.split():
+        assert word not in printed
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (lambda cmd: subprocess.CalledProcessError(3, cmd, output=TRANSCRIPT, stderr=TRANSCRIPT), "exit code 3"),
+        (lambda cmd: subprocess.TimeoutExpired(cmd, 5.0), "no answer within 5 seconds"),
+        (lambda cmd: FileNotFoundError(errno.ENOENT, "No such file or directory", cmd[0]), "No such file or directory"),
+    ],
+    ids=["failed", "timed-out", "missing"],
+)
+@pytest.mark.parametrize(
+    ("platform", "tool"),
+    [("linux", OMARCHY_PASTE_CMD), ("linux", "wl-copy"), ("linux", "wtype"), ("darwin", "pbcopy")],
+)
+def test_failed_paste_command_names_tool_and_reason_but_not_the_transcript(
+    platform: str, tool: str, failure: Callable[[list[str]], Exception], reason: str
+) -> None:
+    def failing_run(cmd: list[str], **_kwargs: object) -> None:
+        if cmd[0].endswith(f"/{tool}"):
+            # Every tool fails as if it got the Transcript as an argument, so none can start leaking it.
+            raise failure(cmd if TRANSCRIPT in cmd else [*cmd, TRANSCRIPT])
+
+    with pytest.raises(PasteError) as error:
+        paste_text(
+            TRANSCRIPT,
+            which=lambda name: None if name == OMARCHY_PASTE_CMD and name != tool else f"/fake/{name}",
+            run=failing_run,
+            sleep=lambda _: None,
+            platform=platform,
+            keyboard=Mock(),
+        )
+
+    assert f"{tool}: {reason}" in str(error.value)
+    _assert_hides_the_transcript(error.value)
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (Win32Error("opening the clipboard failed (Windows error 5)"), "opening the clipboard failed (Windows error 5)"),
+        (PermissionError(errno.EACCES, "Access is denied"), "Access is denied"),
+    ],
+)
+@pytest.mark.parametrize("step", ["set_clipboard_text", "send_chord"])
+def test_failed_windows_paste_names_the_reason_but_not_the_transcript(step: str, failure: OSError, reason: str) -> None:
+    desktop = Mock()
+    desktop.foreground.return_value = Foreground("")
+    # A chained error that holds the Transcript must not be printed either.
+    failure.__cause__ = ValueError(TRANSCRIPT)
+    getattr(desktop, step).side_effect = failure
+
+    with pytest.raises(PasteError) as error:
+        paste_text(TRANSCRIPT, sleep=lambda _: None, platform="win32", desktop=desktop)
+
+    assert str(error.value) == f"Windows paste failed: {reason}"
+    _assert_hides_the_transcript(error.value)
 
 
 class FakeWaylandRunner:
