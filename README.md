@@ -24,6 +24,8 @@ _iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip
 
 One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Next: Pair with Your Receiver**, then **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. If you skipped the setup flow, **Scan Pairing Code** is on the app's main screen. See [iPhone Setup](#iphone-setup) for the app itself.
 
+**To show the Pairing QR code again**, type `voice-qr` in a new terminal on your computer, on any of the three systems. Phones that are already paired keep working. If the command is not found, run the install command again, which adds it and offers to put it on your PATH.
+
 For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Action Button and the Lock Screen control need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
 
 | Your computer | Install steps | Speech runs on | First download |
@@ -265,6 +267,7 @@ The installer:
 - On macOS 15 and newer, explains the question whether `python3` or `python3.12` may find devices on your local network: choose **Allow**, because without it your iPhone cannot find the Mac over **Same Wi-Fi**. If you chose **Don't Allow**, see [Support](docs/support.md#connection-test-fails-test-connection).
 - Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python and your earlier choice still applies. If an upgrade has to change the Python, macOS needs your permission once more: the installer names the old and the new entry, and you switch the old one off and the new one on.
 - Offers a shortcut that sends a 'speak now' notification to your iPhone (up to five choices plus Skip, `Cmd+Ctrl+V` by default) and saves it as `start_dictation_shortcut` in `config.toml`; re-running keeps your choice, and a run with no terminal available uses the default (the `curl | bash` command above still asks you in Terminal). The Receiver registers it globally and pressing it sends the 'speak now' notification, so it needs `ntfy_topic_url` (the Receiver log says so when it is empty).
+- Puts the command `voice-qr`, which shows the Pairing QR code again, into `~/.local/bin`. If that folder is not on your PATH, the installer asks first and then adds one marked line to your shell's start file. After a no, or with no terminal, it prints the line to run instead.
 - Runs the speed check to show the expected seconds per Dictation, sets up **Anywhere (needs Tailscale)** with Tailscale Serve if Tailscale is installed and signed in (**MagicDNS** and **HTTPS Certificates** must be on in the [Tailscale admin console](https://login.tailscale.com/admin/dns)), and shows the Pairing QR code. If Tailscale needs operator permission for this, the installer explains it and asks first: after a **yes** it runs `sudo tailscale set --operator` for your account (`sudo` may ask for your password), which may then manage Tailscale on this computer without `sudo`. Enter means no, and so does a run with no terminal: the installer then prints the command and goes on, and Pairing covers your Wi-Fi only. If Tailscale prints a link to turn on Serve, open it: after two minutes the installer goes on, and Pairing covers your Wi-Fi only. To take the permission back, run `sudo tailscale set --operator=""`.
 
 **Anywhere (needs Tailscale):** to add it later, install Tailscale on the Mac and the iPhone, sign in to the same account, turn on **MagicDNS** and **HTTPS Certificates**, run the install command again and scan the new Pairing QR code.
@@ -290,7 +293,7 @@ curl http://127.0.0.1:8765/health
 tail -n 50 ~/Library/Logs/voice-for-terminal/receiver.log
 
 # Show the Pairing QR code again (add --show-token to also print the bearer token)
-~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair
+voice-qr
 ```
 
 ### Uninstall on macOS
@@ -303,7 +306,7 @@ bash ~/.local/share/voice-for-terminal/install.sh --uninstall
 bash ~/.local/share/voice-for-terminal/install.sh --uninstall --purge
 ```
 
-Both also remove the LaunchAgent. [Uninstall](#uninstall) lists what each one keeps, and how to purge after a plain uninstall. macOS keeps the Accessibility and Firewall entries; remove them in System Settings if you want them gone.
+Both also remove the LaunchAgent and the `voice-qr` command with its PATH line. [Uninstall](#uninstall) lists what each one keeps, and how to purge after a plain uninstall. macOS keeps the Accessibility and Firewall entries; remove them in System Settings if you want them gone.
 
 ### Pasting on macOS
 
@@ -348,6 +351,8 @@ The command works the same from any folder. It installs the Receiver for your Wi
 
 **PCs with several accounts:** one account on the PC can have the Receiver. When its logon task belongs to another account, or the installer cannot read whose it is, including when Windows hides the task from a normal window, installing and uninstalling stop before anything is changed and say what to do. To move the Receiver to your account, first uninstall it from the other one.
 
+**The command `voice-qr`:** it shows the Pairing QR code again, in PowerShell and in cmd. The installer asks before it adds the command's folder to the PATH of your account. After a no, or when there is no one to ask, it prints the line to run instead.
+
 **Where pasting stops:** Windows does not let the Receiver press keys in a window that runs as administrator. The Transcript is on the clipboard, so paste it there by hand. In the classic console window, which Windows 10 uses by default, WSL and some other programs read the paste keys themselves, and the Receiver then does not press them: right-click in the window to paste, or use Windows Terminal. In both cases the app says "Not pasted".
 
 ### Receiver Commands on Windows
@@ -368,7 +373,7 @@ irm http://127.0.0.1:8765/health
 Get-Content -Tail 50 "$env:LOCALAPPDATA\voice-for-terminal\logs\receiver.log"
 
 # Show the Pairing QR code again (add --show-token to also print the bearer token)
-& "$env:LOCALAPPDATA\voice-for-terminal\app\venv\Scripts\voice-for-terminal-pair.exe"
+voice-qr
 ```
 
 ### Uninstall on Windows
@@ -383,7 +388,7 @@ Get-Content -Tail 50 "$env:LOCALAPPDATA\voice-for-terminal\logs\receiver.log"
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.ps1))) -Uninstall -Purge
 ```
 
-- `-Uninstall` removes the Receiver, its logon task and its private Python. It keeps your Pairing settings and word list, so a reinstall needs no new Pairing. It also keeps the speech models, the logs and the firewall rules.
+- `-Uninstall` removes the Receiver, its logon task, its private Python and the `voice-qr` command with its PATH entry. It keeps your Pairing settings and word list, so a reinstall needs no new Pairing. It also keeps the speech models, the logs and the firewall rules.
 - `-Uninstall -Purge` also removes all of those, including your global word list with its snippets (`dictionary.txt`; copy it elsewhere first if you want to keep it). Windows asks for administrator approval once if there are firewall rules to remove.
 
 Neither touches your GPU driver, other Python installs or shared caches.
@@ -395,7 +400,7 @@ Both also remove the Receiver's Tailscale route, but only when the background co
 | What | Where |
 | --- | --- |
 | Config, bearer token and certificate | `%USERPROFILE%\.config\voice-for-terminal` |
-| Private Python and packages | `%LOCALAPPDATA%\voice-for-terminal\app` |
+| Private Python, packages and the `voice-qr` command | `%LOCALAPPDATA%\voice-for-terminal\app` |
 | Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` (or your own `HF_HOME`, which is never removed) |
 | Log | `%LOCALAPPDATA%\voice-for-terminal\logs\receiver.log`, and one older part in `receiver.log.1`; about 5 MB each at most |
 | Logon task | `voice-for-terminal` in Task Scheduler |
@@ -417,6 +422,7 @@ The installer automates the manual steps below:
 - Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token if no config exists yet, keeping your existing settings.
 - Creates the laptop's own TLS certificate once (EC P-256, valid 10 years) in `~/.config/voice-for-terminal/tls/`. The key is `chmod 600` in a `chmod 700` directory. Re-running the installer reuses the certificate, so already paired phones keep working.
 - Saves a Start-Dictation shortcut once as `start_dictation_shortcut` in `config.toml` and, in an Omarchy or Hyprland session, offers to add a managed keybind; see [Optional Laptop Nudge Trigger](#5-optional-laptop-nudge-trigger-ntfy-chime).
+- Puts the command `voice-qr`, which shows the Pairing QR code again, into `~/.local/bin`. If that folder is not on your PATH, the installer asks first and then adds one marked line to your shell's start file. After a no, or with no terminal, it prints the line to run instead.
 - Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits until that service itself is running and `/health` answers. If the service stops or crashes, or a stale Receiver still holds the port, the installer exits with an error instead of reporting ready.
 - If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never changes firewall rules without asking. When it cannot ask (no terminal), or with `firewalld`, it prints the exact commands for you to run instead. It does not detect other firewalls; see [Firewall](docs/support.md#firewall).
 - Runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, then runs `voice-for-terminal-pair` to show the Pairing QR code in the terminal.
@@ -428,13 +434,13 @@ The installer automates the manual steps below:
 To pair, connect your iPhone to the same Wi-Fi as the laptop, open /voice for terminal, tap **Scan Pairing Code**, scan the Pairing QR code in the terminal, and tap **Save & Test** to save the Receiver address and bearer token. The first time the app connects, iOS asks to find devices on your local network; tap **Allow**. To pair another iPhone later, run:
 
 ```bash
-~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair
+voice-qr
 ```
 
 To print the raw bearer token in plain text for manual entry, pass `--show-token`:
 
 ```bash
-~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair --show-token
+voice-qr --show-token
 ```
 
 **Upgrade:** Re-run the same command to pull updates, reinstall, and restart the service while keeping your existing `~/.config/voice-for-terminal/config.toml`. If the update stops before its packages are in, the installer puts the version from before back and leaves your own changes in the checkout alone.
@@ -458,7 +464,7 @@ curl http://127.0.0.1:8765/health
 journalctl --user -u voice-for-terminal.service -n 50 --no-pager
 
 # Show the Pairing QR code again (add --show-token to also print the bearer token)
-~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair
+voice-qr
 ```
 
 ### Pasting on Linux

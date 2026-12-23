@@ -25,9 +25,11 @@ It keeps the last Transcripts, at most 1,000 completed Clips, in memory for abou
 | --- | --- | --- | --- |
 | Pairing settings: config, bearer token, certificate; also your global word list | `%USERPROFILE%\.config\voice-for-terminal` | `~/.config/voice-for-terminal` | `~/.config/voice-for-terminal` |
 | The program | `%LOCALAPPDATA%\voice-for-terminal\app` | `~/.local/share/voice-for-terminal` | `~/.local/share/voice-for-terminal` |
+| The `voice-qr` command | in the program folder | `~/.local/bin/voice-qr` | `~/.local/bin/voice-qr` |
 | Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` | `~/Library/Caches/voice-for-terminal` | the shared Hugging Face cache, normally `~/.cache/huggingface`, or your own `HF_HOME` folder |
 | Log | `%LOCALAPPDATA%\voice-for-terminal\logs` | `~/Library/Logs/voice-for-terminal` | the systemd user journal |
 
+- **PATH:** only after you agree, the installer adds the folder of `voice-qr` to your PATH: one marked line in your shell's start file on Linux and macOS, one entry for your account on Windows.
 - **Clipboard:** each Transcript replaces what was on your computer's clipboard and stays there until you copy something else. If you use a clipboard history or clipboard sync, that program can keep or send it.
 - **Log:** the log holds times, the method, status and start of the path of each request, the length and detected language of a Clip, the number of characters, the local address of a device whose connection failed, and the paths of project word lists it used. It never holds a Clip or the Receiver's bearer token. It does not hold the Transcript, with one exception: when you say a snippet's trigger phrase, the log names that phrase. When a paste fails, the log names the tool and the reason, never the text. On Windows and macOS the log is one file and one older part, `receiver.log.1`, of about 5 MB each at most; on Linux the journal has its own limit.
 - **Window title:** to find your project's word list, the Receiver reads the title of the focused window, the names of running programs and, on Hyprland, the folders of the programs in that window. This stays on your computer.
@@ -42,7 +44,7 @@ It keeps the last Transcripts, at most 1,000 completed Clips, in memory for abou
 
 ### What Uninstalling Keeps
 
-- **Plain uninstall** (`install.sh --uninstall`, `install.ps1 -Uninstall`): removes the program, its autostart and the Receiver's own Tailscale route. Your Pairing settings and word list stay, so installing again needs no new Pairing. The logs and speech models stay too, on Windows the firewall rules, and on Linux the Start-Dictation keybind if the installer added one.
+- **Plain uninstall** (`install.sh --uninstall`, `install.ps1 -Uninstall`): removes the program, its autostart, the `voice-qr` command with its PATH entry and the Receiver's own Tailscale route. Your Pairing settings and word list stay, so installing again needs no new Pairing. The logs and speech models stay too, on Windows the firewall rules, and on Linux the Start-Dictation keybind if the installer added one.
 - **Full removal** (`install.sh --uninstall --purge`, `install.ps1 -Uninstall -Purge`): also removes the Pairing settings and the global word list. On Linux and macOS, nothing behind a link is deleted: if the settings folder or a file in it is a link, the installer names what was kept. On Windows and macOS it also removes the Receiver's logs and its own speech models, and on Windows its firewall rules. On Linux it also removes the Start-Dictation keybind if the installer added one.
 - **Always left for you:** on Linux, the speech model in the shared Hugging Face cache, a Python that `uv` downloaded, the journal and any `ufw` rule; on macOS, the Accessibility and Firewall entries in System Settings; on Windows, a model folder you chose yourself with `HF_HOME`; Tailscale routes that do not belong to the Receiver, and the Receiver's own route if the uninstall could not check or remove it (it then says so); and word lists inside your own projects.
 

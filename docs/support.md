@@ -20,11 +20,11 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 - Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
 - On a Mac with macOS 15 or newer, open **System Settings > Privacy & Security > Local Network** and make sure `python3` or `python3.12` is on. This is the Receiver, and without it your iPhone cannot find the Mac on the Wi-Fi. If you had to switch it on, restart the Receiver.
-- If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
+- If the app says the device on this Wi-Fi is not the laptop you paired, type `voice-qr` in a terminal on your computer and scan the Pairing QR code it shows.
 - **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
-- Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
+- Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to type `voice-qr` in a terminal on your computer and scan the Pairing QR code it shows.
 
 ### The app still uses the previous computer
 - Changing the URL alone keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Wi-Fi address. Scan the new Receiver's pairing code to use **Same Wi-Fi** again.
@@ -61,6 +61,8 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 ## The Receiver on Your Computer
 
 The Receiver works on Windows 10/11, macOS 13+ and Wayland Linux. The commands to stop, start and check it, read its log and show the Pairing QR code again are in the README, for [Windows](../README.md#receiver-commands-on-windows), [macOS](../README.md#receiver-commands-on-macos) and [Linux](../README.md#receiver-commands-on-linux).
+
+To show the Pairing QR code again, type `voice-qr` in a new terminal on your computer. It changes nothing, so phones that are already paired keep working. If the command is not found, run the install command again and answer `y` when it offers to add the command's folder to your PATH.
 
 If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code. On Linux and macOS, that includes making the Receiver's Python environment anew when it is damaged. If an update there stops before it is complete, for example without internet, the installer puts the version from before back.
 
