@@ -503,7 +503,7 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertEqual(liveActivity.uploadingCount, 1)
         XCTAssertEqual(
             liveActivity.failedMessages,
-            ["Not sent. Open the app to send again."]
+            ["No Transcript made. Open the app to send again."]
         )
     }
 

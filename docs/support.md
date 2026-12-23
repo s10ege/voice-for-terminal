@@ -35,11 +35,14 @@
 ### Dictation stopped or a second press did nothing
 - **No speech detected** appears on the Lock Screen and under **Last Dictation** after eight seconds without speech. The app discards the Clip.
 - **Interrupted, sent what was recorded** means a call, Siri, an alarm or the microphone cut the Dictation short. Check the Transcript before continuing.
+- **Stopped after 5 minutes, sent what was recorded** means that the Dictation reached the 5-minute limit. Anything you said after that was not recorded. Start a new Dictation for the rest.
 - **Interrupted** without a timer can mean that the app closed while listening or sending. Open it to clear the old activity. Check the computer and **Unsent Clips** before trying again.
 - **Still sending the last Clip** also applies during **Send Again**. Wait for it to finish, then press again. No new Dictation is queued.
 
 ### Upload failed or timed out
-- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes, or until the last Unsent Clip is sent or discarded. iOS controls whether the alert lights the screen or makes a sound. If you see **Not sent. Open the app to send again.**, check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
+- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes, or until the last Unsent Clip is sent or discarded. iOS controls whether the alert lights the screen or makes a sound. Check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
+- **"Not sent"** means that the Receiver did not take the recording. If the message says **Pair again in the app**, scan a new pairing code from your computer first, then tap **Send Again**. If it says **The Clip is too large**, make a shorter Dictation.
+- **"No Transcript made"** means that the Receiver got the recording but could not turn it into text. Tap **Send Again**.
 - **"No answer in time"** means that the whole recording was sent but the answer did not come in time, or iOS cancelled the upload before reporting how much was sent. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: if the Receiver has the finished text, it pastes it at once, into the window that is in front at that moment.
 - **Send Again** does not paste the same recording twice. That needs a Receiver that is up to date (run the install command again to update it) and was not restarted in between. One exception: if a paste tool pastes but then reports an error or takes longer than 5 seconds, the Receiver counts that as not pasted, and **Send Again** pastes the text a second time. When the app says "Not pasted", look at the screen of your computer before you tap **Send Again**.
 - **"Not pasted"** means that the Receiver has the text but could not paste it; see [The Transcript arrives but nothing is pasted](#the-transcript-arrives-but-nothing-is-pasted). **Send Again** tries the paste again.

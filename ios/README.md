@@ -40,8 +40,17 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 - A press during a send, including **Send Again**, says `Still sending the last Clip. Press again when it is done.` It does not queue another Dictation.
 - Eight seconds without speech discards the Clip. Both **Last Dictation** and the Live Activity say `No speech detected.`
 - If a call, Siri, an alarm or an audio reset interrupts recording, the app tries to send what it recorded. On success, **Last Dictation** says `Interrupted, sent what was recorded.` before the Transcript. The Lock Screen shows `Interrupted` for up to 15 minutes, or until the next Dictation starts. If another app or a call is using the microphone, try again afterwards.
+- A recording that reaches 5 minutes stops and is sent. On success, **Last Dictation** says `Stopped after 5 minutes, sent what was recorded.` before the Transcript. The Lock Screen shows the same message under `Interrupted`, without a sound, for up to 15 minutes, or until the next Dictation starts.
 - If the app closes unexpectedly, a stale Live Activity shows `Interrupted` without a timer. Listening becomes stale after 5 minutes 15 seconds and sending after 10 minutes 30 seconds. Launching the app clears leftover activities.
-- If sending fails, the app asks iOS to light the screen and play the default Live Activity alert sound. It asks to keep the message visible for 15 minutes, or until the last Unsent Clip is sent or discarded. When the Clip is available, the message starts with `Not sent. Open the app to send again.` Check **Last Dictation** for details and **Unsent Clips** for **Send Again**. If the Receiver did not answer, check the computer first.
+- If sending fails, the app asks iOS to light the screen and play the default Live Activity alert sound. It asks to keep the message visible for 15 minutes, or until the last Unsent Clip is sent or discarded. Check **Last Dictation** for details and **Unsent Clips** for **Send Again**. The Lock Screen message says what happened to the Clip:
+  - Receiver not reached, connection lost while sending, or another error: `Not sent. Open the app to send again.`
+  - Bearer token refused or wrong certificate: `Not sent. Pair again in the app, then send again.`
+  - Clip over 25 MB: `Not sent. The Clip is too large.`
+  - Receiver could not make a Transcript: `No Transcript made. Open the app to send again.`
+  - Receiver could not paste: `Not pasted. Open the app to send again.`
+  - No speech in the Clip: `No words recognised. Try a new Dictation.`
+  - No answer: `No answer in time. Check your computer before you send again.`
+  - If the Clip is no longer on the iPhone, the message leaves out the hint to send again.
 
 ## Pairing QR Code
 

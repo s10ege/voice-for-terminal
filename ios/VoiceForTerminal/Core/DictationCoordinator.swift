@@ -169,7 +169,7 @@ final class DictationCoordinator: ObservableObject {
         guard let startedAt = currentStartedAt else { return }
         Task { @MainActor [weak self] in
             guard self?.currentStartedAt == startedAt else { return }
-            await self?.stopAndUpload(interrupted: true)
+            await self?.stopAndUpload(reason: .interrupted)
         }
     }
 
@@ -197,7 +197,11 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startDictationFromApp() async {
-        guard !isStarting, !isRecording, !isUploading else { return }
+        if isUploading {
+            dictationErrorMessage = VoiceForTerminalError.stillSending.localizedDescription
+            return
+        }
+        guard !isStarting, !isRecording else { return }
         dictationErrorMessage = nil
         do {
             try await startRecording(requestPermissionIfNeeded: true)
@@ -321,7 +325,7 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    func stopAndUpload(interrupted: Bool = false) async {
+    func stopAndUpload(reason: SilenceDetector.StopReason? = nil) async {
         guard isRecording else { return }
         setRecordingActive(false)
 
@@ -333,8 +337,8 @@ final class DictationCoordinator: ObservableObject {
         defer { backgroundTask.end() }
 
         guard let fileURL = recorder.stopRecording() else {
-            if interrupted {
-                let message = "Interrupted. No Clip to send."
+            if let cutOff = Self.cutOffDescription(for: reason) {
+                let message = "\(cutOff). No Clip to send."
                 lastStatusMessage = message
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: message, alert: false)
             } else {
@@ -350,7 +354,7 @@ final class DictationCoordinator: ObservableObject {
             startedAt: startedAt,
             audioDuration: audioDuration,
             updateLiveActivity: true,
-            interrupted: interrupted
+            reason: reason
         )
     }
 
@@ -417,7 +421,18 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
-        await stopAndUpload(interrupted: reason == .interrupted)
+        await stopAndUpload(reason: reason)
+    }
+
+    private static func cutOffDescription(for reason: SilenceDetector.StopReason?) -> String? {
+        switch reason {
+        case .interrupted:
+            return "Interrupted"
+        case .maxDurationReached:
+            return "Stopped after \(Int(SilenceDetector.defaultMaxDuration / 60)) minutes"
+        default:
+            return nil
+        }
     }
 
     private func uploadFile(
@@ -426,8 +441,9 @@ final class DictationCoordinator: ObservableObject {
         startedAt: Date,
         audioDuration: TimeInterval?,
         updateLiveActivity: Bool,
-        interrupted: Bool = false
+        reason: SilenceDetector.StopReason? = nil
     ) async {
+        let cutOff = Self.cutOffDescription(for: reason)
         // The clip is on the Unsent Clip list before the request starts, so a relaunch mid-upload
         // still finds it, and nothing a later upload does can replace it.
         saveUnsentClip(fileURL, language: language)
@@ -464,14 +480,20 @@ final class DictationCoordinator: ObservableObject {
         do {
             let transcript = try await request.value
             removeUnsentClip(fileName: fileURL.lastPathComponent)
-            lastStatusMessage = interrupted ? "Interrupted, sent what was recorded. \(transcript)" : "Sent: \(transcript)"
+            let state: DictationActivityAttributes.ContentState
+            if let cutOff {
+                let result = "\(cutOff), sent what was recorded."
+                lastStatusMessage = "\(result) \(transcript)"
+                let detail = reason == .interrupted ? "Sent what was recorded." : result
+                state = .init(phase: .interrupted, startedAt: startedAt, detail: detail)
+            } else {
+                lastStatusMessage = "Sent: \(transcript)"
+                state = .sent(startedAt: startedAt, preview: transcript)
+            }
             finishUpload()
-            let state = interrupted
-                ? DictationActivityAttributes.ContentState(phase: .interrupted, startedAt: startedAt, detail: "Sent what was recorded.")
-                : .sent(startedAt: startedAt, preview: transcript)
             await liveActivityManager.finishSent(state)
         } catch {
-            lastStatusMessage = (interrupted ? "Interrupted. " : "") + error.localizedDescription
+            lastStatusMessage = (cutOff.map { "\($0). " } ?? "") + error.localizedDescription
             finishUpload()
             await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
         }

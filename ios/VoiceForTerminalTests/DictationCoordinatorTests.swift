@@ -1080,7 +1080,7 @@ final class DictationCoordinatorTests: XCTestCase {
         // The Lock Screen hides the text of a sent Dictation, but shows the message of a failed one.
         XCTAssertEqual(
             fixture.liveActivity.lastFailedMessage,
-            "Not sent. Open the app to send again. Not pasted."
+            "Not pasted. Open the app to send again."
         )
         let clip = try XCTUnwrap(fixture.coordinator.unsentClips.first)
 
@@ -1107,7 +1107,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(
             fixture.liveActivity.lastFailedMessage,
-            "Not sent. Open the app to send again. No answer in time. The text may already be on your computer."
+            "No answer in time. Check your computer before you send again."
         )
         XCTAssertTrue(fixture.liveActivity.alerted)
         let message = try XCTUnwrap(fixture.coordinator.lastStatusMessage)
@@ -1147,7 +1147,36 @@ final class DictationCoordinatorTests: XCTestCase {
         await fixture.coordinator.stopAndUpload()
         XCTAssertTrue(fixture.coordinator.unsentClips.isEmpty)
         XCTAssertTrue(fixture.liveActivity.alerted)
-        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent. No Clip to send again.")
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent.")
+    }
+
+    func testLockScreenFailureSaysWhatHappenedToTheClip() {
+        let notSent = ("Not sent. Open the app to send again.", "Not sent.")
+        let pairAgain = ("Not sent. Pair again in the app, then send again.", "Not sent. Pair again in the app.")
+        let tooLarge = "Not sent. The Clip is too large."
+        let noWords = "No words recognised. Try a new Dictation."
+        let expectations: [(error: Error, texts: (kept: String, gone: String))] = [
+            (DictationClientError.localNetworkUnreachable(tailscalePaired: true), notSent),
+            (DictationClientError.networkError("system detail"), notSent),
+            (DictationClientError.uploadInterrupted, notSent),
+            (DictationClientError.serverError(statusCode: 500), notSent),
+            (URLError(.notConnectedToInternet), notSent),
+            (DictationClientError.unauthorized, pairAgain),
+            (DictationClientError.certificateMismatch, pairAgain),
+            (DictationClientError.recordingTooLarge(byteCount: 30_000_000), (tooLarge, tooLarge)),
+            (DictationClientError.transcriptionFailed,
+             ("No Transcript made. Open the app to send again.", "No Transcript made.")),
+            (DictationClientError.notPasted(text: "secret words"),
+             ("Not pasted. Open the app to send again.", "Not pasted.")),
+            (DictationClientError.noWordsRecognised, (noWords, noWords)),
+            (DictationClientError.noAnswer,
+             ("No answer in time. Check your computer before you send again.",
+              "No answer in time. Check your computer.")),
+        ]
+        for (error, texts) in expectations {
+            XCTAssertEqual(DictationClientError.liveActivityMessage(for: error, kept: true), texts.kept)
+            XCTAssertEqual(DictationClientError.liveActivityMessage(for: error, kept: false), texts.gone)
+        }
     }
 
     @MainActor
@@ -1161,7 +1190,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(fixture.coordinator.lastStatusMessage, "No words recognised, nothing pasted.")
         XCTAssertEqual(fixture.liveActivity.finishSentCount, 0)
-        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent. Open the app to send again. No words recognised.")
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "No words recognised. Try a new Dictation.")
         XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
     }
 
@@ -1184,6 +1213,11 @@ final class DictationCoordinatorTests: XCTestCase {
                 }
             }
             await waitUntil { coordinator.isUploading }
+            await coordinator.handleIncomingURL(try XCTUnwrap(URL(string: "voice-for-terminal://dictate")))
+            XCTAssertEqual(
+                coordinator.dictationErrorMessage,
+                "Still sending the last Clip. Press again when it is done."
+            )
             do {
                 try await coordinator.toggleDictation()
                 XCTFail("Expected a reason for the ignored press")
@@ -1294,6 +1328,32 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
         XCTAssertTrue(fixture.coordinator.lastStatusMessage?.hasPrefix("Interrupted. ") == true)
         XCTAssertFalse(fixture.coordinator.isRecording)
+    }
+
+    @MainActor
+    func testFiveMinuteLimitIsExplainedWhenTheClipIsSent() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        try await fixture.coordinator.startRecording()
+        fixture.recorder.emitAutoStop(.maxDurationReached)
+        await waitUntil { fixture.liveActivity.finishSentCount == 1 }
+        let message = "Stopped after 5 minutes, sent what was recorded."
+        XCTAssertEqual(fixture.coordinator.lastStatusMessage, "\(message) hello world")
+        XCTAssertEqual(fixture.liveActivity.lastSentPreview, message)
+        let phase = try XCTUnwrap(fixture.liveActivity.lastSentState?.phase)
+        XCTAssertEqual(LiveActivityManager.visibleTime(for: phase), 15 * 60)
+        XCTAssertFalse(fixture.liveActivity.alerted)
+    }
+
+    @MainActor
+    func testFiveMinuteLimitIsExplainedInTheAppWhenSendingFails() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        fixture.transport.setDefaultHandler { _ in throw URLError(.notConnectedToInternet) }
+        try await fixture.coordinator.startRecording()
+        fixture.recorder.emitAutoStop(.maxDurationReached)
+        await waitUntil { fixture.liveActivity.finishFailedCount == 1 }
+        XCTAssertTrue(fixture.coordinator.lastStatusMessage?.hasPrefix("Stopped after 5 minutes. ") == true)
+        XCTAssertEqual(fixture.liveActivity.lastFailedMessage, "Not sent. Open the app to send again.")
+        XCTAssertEqual(fixture.coordinator.unsentClips.count, 1)
     }
 
     @MainActor
