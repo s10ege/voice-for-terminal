@@ -184,6 +184,20 @@ def test_dictate_rejects_body_over_limit() -> None:
         assert pasted == []
 
 
+def wait_for_health(
+    addr: tuple[str, int], *, request: Callable[[], tuple[int, dict[str, object]]] | None = None, timeout: float = 5
+) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            assert (request() if request else _request(addr, "GET", "/health", timeout=2)) == (200, {"ok": True})
+            return
+        except (OSError, http.client.HTTPException):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
 @pytest.mark.parametrize("framing", [b"Content-Length: invalid", b"Content-Length: 1\r\nTransfer-Encoding: chunked"])
 def test_malformed_framing_never_reaches_transcription_or_paste(framing: bytes) -> None:
     with running_server(max_connections=1) as (addr, stub, pasted):
@@ -197,7 +211,33 @@ def test_malformed_framing_never_reaches_transcription_or_paste(framing: bytes) 
             except ConnectionError:
                 pass  # The library may close malformed HTTP before a reply is read.
         assert stub.received == pasted == []
-        assert _request(addr, "GET", "/health") == (200, {"ok": True})
+        wait_for_health(addr)
+
+
+def test_shutdown_and_close_are_safe_before_during_and_after_serve() -> None:
+    errors: list[BaseException] = []
+
+    def serve(server: VoiceForTerminalServer) -> None:
+        try:
+            server.serve_forever()
+        except BaseException as exc:
+            errors.append(exc)
+
+    for mode in ("shutdown", "close", *(["race"] * 10)):
+        server = VoiceForTerminalServer(("127.0.0.1", 0), token="t", transcriber=StubTranscriber(lambda _b: ""))
+        if mode != "race":
+            (server.shutdown if mode == "shutdown" else server.server_close)()
+        thread = threading.Thread(target=serve, args=(server,), daemon=True)
+        thread.start()
+        if mode == "race":
+            server.shutdown()
+            server.shutdown()
+            server.server_close()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+        server.shutdown()
+        server.server_close()
+    assert errors == []
 
 
 def test_health_answers_while_a_dictation_is_transcribing() -> None:

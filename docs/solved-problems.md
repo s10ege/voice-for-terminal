@@ -5,7 +5,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
 - Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.
-- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73) added safe closing; [#83](https://github.com/s10ege/voice-for-terminal/issues/83) replaces it by consuming refused, valid HTTP bodies through Tornado without buffering them, then sending the JSON error. The library rejects malformed HTTP.
+- Fix: [#73](https://github.com/s10ege/voice-for-terminal/pull/73) added safe closing; [#83](https://github.com/s10ege/voice-for-terminal/issues/83) replaces it by draining refused, valid HTTP bodies through Tornado up to a fixed deadline without buffering them, then sending the JSON error. The library rejects malformed HTTP.
 - Stops it: `VoiceForTerminalHandler.data_received` in `laptop/voice_for_terminal/server.py`; `test_rejection_reaches_a_client_that_is_still_uploading` covers all application refusals over HTTP and HTTPS.
 
 ## Overlapping Dictations lost a Transcript
@@ -39,9 +39,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: the refused-uninstall steps of `test_install_upgrade_uninstall_and_purge`, whose fake command also comes from a module.
 
 ## Limits for connections on the same-Wi-Fi Receiver
-- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, and closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`; a slow upload that keeps sending is untouched.
+- What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once and closes extra ones, closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80).
-- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`).
+- Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`).
 
 ## iOS async tests flaked on a cold Simulator
 - Went wrong: auto-stop unit tests failed on CI only when the Simulator started cold.

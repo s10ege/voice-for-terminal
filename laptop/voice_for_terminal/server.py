@@ -87,21 +87,24 @@ class VoiceForTerminalServer:
         # Tornado avoids SO_REUSEADDR on Windows, where it permits two owners of a port.
         self._sockets = bind_sockets(server_address[1], server_address[0], family=socket.AF_INET)
         self.server_address = self._sockets[0].getsockname()
+        self._lock = threading.Lock()
         self._loop = asyncio.new_event_loop()
         self._stop = asyncio.Event()
         self._closed = threading.Event()
         self._started = False
 
     def serve_forever(self) -> None:
-        self._started = True
+        with self._lock:
+            if self._closed.is_set():
+                return
+            self._started = True
 
         async def serve() -> None:
-            application = Application([(r"/.*", VoiceForTerminalHandler)], receiver=self)
+            application = Application([(r".*", VoiceForTerminalHandler)], receiver=self)
             server = _CappedHTTPServer(
                 application, ssl_options=self.ssl_context,
                 idle_connection_timeout=self.request_header_timeout,
-                # The route enforces the Clip limit while discarding refused bodies. Let
-                # Tornado read them fully so a still-uploading client can read its JSON error.
+                # Enforce the Clip limit in the route so refused clients can read their JSON error.
                 max_body_size=sys.maxsize, body_timeout=None, chunk_size=65536,
             )
             server.add_sockets(self._sockets)
@@ -118,16 +121,19 @@ class VoiceForTerminalServer:
             self._closed.set()
 
     def shutdown(self) -> None:
-        if not self._loop.is_closed():
+        try:
             self._loop.call_soon_threadsafe(self._stop.set)
+        except RuntimeError:
+            pass
 
     def server_close(self) -> None:
-        if self._started:
-            self._closed.wait(timeout=2)
-        else:
-            for sock in self._sockets:
-                sock.close()
-            self._loop.close()
+        with self._lock:
+            if not self._started:
+                for sock in self._sockets:
+                    sock.close()
+                self._loop.close()
+                self._closed.set()
+        self._closed.wait(timeout=2)
 
 
 @stream_request_body
@@ -178,6 +184,9 @@ class VoiceForTerminalHandler(RequestHandler):
             self.receiver.body_idle_timeout, self.request.connection.stream.close
         )
 
+    def on_finish(self) -> None:
+        self._cancel_idle_timer()
+
     def on_connection_close(self) -> None:
         self._cancel_idle_timer()
         super().on_connection_close()
@@ -188,13 +197,13 @@ class VoiceForTerminalHandler(RequestHandler):
             self._idle_timer = None
 
     def data_received(self, chunk: bytes) -> None:
-        self._reset_idle_timer()
         if self.request.method == "POST" and self._rejection is None:
             if len(self._body) + len(chunk) > self.receiver.max_body_bytes:
                 self._body.clear()
                 self._rejection = (413, "body exceeds 25 MB limit")
             else:
                 self._body.extend(chunk)
+                self._reset_idle_timer()
 
     def get(self) -> None:
         self._cancel_idle_timer()
