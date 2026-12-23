@@ -37,7 +37,7 @@ For your first Dictation, click into your terminal, tap **Start Dictation** in t
 
 The same on all three systems:
 
-- **Pasting is automatic and fits your keyboard layout.** There is nothing to choose. On a Mac you first [allow it once](#pasting-on-macos); on Linux with GNOME or KDE Plasma [you paste by hand](#pasting-on-linux). Line breaks become spaces, and the Receiver never presses Enter. The Transcript replaces what was on your clipboard and stays there, so you can paste it again by hand.
+- **Pasting is automatic and fits your keyboard layout.** There is nothing to choose. On a Mac you first [allow it once](#pasting-on-macos); on Linux with GNOME or KDE Plasma [you paste by hand](#pasting-on-linux). Line breaks, tabs and other control characters become spaces, and the Receiver never presses Enter. The Transcript replaces what was on your clipboard and stays there, so you can paste it again by hand.
 - **Start-Dictation shortcut (optional).** The installer offers up to five keyboard shortcuts, or **Skip**. The default is `Ctrl+Alt+V` on Windows (another letter if your keyboard layout needs that one), `Cmd+Ctrl+V` on macOS and `Super+Shift+V` on Linux. Pressing it sends a "speak now" notification to your iPhone; it cannot start the microphone. It does nothing until you [set up `ntfy`](#5-optional-laptop-nudge-trigger-ntfy-chime). On Linux it works through a keybind in your desktop's own settings: the installer offers to add it on Omarchy and Hyprland, and prints the command to bind on other desktops or when Hyprland uses `hyprland.lua`.
 - **Changing the shortcut later.** Open `config.toml` in a text editor: run `notepad "$env:USERPROFILE\.config\voice-for-terminal\config.toml"` in PowerShell on Windows, or `open -e ~/.config/voice-for-terminal/config.toml` in Terminal on macOS. On Linux it is `~/.config/voice-for-terminal/config.toml`. Change the letter or the keys in `start_dictation_shortcut`, for example to `"ctrl+alt+b"` on Windows, `"cmd+ctrl+b"` on macOS or `"super+shift+j"` on Linux; `""` means none. Then restart the Receiver on [Windows](#receiver-commands-on-windows) and [macOS](#receiver-commands-on-macos), or run the install command again on Linux. To see the list of choices again, delete that line and run the install command again.
 
@@ -74,7 +74,7 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
    - **Omarchy:** `omarchy-clipboard-paste-text --universal` (`Ctrl+Shift+V` in terminals, `Ctrl+V` elsewhere).
    - **Hyprland and other Wayland desktops that accept `wtype` key presses:** `wl-copy` + `wtype` (`Shift+Insert`). On [GNOME and KDE Plasma](#pasting-on-linux) you paste by hand.
 
-   It turns line breaks into spaces and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
+   It turns line breaks and other control characters into spaces and never presses Enter, so coding prompts land cleanly in Claude Code for review before submission.
 
 ---
 
@@ -297,7 +297,7 @@ Both also remove the LaunchAgent. [Uninstall](#uninstall) lists what each one ke
 
 ### Pasting on macOS
 
-The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It strips newlines and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand. If that Python is not in the list, click `+`, press `Cmd+Shift+G`, paste the full path the installer printed (the log names it too), and choose **Open**. After you switch it on, the next Dictation should paste; if not, restart the Receiver.
+The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It turns control characters, line breaks included, into spaces and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand. If that Python is not in the list, click `+`, press `Cmd+Shift+G`, paste the full path the installer printed (the log names it too), and choose **Open**. After you switch it on, the next Dictation should paste; if not, restart the Receiver.
 
 ### Speech engine on macOS
 
