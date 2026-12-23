@@ -1,15 +1,22 @@
 # /voice for terminal for iOS
 
-Lock-screen iPhone dictation client for [/voice for terminal](../README.md). Press the Action Button or a Lock Screen control to start recording without unlocking your iPhone or opening the app, stop speaking for ~10 seconds (or press again to send immediately), and /voice for terminal uploads the audio to your laptop receiver over your Wi-Fi (or over Tailscale if you set that up).
+Lock-screen iPhone dictation client for [/voice for terminal](../README.md). Press the Action Button or a Lock Screen control to start recording without unlocking your iPhone or opening the app, stop speaking for ~10 seconds (or press again to send immediately), and /voice for terminal uploads the audio to your laptop receiver over the **Same Wi-Fi** (default) or from **Anywhere (needs Tailscale)**.
 
 App Store name: **/voice for terminal**. Suggested App Store subtitle: **Say and read in your terminal**. The iPhone home-screen label is **/voice**.
+
+## Get the App
+
+1. **TestFlight (now, for early testing):** open the [TestFlight invite link](TESTFLIGHT_INVITE_LINK) on your iPhone, install Apple's free **TestFlight** app if asked, then install **/voice for terminal** from it.
+2. **App Store (next, for the public launch):** the app is not there yet.
+
+Then continue with [First-Time App & Lock Screen Configuration](#first-time-app--lock-screen-configuration).
 
 ## Requirements
 
 - **iPhone running iOS 18.0 or later** (Action Button supported on iPhone 15 Pro and newer; Lock Screen and Control Center controls work on all iOS 18+ iPhones).
-- **The same Wi-Fi as your laptop.** This is the default and needs no extra software. The app finds the laptop by name, so a changed IP address needs no new pairing, and it trusts only the laptop certificate from the pairing code. iOS asks once for **Local Network** access; allow it.
-- **Tailscale (optional)**, only to dictate away from that Wi-Fi or on a network that stops devices from reaching each other (guest and public Wi-Fi often do). Install it on your iPhone and laptop, connect both to the same tailnet, and run the laptop installer again so `tailscale serve` exposes the receiver (`https://<laptop>.<tailnet>.ts.net`) and the new pairing code includes that URL.
-- **Apple Account:** a free account works for SideStore sideloading; a paid Apple Developer Program membership is required only for TestFlight distribution.
+- **Same Wi-Fi** (default, nothing extra to install): your iPhone and laptop are on the same Wi-Fi. The app finds the laptop by name, so a changed IP address needs no new pairing, and it trusts only the laptop certificate from the pairing code. iOS asks once for **Local Network** access; allow it.
+- **Anywhere (needs Tailscale)**, only to dictate away from that Wi-Fi or on a network that blocks device-to-device traffic (guest and public Wi-Fi often do). Install Tailscale on your iPhone and laptop, connect both to the same tailnet, and run the laptop installer again so `tailscale serve` exposes the receiver (`https://<laptop>.<tailnet>.ts.net`) and the new pairing code includes that URL.
+- **Apple Account:** a free one is enough to install from TestFlight or the App Store. A paid Apple Developer Program membership is required only to distribute your own build.
 - *(Optional, only if building locally on macOS)* Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ## How It Works
@@ -45,18 +52,6 @@ Anything else shows `That QR code is not a /voice for terminal pairing code.` an
 - **System triggers are chosen by the user once.** iOS does not provide an API or permission for an app to create Shortcuts, assign the Action Button or Back Tap, or add Lock Screen / Control Center controls on the user's behalf. /voice for terminal registers its Control and App Shortcut automatically on install, and the user makes the one-time placement choice in iOS Settings, Lock Screen customization, or Control Center.
 - **Live Activity buttons are inactive while locked.** Apple disables interactive buttons inside Lock Screen Live Activities until unlocked. Stopping recording therefore happens automatically after ~10 seconds of silence, or by pressing the same Action Button / Lock Screen control a second time.
 - **First-time microphone permission requires opening the app once.** iOS cannot display the microphone permission prompt while locked.
-
-## Sideload from Linux with SideStore (Free Apple Account)
-
-Every iOS workflow run, including PRs, uploads a **voice-for-terminal-unsigned** artifact containing `voice-for-terminal-unsigned.ipa` and `source.json`. Download it from the run's **Artifacts** section and unzip the artifact first. The IPA is a Release build for a real iPhone, with `PlugIns/VoiceForTerminalWidget.appex` included; SideStore signs it with your own account during installation. It cannot be installed directly as an unsigned app.
-
-1. Follow SideStore's current [prerequisites](https://docs.sidestore.io/docs/installation/prerequisites) and [installation guide](https://docs.sidestore.io/docs/installation/install), choosing the Linux build of **iloader**. Connect the unlocked iPhone by USB, trust the computer, sign in with your Apple Account in iloader, select the device, and choose **Install SideStore (Stable)**. No local Xcode or Mac is needed.
-2. On the iPhone, trust the developer in **Settings -> General -> VPN & Device Management**, enable **Developer Mode** in **Privacy & Security**, and complete the reboot prompts. Install and enable **LocalDevVPN** as directed by SideStore, sign in to SideStore with the same account, then refresh SideStore once to finish setup. If pairing later expires, follow SideStore's [pairing-file repair guide](https://docs.sidestore.io/docs/advanced/pairing-file) using iloader over USB.
-3. Transfer `voice-for-terminal-unsigned.ipa` to the iPhone's Files app using your preferred private transfer method. In SideStore, open **My Apps -> +** and select it. **Keep app extensions** if prompted: removing `VoiceForTerminalWidget` removes the Lock Screen and Control Center controls. Extensions also consume free-account App IDs.
-4. With a free Apple Account, refresh **both SideStore and /voice for terminal within 7 days**, before they expire. SideStore's local VPN must be active for installation and refresh. **Pause Tailscale while installing or refreshing**, since its VPN can conflict with SideStore's local VPN; afterwards turn the SideStore VPN off and, if you use Tailscale, reconnect it before dictating. See SideStore's [FAQ](https://docs.sidestore.io/docs/faq) for current free-account limits.
-5. Continue with [First-Time App & Lock Screen Configuration](#first-time-app--lock-screen-configuration) below and test on the real iPhone. CI compilation does not prove sideload signing or locked-device recording.
-
-On `v*` tag pushes, CI publishes the IPA and an [AltStore Classic-compatible source](https://faq.altstore.io/developers/make-a-source) as GitHub Release assets. The source's download URL is pinned to that tag, and its version, build number, minimum iOS version, microphone and camera permissions and IPA size come from the built app. Add the release's `source.json` asset URL to SideStore/AltStore sources, or use `https://github.com/<owner>/<repo>/releases/latest/download/source.json` to follow the latest release (replace the placeholders). Branch/PR artifacts are for manual IPA installation; their source URLs are previews and do not point to published assets. No release is published by a PR run.
 
 ## Apple Developer & App Store Connect Setup (No Local Mac Needed)
 
@@ -100,7 +95,7 @@ In your GitHub repository (or fork), go to **Settings** -> **Secrets and variabl
 
 ### 4. Add an Apple Distribution Certificate
 
-CI signs the app and the widget extension for App Store distribution with one Apple Distribution certificate that you create once and store in two more secrets. No registered iPhone and no development profile is needed. The paid Developer membership is still required; this does not enable TestFlight for free accounts.
+CI signs the app and the widget extension for App Store distribution with one Apple Distribution certificate that you create once and store in two more secrets. No registered iPhone and no development profile is needed. These two secrets are the standard setup for repeated CI uploads: without them the upload job is skipped. The paid Developer membership is still required to upload.
 
 You can create the certificate on Linux without a Mac:
 
@@ -152,7 +147,7 @@ In the web UI, choose the branch under **Run workflow** -> **Use workflow from**
 
 Every upload gets its own build number: the archive time in seconds since 1970 (UTC). Uploads run one at a time across all branches, so each number is higher than every earlier upload, also when you re-run an older run. The run's summary page shows the build number with its branch and commit, so you can find the build in TestFlight. The branch must contain this version of the workflow; merge `main` into an older branch first.
 
-## Installing via TestFlight
+### 6. Upload From `main` and Install the Build
 
 1. A TestFlight upload only runs when you start it by hand; pushes and merges to `main` build and test the app but never upload. Once all seven secrets are configured, open **Actions** -> **voice-for-terminal iOS** -> **Run workflow**, tick **Archive and upload a TestFlight build**, and run it on `main`. From a terminal, the same run is `gh workflow run voice-for-terminal-ios.yml --ref main -f upload_to_testflight=true`. To upload an unmerged pull request, see [Upload a Test Build From a Branch](#5-upload-a-test-build-from-a-branch).
    - If the box is left unticked or the secrets are not set yet, the `Build & Unit Tests` job still runs on every PR and push while the `Archive & Upload to TestFlight` job skips cleanly.
@@ -166,7 +161,7 @@ Every upload gets its own build number: the archive time in seconds since 1970 (
    - While no Receiver is paired, the app opens a two-step setup flow at launch: step 1 shows the one-line install command for macOS, Windows or Linux with **Copy Command** and **Share Command**, step 2 scans the Pairing QR code. **Skip** goes straight to Settings and the Offline Mic Test. The same steps are under **Setup & Help** -> **Setup Guide**.
    - Connect your iPhone to the same Wi-Fi as your laptop. The installer shows the [pairing QR code](#pairing-qr-code) when it finishes. To show it again, run the install command on your laptop again.
    - Tap **Scan Pairing Code**, allow camera access, and point the camera at the code. Check the server host, then tap **Save & Test**, allow **Local Network** access when iOS asks, and verify it reports `Connected over Wi-Fi (/health ok)`.
-   - If you cannot scan and use the optional Tailscale route, enter your Tailscale URL (`https://<laptop>.<tailnet>.ts.net`) and bearer token manually, then tap **Test Connection**. The token is saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`.
+   - If you cannot scan and use **Anywhere (needs Tailscale)**, enter your Tailscale URL (`https://<laptop>.<tailnet>.ts.net`) and bearer token manually, then tap **Test Connection**. The token is saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`.
    - Choose **Language** under **Dictation**: leave **Auto** (default) for mixed Turkish and English using the laptop's default setting, or choose **Turkish** / **English** for faster single-language dictation.
    - Tap **Allow** next to **Microphone**.
    - Confirm **Live Activities** shows `Enabled` (if not, enable it in iOS **Settings** -> **Apps** -> **/voice for terminal** -> **Live Activities**).
@@ -196,7 +191,7 @@ open VoiceForTerminal.xcodeproj
 
 The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.github/workflows/voice-for-terminal-ios.yml)) runs on the `macos-26` runner with Xcode 26 (App Store Connect only accepts uploads built with Xcode 26 or later), generates the Xcode project with XcodeGen, compiles both the `VoiceForTerminal` app and `VoiceForTerminalWidget` extension, and runs `VoiceForTerminalTests` on an iOS 18+ Simulator:
 
-- **Proven by `voice-for-terminal-unsigned-ipa` on every run:** a signing-free Release build for `generic/platform=iOS`, packaging into `Payload/VoiceForTerminal.app`, and a required embedded `PlugIns/VoiceForTerminalWidget.appex`. The `voice-for-terminal-unsigned` artifact includes the IPA and generated source. `v*` tag pushes publish those files to the tagged GitHub Release.
+- **Proven by `voice-for-terminal-release-build` on every run:** a signing-free Release build for `generic/platform=iOS` with the required embedded `PlugIns/VoiceForTerminalWidget.appex`. Nothing is packaged, uploaded or released.
 - **Proven by CI unit tests:**
   - `SilenceDetectorTests`: energy threshold, 10 s default post-speech silence auto-stop, speech resetting the silence clock, the default 8 s no-speech timeout and 300 s (5-minute) maximum length, reset behavior.
   - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, optional `X-Voice-For-Terminal-Language` header (`tr` for Turkish, `en` for English, omitted for Auto), raw body, clip-length-scaled timeouts up to 600 s, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), no automatic resend after a timeout or `503`, file deletion on success, file retention on failure.
@@ -209,7 +204,7 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
   - `AppURLRoutingTests`: `voice-for-terminal://dictate` URL parsing and `Info.plist` scheme registration, `AppShortcutsProvider` registration, starting a single recording on `voice-for-terminal://dictate`, ignoring duplicate opens while recording or starting, safe error messages for unknown paths (including `voice-for-terminal://pair` links, which change no settings), missing server configuration, or denied microphone permission, and silence auto-stop uploading with Live Activity updates and failure retention.
   - `PairingRequestTests`: pairing QR payload parsing (valid `v: 1` and `v: 2` payloads, including every example in `docs/pairing-payload-examples.json`, which the laptop tests use too, unknown versions, malformed `host`, `port`, `fp` or `ts`, missing or empty fields, plain HTTP rejection for non-localhost hosts, disguised hosts, unknown extra keys ignored, non-JSON text rejected), host-only confirmation display, token redaction, and the coordinator's pairing gate (staging a scanned code or cancelling the confirmation writes no settings; applying the confirmed request after the alert closes saves the URL and token).
   - `SetupFlowTests`: the install command for each computer system, the setup flow opening at launch only while no Receiver is paired, dismissing it for the rest of that launch, and only a successful health check allowing **Done**.
-- **Proven by the `voice-for-terminal-simulator-demo` job** (pull requests, manual **Run workflow** and pushes to `main`): it starts `voice-for-terminal-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. `SetupFlowUITests` starts the app unpaired and checks the install step for all three systems, the Pairing step, **Skip** to Settings, and the install command in the Setup Guide; it does not scan a code or complete a Pairing. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `voice-for-terminal-simulator-demo-video` artifact and the setup screenshots as `voice-for-terminal-ui-test-screenshots`; the separate `voice-for-terminal-unsigned-ipa` job checks the Release build without the Debug-only sample-clip code on PRs too.
+- **Proven by the `voice-for-terminal-simulator-demo` job** (pull requests, manual **Run workflow** and pushes to `main`): it starts `voice-for-terminal-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. `SetupFlowUITests` starts the app unpaired and checks the install step for all three systems, the Pairing step, **Skip** to Settings, and the install command in the Setup Guide; it does not scan a code or complete a Pairing. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `voice-for-terminal-simulator-demo-video` artifact and the setup screenshots as `voice-for-terminal-ui-test-screenshots`; the separate `voice-for-terminal-release-build` job checks the Release build without the Debug-only sample-clip code on PRs too.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 
@@ -219,7 +214,7 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
    - **Blocked network:** On a guest or client-isolated Wi-Fi, confirm the app names the likely causes (same Wi-Fi, a network that blocks devices, laptop asleep) instead of a raw network error.
    - **Local Network denied:** Turn off Local Network for the app in iOS Settings and confirm the same clear error appears.
    - **Firewall:** On an Omarchy laptop with `ufw` active, confirm the installer asked before using `sudo` and that dictation works afterwards.
-   - **Optional Tailscale:** With Tailscale set up on both devices, pair again, leave the Wi-Fi (use cellular), and confirm `Connected over Tailscale`.
+   - **Anywhere (needs Tailscale):** With Tailscale set up on both devices, pair again, leave the Wi-Fi (use cellular), and confirm `Connected over Tailscale`.
 2. **Locked Action Button / Lock Screen control start:** Lock the iPhone (Face ID away from face), press the Action Button or Lock Screen **Dictate** control, and confirm the orange mic dot and `Listening` Live Activity with ticking timer appear without unlocking or opening the app.
 3. **Auto-stop on silence & upload:** Speak a mixed Turkish + English prompt, pause for ~10 seconds, and confirm recording stops automatically, Live Activity transitions `Sending` -> `Sent` with transcript preview, text pastes into your laptop window, and the Live Activity auto-dismisses.
 4. **Manual second-press stop:** Start recording while locked, speak, and press the Action Button / Lock Screen control a second time mid-sentence to verify immediate stop and upload.

@@ -2,6 +2,10 @@
 
 /voice for terminal is an open-source iOS client for dictating to your own self-hosted /voice for terminal laptop receiver. It also includes an in-app **Offline Mic Test** that works without any server.
 
+## Getting the App
+
+Install /voice for terminal from TestFlight now, for early testing. The App Store comes next, for the public launch. The invite link is in [Get the App](../README.md#get-the-app).
+
 ## Testing Without a Server
 
 1. Open **/voice for terminal** on your iPhone. If the setup flow opens, tap **Skip**.
@@ -12,11 +16,11 @@
 
 ### Connection test fails (`Test Connection`)
 - Confirm the laptop receiver (`voice-for-terminal-server`) is running and reachable at `GET /health`.
-- Confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often stop devices from reaching each other, and a sleeping laptop does not answer.
+- **Same Wi-Fi** (default, nothing extra to install): confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often block device-to-device traffic, and a sleeping laptop does not answer.
 - Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
 - If you use a firewall on a Linux laptop, re-run the installer (or `python -m voice_for_terminal.firewall`) so the Wi-Fi port is open for your local network. On a Mac, allow incoming connections for the Receiver's Python in **System Settings > Network > Firewall > Options**. On Windows, see [Receiver Setup (Windows)](../README.md#receiver-setup-windows) for the firewall rules, and set the Wi-Fi to **Private network**.
 - If the app says the device on this Wi-Fi is not the laptop you paired, scan a fresh pairing code with `voice-for-terminal-pair`.
-- Away from your Wi-Fi, the optional Tailscale route needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
+- **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your laptop.
