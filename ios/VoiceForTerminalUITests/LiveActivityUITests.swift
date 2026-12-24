@@ -48,15 +48,13 @@ final class LiveActivityUITests: XCTestCase {
         )
         let env = ProcessInfo.processInfo.environment
         let app = XCUIApplication()
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_BASE_URL"] =
-            env["VOICE_FOR_TERMINAL_BASE_URL"] ?? "http://localhost:8765"
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TOKEN"] =
             env["VOICE_FOR_TERMINAL_TOKEN"] ?? "voice-for-terminal-simulator-demo-token"
         app.launchEnvironment["VOICE_FOR_TERMINAL_SAMPLE_CLIP_PATH"] = clipURL.path
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TIMEOUT"] = "90"
         // Longer than this test can take, so only the button can end the recording.
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_AUTO_STOP_DELAY"] = "900"
-        app.launch()
+        launch(app, receiver: env["VOICE_FOR_TERMINAL_BASE_URL"] ?? "http://localhost:8765")
 
         let dictateButton = app.buttons["dictateButton"]
         XCTAssertTrue(dictateButton.waitForExistence(timeout: 15), "Start Dictation button did not appear")
@@ -64,15 +62,17 @@ final class LiveActivityUITests: XCTestCase {
         connectToReceiver(in: app)
         dictateButton.tap()
         let status = app.staticTexts["dictationStatusLabel"]
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let error = app.staticTexts["dictationErrorLabel"]
+        let question = springboard.alerts.firstMatch
         XCTAssertTrue(
             status.waitForExistence(timeout: 15),
-            "Dictation did not start: button \(dictateButton.label), on \(dictateButton.isEnabled), \(error.exists ? error.label : "no error")"
+            "Dictation did not start: button \(dictateButton.label), on \(dictateButton.isEnabled), \(error.exists ? error.label : "no error"), "
+                + (question.exists ? question.label : "no question of iOS")
         )
         XCTAssertTrue(status.label.contains("Recording"), "Expected Recording, got: \(status.label)")
 
         XCTAssertTrue(leave(app), "The app stays in front after the Home button")
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let stopButton = springboard.buttons["Stop and send"].firstMatch
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
         top.press(forDuration: 1.5)

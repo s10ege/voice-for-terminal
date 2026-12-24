@@ -1,6 +1,26 @@
 import XCTest
 
 extension XCTestCase {
+    /// Launches the app and makes sure that this launch is on screen. iOS can put an app there that it started
+    /// itself, without the settings of the test: that one uses the real microphone and asks for it. The mark
+    /// is a number of slashes at the end of the address, which the app shows and leaves out when it connects.
+    @MainActor
+    func launch(_ app: XCUIApplication, receiver baseURL: String) {
+        let address = app.textFields.firstMatch
+        for attempt in 1...3 {
+            let marked = baseURL + String(repeating: "/", count: Int.random(in: 1...100))
+            app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_BASE_URL"] = marked
+            app.launch()
+            if address.waitForExistence(timeout: 30) {
+                let isMarked = NSPredicate(format: "value == %@", marked)
+                let shown = XCTNSPredicateExpectation(predicate: isMarked, object: address)
+                if XCTWaiter.wait(for: [shown], timeout: 15) == .completed { return }
+            }
+            print("Launch \(attempt) is not on screen: \(address.exists ? "\(address.value ?? "")" : "no address")")
+        }
+        XCTFail("The app on screen was not started with the settings of the test")
+    }
+
     /// Taps Test Connection until the app shows Connected.
     @MainActor
     func connectToReceiver(in app: XCUIApplication) {

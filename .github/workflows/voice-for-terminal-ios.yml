@@ -105,7 +105,7 @@ jobs:
             xcrun simctl bootstatus "$SIM_ID" -b > /dev/null
             sleep 8
             xcrun simctl install "$SIM_ID" "$APP"
-            xcrun simctl privacy "$SIM_ID" grant microphone com.example.voice-for-terminal
+            [ "$MODE" = question ] || xcrun simctl privacy "$SIM_ID" grant microphone com.example.voice-for-terminal
           }
           # run <name> <iterations> <class or class/test>
           run() {
@@ -124,7 +124,7 @@ jobs:
               -resultBundlePath "ios/build/$1.xcresult" \
               CODE_SIGN_STYLE=Manual \
               CODE_SIGN_IDENTITY=- > "${RUNNER_TEMP}/$1.log" 2>&1 || RESULT=1
-            grep -E "^(Home |OBSERVE|CONTROL|BURST|COUNT|PICTURE|Live Activity buttons)|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$1.log" |
+            grep -E "^(Home |Launch |OBSERVE|CONTROL|BURST|COUNT|PICTURE|Live Activity buttons)|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$1.log" |
               sed "s/^/[$1] /" || tail -30 "${RUNNER_TEMP}/$1.log"
           }
           DOUBLE=LiveActivityUITests
