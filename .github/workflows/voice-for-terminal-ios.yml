@@ -13,7 +13,7 @@ on:
 jobs:
   voice-for-terminal-build-and-test:
     name: Build & Unit Tests (iOS Simulator)
-    runs-on: macos-26
+    runs-on: xcode-27
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
 
@@ -113,7 +113,7 @@ jobs:
   # Catches errors that only a Release build for a real iPhone shows. Nothing is packaged or uploaded.
   voice-for-terminal-release-build:
     name: Release Build Check (iOS)
-    runs-on: macos-26
+    runs-on: xcode-27
     permissions:
       contents: read
 
@@ -146,6 +146,17 @@ jobs:
             exit 1
           }
 
+      - name: Check the SDK and the oldest iOS version
+        run: |
+          PLIST="${RUNNER_TEMP}/release-build/Build/Products/Release-iphoneos/VoiceForTerminal.app/Info.plist"
+          SDK=$(plutil -extract DTSDKName raw "$PLIST")
+          OLDEST=$(plutil -extract MinimumOSVersion raw "$PLIST")
+          echo "Built with ${SDK}, runs on iOS ${OLDEST} and later"
+          if [[ "$SDK" != iphoneos27* || "$OLDEST" != "18.0" ]]; then
+            echo "Expected an iOS 27 SDK and iOS 18.0 as the oldest version" >&2
+            exit 1
+          fi
+
   # Signs manually with the imported Apple Distribution certificate and one App Store
   # provisioning profile per target. Automatic signing archives with a development
   # profile, which Apple cannot create for a team without a registered device; an App
@@ -158,7 +169,7 @@ jobs:
     if: >-
       needs.voice-for-terminal-build-and-test.outputs.asc_ready == 'true' &&
       github.event_name == 'workflow_dispatch' && inputs.upload_to_testflight
-    runs-on: macos-26
+    runs-on: xcode-27
     # One upload at a time across all branches, so build numbers reach Apple in rising order.
     concurrency:
       group: voice-for-terminal-testflight
@@ -328,7 +339,7 @@ jobs:
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 25
 
     steps:
