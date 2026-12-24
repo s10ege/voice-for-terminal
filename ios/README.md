@@ -242,21 +242,13 @@ The `voice-for-terminal-app-store-screenshots` job makes one set of pictures for
 gh workflow run voice-for-terminal-ios.yml --ref <branch> -f app_store_screenshots=true
 ```
 
-`AppStoreScreenshotTests` drives a Debug build with made-up data and no Receiver, on one Simulator for each [display size Apple asks for](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications). `ios/Scripts/app_store_screenshots.py` makes the pictures from these screens:
+`AppStoreScreenshotTests` drives a Debug build with made-up data and no Receiver, on one Simulator for each [display size Apple asks for](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications). `ios/Scripts/app_store_screenshots.py` makes the pictures from these screens. It fails if a screen is missing or has a size Apple does not accept, but still finishes the other pictures. The `voice-for-terminal-app-store-pictures` artifact holds:
 
-| Picture | From the Simulator | Drawn by the script |
-| --- | --- | --- |
-| `1-main-screen` | all of it | nothing |
-| `2-pairing` | the question that asks for confirmation | the computer with the Pairing QR code, because the Simulator has no camera |
-| `3-lock-screen-widget` | the Lock Screen | the round widget, because no documented test call adds one to the Lock Screen |
-| `4-lock-screen-recording` | all of it | nothing |
-| `5-computer` | nothing | the two windows |
+- `store-large-...` and `store-medium-...`: the App Store pictures, with one line of text above each. The script draws what the Simulator cannot show: the computer with the Pairing QR code and with the Transcript, and the round widget on the Lock Screen, because no documented test call adds one.
+- `store-real-large-...` and `store-real-medium-...`: another App Store set, made only from real screens of the app.
+- `github-...`: small pictures without the line of text for `docs/images/`, and `github-pictures.md` with their captions and alt texts for the README.
 
-It fails if a screen is missing or has a size Apple does not accept, but still finishes the other pictures. The `voice-for-terminal-app-store-screenshots` artifact holds:
-
-- `final/large` and `final/medium`: the App Store pictures, with one line of text above each.
-- `final/readme`: small pictures without that line for `docs/images/`, and `pictures.md` with their captions and alt texts for the README.
-- `raw`: the plain screens.
+The plain screens are in the `voice-for-terminal-app-store-screens` artifact.
 
 Run it again after a change to a screen it shows.
 
