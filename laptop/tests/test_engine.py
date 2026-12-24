@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import errno
 import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -17,10 +18,11 @@ import ctranslate2
 import faster_whisper
 from faster_whisper.tokenizer import Tokenizer
 import huggingface_hub
+from huggingface_hub.errors import HFValidationError, HfHubHTTPError, LocalEntryNotFoundError, RepositoryNotFoundError
 import numpy as np
 import pytest
 
-from voice_for_terminal import engine, speed
+from voice_for_terminal import engine, speed, transcribe
 from voice_for_terminal.config import Config, ConfigError
 from voice_for_terminal.engine import EngineChoice, Facts, choose_engine, load_transcriber
 from voice_for_terminal.speed import SAMPLE_CLIP
@@ -516,7 +518,7 @@ def test_mlx_transcribes_clip_with_per_dictation_language(
     def transcribe(audio, *, path_or_hf_repo, language, initial_prompt, condition_on_previous_text):
         if language == "invalid":
             raise ValueError("Unsupported language")
-        assert path_or_hf_repo == MLX_TURBO[1]
+        assert path_or_hf_repo == f"/cache/{MLX_TURBO[1]}"
         assert audio.ndim == 1 and audio.dtype == "float32"
         assert initial_prompt == "GitHub"
         assert not condition_on_previous_text
@@ -528,9 +530,10 @@ def test_mlx_transcribes_clip_with_per_dictation_language(
     monkeypatch.setitem(sys.modules, "mlx.core", core)
     module = SimpleNamespace(ModelHolder=holder, transcribe=transcribe)
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", module)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda model, **kw: f"/cache/{model}")
     receiver, choice = load_transcriber(Config(language=configured, initial_prompt=" GitHub "), APPLE_SILICON)
     assert choice.engine == "mlx"
-    assert loaded == [(MLX_TURBO[1], "fp16")]
+    assert loaded == [(f"/cache/{MLX_TURBO[1]}", "fp16")]
 
     clip = SAMPLE_CLIP.read_bytes()
     for language in ("tr", "en", None):
@@ -567,6 +570,105 @@ def _install_fake_mlx(monkeypatch: pytest.MonkeyPatch, calls: list[object]) -> N
     monkeypatch.setitem(sys.modules, "mlx.core", core)
     module = SimpleNamespace(ModelHolder=SimpleNamespace(get_model=lambda path, dtype: None), transcribe=transcribe)
     monkeypatch.setitem(sys.modules, "mlx_whisper.transcribe", module)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda model, **kw: f"/cache/{model}")
+
+
+def test_an_interrupted_mlx_download_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe, "_DOWNLOAD_RETRY_SECONDS", 0)
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda *args, **kw: pytest.fail("the smaller model was loaded"))
+    online = iter([False, False, True])
+
+    def download(model: str, *, local_files_only: bool = False) -> str:
+        if local_files_only or not next(online):
+            raise ConnectionError("connection lost")
+        return f"/cache/{model}"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    _, choice = load_transcriber(Config(), APPLE_SILICON)
+
+    assert choice.engine == "mlx"
+    assert caplog.text.count("could not be downloaded (connection lost)") == 2
+
+
+def test_ctrl_c_reaches_the_mlx_model_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python delivers it to the main thread only, and waits at exit for a download on another one.
+    _install_fake_mlx(monkeypatch, [])
+    threads: list[threading.Thread] = []
+
+    def download(model: str, **kwargs: object) -> str:
+        threads.append(threading.current_thread())
+        return f"/cache/{model}"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    load_transcriber(Config(), APPLE_SILICON)
+
+    assert threads == [threading.current_thread()]
+
+
+def test_an_mlx_model_on_disk_is_used_when_the_download_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe.time, "sleep", lambda seconds: pytest.fail("the download was tried again"))
+
+    def download(model: str, *, local_files_only: bool = False) -> str:
+        if not local_files_only:
+            raise RuntimeError("the proxy refused the connection")
+        return f"/cache/{model}"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    assert load_transcriber(Config(), APPLE_SILICON)[1].engine == "mlx"
+
+
+@pytest.mark.parametrize(
+    ("model", "error"),
+    [
+        ("example/missing", RepositoryNotFoundError.__new__(RepositoryNotFoundError)),
+        ("not a name", HFValidationError()),
+        ("medium", ConnectionError("connection lost")),
+        ("", OSError(errno.ENOSPC, "No space left on device")),
+        ("", RuntimeError("IO Error: No space left on device (os error 28)")),
+        ("", PermissionError(errno.EACCES, "Permission denied", "/cache")),
+        ("", OSError(errno.EROFS, "Read-only file system", "/cache")),
+        ("", NotADirectoryError(errno.ENOTDIR, "Not a directory", "/cache")),
+        ("", HfHubHTTPError("Invalid credentials", response=SimpleNamespace(status_code=401, headers={}, request=None))),
+    ],
+    ids=["missing", "invalid", "faster-whisper-name-offline", "disk-full", "disk-full-in-hf-xet", "no-access",
+         "read-only", "not-a-folder", "wrong-hugging-face-token"],
+)
+def test_a_download_that_cannot_succeed_still_falls_back(
+    monkeypatch: pytest.MonkeyPatch, model: str, error: Exception
+) -> None:
+    _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe.time, "sleep", lambda seconds: pytest.fail("the download was tried again"))
+    monkeypatch.setattr(faster_whisper, "WhisperModel", lambda model, **kw: None)
+
+    def download(model: str, **kwargs: object) -> str:
+        raise error
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    _, choice = load_transcriber(Config(model=model), APPLE_SILICON)
+
+    assert (choice.engine, choice.model) == ("faster-whisper", "medium" if model == "medium" else "small")
+
+
+def test_a_missing_mlx_model_in_offline_mode_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe.time, "sleep", lambda seconds: pytest.fail("the download was tried again"))
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_OFFLINE", True)
+
+    def download(model: str, **kwargs: object) -> str:
+        raise LocalEntryNotFoundError("outgoing traffic has been disabled")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    with pytest.raises(transcribe.TranscriptionError, match="outgoing traffic has been disabled"):
+        load_transcriber(Config(engine="mlx"), APPLE_SILICON)
 
 
 def test_mlx_silent_clip_gives_an_empty_transcript_and_pastes_nothing(

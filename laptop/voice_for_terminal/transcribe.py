@@ -6,14 +6,17 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import ctypes
+import errno
 import gc
 import glob
+import importlib
 import io
 import logging
 import os
 import site
 import sys
 import threading
+import time
 from typing import Any
 
 import numpy as np
@@ -27,6 +30,8 @@ VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
 CPU_COMPUTE_TYPE = "int8"
+_DOWNLOAD_RETRY_SECONDS = 10.0
+_CACHE_FOLDER_ERRORS = frozenset({errno.ENOSPC, errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOTDIR})
 # FFmpeg's names of the only containers it may read: .m4a from the app, the demo and the iOS Shortcut,
 # .wav for the speed check, .wav and .mp3 for the accuracy benchmark.
 AUDIO_CONTAINERS = "mov,wav,mp3"
@@ -362,6 +367,39 @@ def _keep_speech(audio: np.ndarray) -> np.ndarray:
     return np.concatenate([audio[:0], *(audio[c["start"] : c["end"]] for c in get_speech_timestamps(audio))])
 
 
+def _download_mlx_model(model: str) -> str:
+    """The local folder of the model. A download that stops is tried again, because it is no fault of MLX."""
+    from huggingface_hub import constants, snapshot_download
+    from huggingface_hub.errors import HFValidationError, RepositoryNotFoundError
+
+    if os.path.isdir(model):
+        return model
+    while True:
+        try:
+            return snapshot_download(model)
+        except (HFValidationError, RepositoryNotFoundError):
+            raise
+        except Exception as exc:
+            with contextlib.suppress(Exception):
+                return snapshot_download(model, local_files_only=True)
+            # Without a "/" it is a faster-whisper name. Waiting does not help in offline mode, with a wrong
+            # Hugging Face token, or with a cache folder that is full or cannot be written; hf_xet reports a
+            # full disk in the text only.
+            if (
+                "/" not in model
+                or constants.HF_HUB_OFFLINE
+                or getattr(getattr(exc, "response", None), "status_code", None) == 401
+                or getattr(exc, "errno", None) in _CACHE_FOLDER_ERRORS
+                or "No space left on device" in str(exc)
+            ):
+                raise
+            logger.warning(
+                "The speech model could not be downloaded (%s). Trying again in %.0f seconds.",
+                exc, _DOWNLOAD_RETRY_SECONDS,
+            )
+        time.sleep(_DOWNLOAD_RETRY_SECONDS)
+
+
 class MLXTranscriber:
     """Transcribe Clips with MLX Whisper's process-wide model cache."""
 
@@ -374,6 +412,9 @@ class MLXTranscriber:
         self._language = language.strip() or None
         self._initial_prompt = initial_prompt.strip() or None
         try:
+            # A broken MLX is noticed before the download, which runs on this thread so that Ctrl+C stops it.
+            self._worker.submit(importlib.import_module, "mlx_whisper.transcribe").result()
+            self._model_path = _download_mlx_model(model_path)
             self._transcribe, self.device = self._worker.submit(self._load).result()
         except Exception as exc:
             raise TranscriptionError(f"Failed to load MLX Whisper model {model_path}: {exc}") from exc
