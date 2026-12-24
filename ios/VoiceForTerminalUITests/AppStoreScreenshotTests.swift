@@ -26,6 +26,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         let button = app.buttons["dictateButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 60), "Start Dictation button did not appear")
         XCTAssertTrue(button.isEnabled, "Start Dictation should be enabled with a paired Receiver")
+        XCTAssertTrue(notification.waitForNonExistence(timeout: 20), "A notification covers the app")
         try save("1-main-screen")
     }
 
@@ -54,38 +55,68 @@ final class AppStoreScreenshotTests: XCTestCase {
     /// clock to a few minutes before 9:41 and runs this test on its own, which waits for the minute to start.
     @MainActor
     func test3LockScreen() throws {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let clock = springboard.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '9:41'")).firstMatch
+        let recording = springboard.staticTexts["Recording"]
         let app = try launchPaired()
-        XCTAssertTrue(app.buttons["dictateButton"].waitForExistence(timeout: 60))
 
+        // The first Live Activity is slow, and iOS asks once below it whether the app may show them.
+        // Both, and notifications, are out of the way before the minute that counts.
+        startDictation(in: app)
         lockAndWake()
-        clearNotifications(in: springboard)
+        XCTAssertTrue(recording.waitForExistence(timeout: 60), "The Lock Screen does not show the Live Activity")
+        let allow = springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        clearNotifications()
         unlock(app)
+        app.buttons["dictateButton"].tap()
+        XCTAssertTrue(
+            app.staticTexts["dictationStatusLabel"].waitForNonExistence(timeout: 30),
+            "The Dictation did not end"
+        )
 
         try waitUntilNineFortyOne()
         lockAndWake()
         XCTAssertTrue(clock.waitForExistence(timeout: 10), "The Lock Screen clock does not show 9:41")
-        // The script draws the round widget below the clock.
+        // The script draws the round widget in the row below the clock.
         let clockBottom = clock.frame.maxY / springboard.frame.height
         try save("3-lock-screen-widget")
         try Data("\(clockBottom)".utf8).write(to: folder.appendingPathComponent("clock-bottom.txt"))
         unlock(app)
 
-        app.buttons["dictateButton"].tap()
-        XCTAssertTrue(
-            app.staticTexts["dictationStatusLabel"].waitForExistence(timeout: 15),
-            "The Dictation did not start"
-        )
+        startDictation(in: app)
         lockAndWake()
-        let isShown = springboard.staticTexts["Recording"].waitForExistence(timeout: 15)
+        let isShown = recording.waitForExistence(timeout: 15)
         try save("4-lock-screen-recording")
+        let showsTime = clock.exists
 
         print("Lock Screen elements:\n\(springboard.debugDescription)")
         XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
+        XCTAssertTrue(showsTime, "The Lock Screen clock does not show 9:41")
         XCTAssertTrue(springboard.buttons["Stop and send"].exists, "The Live Activity has no Stop button")
-        XCTAssertTrue(clock.exists, "The Lock Screen clock does not show 9:41")
-        XCTAssertFalse(notification(in: springboard).exists, "A notification is on the Lock Screen")
+        XCTAssertFalse(allow.exists, "iOS still asks whether to allow Live Activities")
+        XCTAssertFalse(notification.exists, "A notification is on the Lock Screen")
+    }
+
+    /// A second attempt must not start on a locked Simulator.
+    override func tearDown() async throws {
+        guard folder.path != "/" else { return }
+        await MainActor.run { XCUIDevice.shared.press(.home) }
+    }
+
+    @MainActor
+    private var springboard: XCUIApplication {
+        XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    }
+
+    @MainActor
+    private func startDictation(in app: XCUIApplication) {
+        let button = app.buttons["dictateButton"]
+        XCTAssertTrue(button.waitForExistence(timeout: 60), "Start Dictation button did not appear")
+        button.tap()
+        XCTAssertTrue(
+            app.staticTexts["dictationStatusLabel"].waitForExistence(timeout: 30),
+            "The Dictation did not start"
+        )
     }
 
     @MainActor
@@ -113,25 +144,28 @@ final class AppStoreScreenshotTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
+    /// Home only wakes a Lock Screen that went dark, so it is pressed twice. The app cannot come to the
+    /// front while the Simulator still unlocks.
     @MainActor
     private func unlock(_ app: XCUIApplication) {
-        XCUIDevice.shared.press(.home)
-        // The app cannot come to the front while the Simulator still unlocks.
-        Thread.sleep(forTimeInterval: 5)
+        for _ in 0..<2 {
+            XCUIDevice.shared.press(.home)
+            Thread.sleep(forTimeInterval: 3)
+        }
         app.activate()
     }
 
     /// iOS itself sends one on a new Simulator. Its label starts with the app and how long ago it came.
     @MainActor
-    private func notification(in springboard: XCUIApplication) -> XCUIElement {
+    private var notification: XCUIElement {
         springboard.buttons.matching(NSPredicate(format: "label CONTAINS ' ago, ' OR label CONTAINS 'now, '")).firstMatch
     }
 
     @MainActor
-    private func clearNotifications(in springboard: XCUIApplication) {
-        let item = notification(in: springboard)
-        for _ in 0..<3 where item.waitForExistence(timeout: 5) {
-            item.swipeLeft()
+    private func clearNotifications() {
+        for _ in 0..<3 {
+            guard notification.waitForExistence(timeout: 5) else { return }
+            notification.swipeLeft()
             let clear = springboard.buttons["Clear"]
             if clear.waitForExistence(timeout: 5) { clear.tap() }
         }

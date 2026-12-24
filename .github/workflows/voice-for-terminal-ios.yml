@@ -566,7 +566,7 @@ jobs:
     name: App Store Screenshots
     if: github.event_name == 'workflow_dispatch' && inputs.app_store_screenshots
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
 
@@ -581,6 +581,7 @@ jobs:
 
       - name: Install tools
         run: |
+          ls /System/Library/Fonts/SFNS.ttf /System/Library/Fonts/SFNSMono.ttf
           python -m pip install "pillow>=12,<14" "segno>=1.6,<2"
           brew install xcodegen
 
@@ -649,6 +650,7 @@ jobs:
               -destination "platform=iOS Simulator,id=${SIM_ID}" \
               -derivedDataPath ios/build/DerivedData \
               CODE_SIGN_STYLE=Manual \
+              -resultBundlePath "${RUNNER_TEMP}/$(uuidgen).xcresult" \
               CODE_SIGN_IDENTITY=- \
               "$@"
           }
@@ -676,7 +678,7 @@ jobs:
             take "-only-testing:${TESTS}/test1MainScreen" "-only-testing:${TESTS}/test2Pairing" || FAILED=1
             # A slow Simulator can miss the minute or fail to open the app, so there is a second attempt.
             lock_screen() {
-              sudo date "$(date +%m%d)0937$(date +%Y)"
+              sudo date "$(date +%m%d)0935$(date +%Y)"
               take "-only-testing:${TESTS}/test3LockScreen"
             }
             lock_screen || lock_screen || FAILED=1

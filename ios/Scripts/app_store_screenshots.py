@@ -164,6 +164,7 @@ def pairing_screen(question: Image.Image, fonts: Fonts) -> Image.Image:
 def widget_screen(lock_screen: Image.Image, clock_bottom: float) -> Image.Image:
     """The round widget as iOS shows it: a microphone on a light, see-through circle below the clock."""
     width, height = lock_screen.size
+    # Measured in the iOS 26 Simulator: the row for widgets starts a little above the end of the clock's frame.
     scale = 4  # drawn larger first so that the edges are smooth
     side = round(width * 0.17)
     big = side * scale
@@ -182,7 +183,7 @@ def widget_screen(lock_screen: Image.Image, clock_bottom: float) -> Image.Image:
     draw.rounded_rectangle(at(0.41, 0.725, 0.59, 0.767), radius=line / 2, fill=255)
 
     screen = lock_screen.copy()
-    place = ((width - side) // 2, round(height * clock_bottom + width * 0.02))
+    place = ((width - side) // 2, round(height * clock_bottom - width * 0.05))
     for layer in (circle, microphone):
         screen.paste((255, 255, 255), place, layer.resize((side, side), Image.Resampling.LANCZOS))
     return screen
