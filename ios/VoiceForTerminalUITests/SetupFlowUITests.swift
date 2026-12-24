@@ -12,6 +12,23 @@ final class SetupFlowUITests: XCTestCase {
         add(attachment)
     }
 
+    // After the Live Activity test, the app on screen was once still paired, as if it had not started with
+    // this test's environment. Only a filled Receiver address leads to another launch: an unpaired app that
+    // does not open the setup flow fails after the first one. The screenshot shows that it happened again.
+    @MainActor
+    private func launchUnpaired(_ app: XCUIApplication) {
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
+        let skipButton = app.buttons["setupFlowSkipButton"]
+        let address = app.textFields.firstMatch
+        for attempt in 1...3 {
+            app.launch()
+            if skipButton.waitForExistence(timeout: 15) { return }
+            guard address.exists, (address.value as? String)?.hasPrefix("http") == true else { break }
+            attachScreenshot("0-unpaired-launch-\(attempt)-was-paired")
+        }
+        XCTFail("The setup flow did not open in an unpaired launch")
+    }
+
     private func checkTailscaleShare(in app: XCUIApplication) {
         let sheet = app.otherElements["ActivityListView"]
         // The first share sheet on a cold Simulator can stall the app for longer than 5 seconds.
@@ -51,8 +68,7 @@ final class SetupFlowUITests: XCTestCase {
     @MainActor
     func testUnpairedLaunchWalksThroughInstallAndBothConnectionChoicesThenSkipReachesSettings() throws {
         let app = XCUIApplication()
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
-        app.launch()
+        launchUnpaired(app)
 
         let command = app.staticTexts["installCommandText"]
         XCTAssertTrue(command.waitForExistence(timeout: 15), "Install command step did not open at launch")
@@ -156,8 +172,7 @@ final class SetupFlowUITests: XCTestCase {
     @MainActor
     func testSetupGuideShowsBothConnectionChoicesAndTailscaleWalkthrough() throws {
         let app = XCUIApplication()
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
-        app.launch()
+        launchUnpaired(app)
 
         XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
         app.buttons["setupFlowSkipButton"].tap()
@@ -233,8 +248,7 @@ final class SetupFlowUITests: XCTestCase {
     @MainActor
     func testSetupGuideListsTheTriggersEasiestFirst() throws {
         let app = XCUIApplication()
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
-        app.launch()
+        launchUnpaired(app)
 
         XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
         app.buttons["setupFlowSkipButton"].tap()
@@ -267,9 +281,8 @@ final class SetupFlowUITests: XCTestCase {
     @MainActor
     func testTailscaleComputerChoiceWorksWithTheLargestText() throws {
         let app = XCUIApplication()
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        launchUnpaired(app)
 
         // The list only creates rows near the screen, and at this size the rows below start further down.
         XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
