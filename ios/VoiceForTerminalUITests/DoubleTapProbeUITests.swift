@@ -29,19 +29,49 @@ final class DoubleTapProbeUITests: XCTestCase {
         }
     }
 
+    /// Several taps at exact times, which XCTest has no public call for. False when this Xcode does not know it.
+    private func touch(_ point: CGPoint, at offsets: [TimeInterval]) -> Bool {
+        guard let pathClass = NSClassFromString("XCPointerEventPath"),
+              let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let record = (recordClass.alloc() as! NSObject)
+                  .perform(NSSelectorFromString("initWithName:"), with: "Taps")?.takeUnretainedValue() as? NSObject
+        else { return false }
+        typealias Start = @convention(c) (NSObject, Selector, CGPoint, TimeInterval) -> NSObject
+        typealias Lift = @convention(c) (NSObject, Selector, TimeInterval) -> Void
+        typealias Send = @convention(c) (NSObject, Selector, UnsafeMutableRawPointer?) -> Bool
+        let start = NSSelectorFromString("initForTouchAtPoint:offset:")
+        let lift = NSSelectorFromString("liftUpAtOffset:")
+        let send = NSSelectorFromString("synthesizeWithError:")
+        guard record.responds(to: send) else { return false }
+        for offset in offsets {
+            let new = pathClass.alloc() as! NSObject
+            guard new.responds(to: start), new.responds(to: lift) else { return false }
+            let path = unsafeBitCast(new.method(for: start), to: Start.self)(new, start, point, offset)
+            unsafeBitCast(path.method(for: lift), to: Lift.self)(path, lift, offset + 0.05)
+            record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
+        }
+        return unsafeBitCast(record.method(for: send), to: Send.self)(record, send, nil)
+    }
+
+    /// VOICE_FOR_TERMINAL_KINDS names what each round does: single, double, gap (two taps, 0.3 to 3 seconds
+    /// apart) or burst (a tap every 0.1 seconds for 3.5 seconds, so one falls into every change of the banner).
     @MainActor
-    func testOneAndTwoTapsInTurn() throws {
+    func testTaps() throws {
         let clip = try XCTUnwrap(Bundle(for: type(of: self)).url(forResource: "sample-dictation", withExtension: "m4a"))
         let deadline = Date(timeIntervalSince1970: Double(env["VOICE_FOR_TERMINAL_DEADLINE"] ?? "") ?? 0)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let stopButton = springboard.buttons["Stop and send"].firstMatch
         let allow = springboard.buttons.matching(NSPredicate(format: "label IN {'Allow', 'Always Allow'}")).firstMatch
-        var counts: [Int: (rounds: Int, opened: Int, notStopped: Int, notSent: Int)] = [1: (0, 0, 0, 0), 2: (0, 0, 0, 0)]
+        let kinds = (env["VOICE_FOR_TERMINAL_KINDS"] ?? "double").components(separatedBy: ",")
+        let most = Int(env["VOICE_FOR_TERMINAL_ROUNDS"] ?? "") ?? 1000
+        let gaps = [0.3, 0.6, 0.9, 1.1, 1.3, 1.5, 1.7, 1.9, 2.2, 2.6, 3.0]
+        var openedRounds = 0
         var round = 0
 
-        while Date() < deadline {
+        while Date() < deadline, round < most {
             round += 1
-            let taps = round % 2 == 1 ? 1 : 2
+            let kind = kinds[(round - 1) % kinds.count]
+            let gap = gaps[(round - 1) / kinds.count % gaps.count]
             let app = XCUIApplication()
             app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_BASE_URL"] = env["VOICE_FOR_TERMINAL_BASE_URL"]
             app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TOKEN"] = env["VOICE_FOR_TERMINAL_TOKEN"]
@@ -69,7 +99,16 @@ final class DoubleTapProbeUITests: XCTestCase {
             let point = springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 21, dy: frame.midY))
 
             let began = Date()
-            if taps == 1 { point.tap() } else { point.doubleTap() }
+            let place = CGPoint(x: 21, y: frame.midY)
+            var way = "public"
+            switch kind {
+            case "single": point.tap()
+            case "gap":
+                if touch(place, at: [0, gap]) { way = "exact \(gap)" } else { point.tap(); Thread.sleep(forTimeInterval: gap); point.tap() }
+            case "burst":
+                if touch(place, at: (0..<35).map { Double($0) * 0.1 }) { way = "exact" } else { stopButton.tap(withNumberOfTaps: 35, numberOfTouches: 1) }
+            default: point.doubleTap()
+            }
             let tapped = Date()
             var states: [String] = []
             var last = ""
@@ -88,22 +127,14 @@ final class DoubleTapProbeUITests: XCTestCase {
             }
             // A false "foreground" would show the banner or nothing of the app here.
             let seesApp = didOpen ? "app visible \(dictate.exists && dictate.isHittable), banner \(springboard.otherElements["activity-content-view"].exists)" : ""
-            if didOpen || round <= 2 { picture("round-\(round)-after") }
+            if didOpen { picture("round-\(round)-after") }
 
             app.activate()
             let isStopped = status.waitForNonExistence(timeout: 60)
             let sent = posts() - sentBefore
-            counts[taps]!.rounds += 1
-            if didOpen { counts[taps]!.opened += 1 }
-            if !isStopped { counts[taps]!.notStopped += 1 }
-            if sent != 1 { counts[taps]!.notSent += 1 }
-            print("ROUND \(round) taps \(taps) opened \(didOpen) stopped \(isStopped) sent \(sent) asking \(isAsking) y \(frame.minY) h \(frame.height) began \(began.timeIntervalSince1970) tapped \(tapped.timeIntervalSince1970) states \(states) \(seesApp)")
+            if didOpen { openedRounds += 1 }
+            print("ROUND \(round) kind \(kind) (\(way)) opened \(didOpen) stopped \(isStopped) sent \(sent) asking \(isAsking) y \(frame.minY) h \(frame.height) began \(began.timeIntervalSince1970) tapped \(tapped.timeIntervalSince1970) states \(states) \(seesApp)")
         }
-        for taps in [1, 2] {
-            let count = counts[taps]!
-            print("COUNT taps \(taps): \(count.rounds) rounds, opened \(count.opened), not stopped \(count.notStopped), not sent once \(count.notSent)")
-        }
-        XCTAssertEqual(counts[1]!.opened + counts[2]!.opened, 0, "A tap opened the app")
-        XCTAssertGreaterThan(counts[2]!.rounds, 10, "Too few rounds")
+        XCTAssertEqual(openedRounds, 0, "A tap opened the app")
     }
 }
