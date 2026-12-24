@@ -691,10 +691,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: python ios/Scripts/app_store_screenshots.py ios/build/app-store/raw ios/build/app-store/final
 
-      - name: Upload App Store pictures
+      - name: Upload the finished pictures
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: voice-for-terminal-app-store-screenshots
-          path: ios/build/app-store/
+          name: voice-for-terminal-app-store-pictures
+          path: ios/build/app-store/final/
+          if-no-files-found: warn
+
+      - name: Upload the plain screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-app-store-screens
+          path: ios/build/app-store/raw/
           if-no-files-found: warn

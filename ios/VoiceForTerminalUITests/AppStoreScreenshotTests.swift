@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Takes the screens for the pictures on the App Store page and in the README from the real app, with
@@ -27,7 +28,16 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 60), "Start Dictation button did not appear")
         XCTAssertTrue(button.isEnabled, "Start Dictation should be enabled with a paired Receiver")
         XCTAssertTrue(notification.waitForNonExistence(timeout: 20), "A notification covers the app")
-        try save("1-main-screen")
+        try save("main-screen")
+
+        startDictation(in: app)
+        button.tap()
+        let transcript = app.staticTexts["lastDictationText"]
+        for _ in 0..<4 where !transcript.waitForExistence(timeout: 3) || !transcript.isHittable {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(transcript.label.hasPrefix("Sent:"), "Expected the Transcript, got: \(transcript.label)")
+        try save("transcript")
     }
 
     @MainActor
@@ -39,15 +49,19 @@ final class AppStoreScreenshotTests: XCTestCase {
         )
         app.launch()
 
-        let skip = app.buttons["setupFlowSkipButton"]
-        XCTAssertTrue(skip.waitForExistence(timeout: 60), "The setup flow did not open")
-        skip.tap()
+        let next = app.buttons["setupFlowNextButton"]
+        XCTAssertTrue(next.waitForExistence(timeout: 60), "The setup flow did not open")
+        next.tap()
+        XCTAssertTrue(app.buttons["connectionModeSameWiFiButton"].waitForExistence(timeout: 30))
+        try save("connection-choice")
+
+        app.buttons["setupFlowSkipButton"].tap()
         let scan = app.buttons["scanPairingCodeButton"]
         XCTAssertTrue(scan.waitForExistence(timeout: 30))
         scan.tap()
         let alert = app.alerts["Pair with Receiver?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 30), "Pairing did not ask for confirmation")
-        try save("2-pairing")
+        try save("pairing-question")
         alert.buttons["Cancel"].tap()
     }
 
@@ -77,16 +91,18 @@ final class AppStoreScreenshotTests: XCTestCase {
         try waitUntilNineFortyOne()
         lockAndWake()
         XCTAssertTrue(clock.waitForExistence(timeout: 10), "The Lock Screen clock does not show 9:41")
-        // The script draws the round widget in the row below the clock.
+        // The script draws the round widget in the row below the clock, with the symbol the app uses.
         let clockBottom = clock.frame.maxY / springboard.frame.height
-        try save("3-lock-screen-widget")
+        try save("lock-screen")
         try Data("\(clockBottom)".utf8).write(to: folder.appendingPathComponent("clock-bottom.txt"))
+        let symbol = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 200))
+        try XCTUnwrap(symbol?.pngData()).write(to: folder.appendingPathComponent("microphone.png"))
         unlock(app)
 
         startDictation(in: app)
         lockAndWake()
         let isShown = recording.waitForExistence(timeout: 15)
-        try save("4-lock-screen-recording")
+        try save("lock-screen-recording")
         let showsTime = clock.exists
 
         print("Lock Screen elements:\n\(springboard.debugDescription)")
@@ -127,7 +143,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["VOICE_FOR_TERMINAL_SAMPLE_CLIP_PATH"] = clip.path
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TOKEN"] = "example-token"
-        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TRANSCRIPT"] = "An invented sentence."
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_TRANSCRIPT"] = "Let us move the meeting to Thursday and send the new plan today."
         // Long enough that the Dictation still records when the Lock Screen is shown.
         app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_AUTO_STOP_DELAY"] = "280"
         app.launch()

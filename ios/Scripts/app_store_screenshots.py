@@ -3,10 +3,12 @@
 Usage: app_store_screenshots.py RAW_DIR OUT_DIR [--font FILE] [--mono-font FILE]
        app_store_screenshots.py --pairing-code
 
-RAW_DIR holds one folder per display size. OUT_DIR gets the same folders with the App Store pictures:
-the size of the raw screen, one short line of text, one plain background, no device frame.
-OUT_DIR/readme gets small ones without that line and the Markdown to show them with alt text.
-Accepted sizes and formats:
+RAW_DIR holds one folder per display size. OUT_DIR gets these files:
+- store-<size>-...: the App Store pictures, with parts that are drawn here (see SETS)
+- store-real-<size>-...: another App Store set, made only from real screens of the app
+- github-...: small pictures for the README without the line of text, and github-pictures.md to show them
+An App Store picture has the size of the raw screen, one short line of text, one plain background and no
+device frame. Accepted sizes and formats:
 https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications
 """
 
@@ -15,7 +17,7 @@ import pathlib
 import sys
 
 import segno
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 # Portrait pixels Apple accepts for "iPhone with Dynamic Island", by display.
 SIZES = {
@@ -24,33 +26,47 @@ SIZES = {
 }
 # Made up: this address and token belong to no Receiver.
 PAIRING_CODE = '{"v":1,"url":"https://example.ts.net","token":"example-token"}'
-SENTENCE = "Let us move the meeting to Thursday and send the new plan today."
-# Each picture: the line above it in the App Store, its caption and its alt text in the README.
-PICTURES = {
-    "1-main-screen": (
-        "Speak, and it lands at your cursor",
+MAIL = "Let us move the meeting to Thursday and send the new plan today."
+DOCUMENT = "The new plan has three steps. We start on Monday with the first one."
+TERMINAL = "Add a test for an empty settings file."
+
+# The line above each App Store picture.
+LINES = {
+    "main-screen": "Speak, and it lands at your cursor",
+    "pairing": "Pair once with a QR code",
+    "lock-screen-widget": "Start from the Lock Screen",
+    "lock-screen-recording": "Tap Stop, and it is sent",
+    "computer": "In a mail, a document, a terminal",
+    "transcript": "See the Transcript here too",
+    "connection-choice": "Same Wi-Fi or Anywhere",
+    "pairing-question": "Pair once with a QR code",
+}
+SETS = {
+    # pairing, lock-screen-widget and computer are partly or completely drawn.
+    "store": ("main-screen", "pairing", "lock-screen-widget", "lock-screen-recording", "computer"),
+    "store-real": ("main-screen", "lock-screen-recording", "transcript", "connection-choice", "pairing-question"),
+}
+# Caption and alt text in the README.
+README = {
+    "main-screen": (
         "Main screen",
         "Main screen of the iPhone app with a paired Receiver and the Start Dictation button",
     ),
-    "2-pairing": (
-        "Pair once with a QR code",
+    "pairing": (
         "Pairing",
         "A computer shows the Pairing QR code, and the iPhone app asks whether to pair with that Receiver",
     ),
-    "3-lock-screen-widget": (
-        "Start from the Lock Screen",
+    "lock-screen-widget": (
         "Round widget",
         "iPhone Lock Screen with the round Dictate widget, a microphone, below the clock",
     ),
-    "4-lock-screen-recording": (
-        "Tap Stop, and it is sent",
+    "lock-screen-recording": (
         "Recording",
         "iPhone Lock Screen during a Dictation: Recording, the running time and a Stop button",
     ),
-    "5-computer": (
-        "In a document or your terminal",
+    "computer": (
         "On your computer",
-        "Drawing of a document window and a terminal window, each with the Transcript at the cursor",
+        "Drawing of a mail, a document and a terminal window, each with a Transcript at the cursor",
     ),
 }
 README_WIDTH = 600
@@ -58,9 +74,9 @@ README_MAX_BYTES = 300_000
 BACKGROUND = (13, 15, 20)  # the background of the app icon
 TEXT = (255, 255, 255)
 BORDER = (128, 134, 146)  # visible on a light and on a dark page
-DESKTOP = (205, 212, 224)
-LIGHT = ((255, 255, 255), (236, 238, 243), (28, 30, 36), (170, 176, 188))  # body, title bar, text, outline
-DARK = ((24, 27, 35), (44, 48, 60), (232, 235, 241), (90, 96, 110))
+CURSOR = (10, 122, 255)
+LIGHT = ((255, 255, 255), (238, 238, 241), (29, 29, 31), (110, 110, 118))  # body, title bar, text, faint text
+DARK = ((29, 31, 38), (52, 55, 64), (232, 235, 241), (165, 170, 182))
 
 
 class Fonts:
@@ -96,96 +112,132 @@ def wrap(text: str, font: ImageFont.FreeTypeFont, width: float) -> list[str]:
     return lines
 
 
-def draw_window(draw: ImageDraw.ImageDraw, box: tuple, title: str, colours: tuple, unit: float, fonts: Fonts) -> float:
-    """A plain made-up window that belongs to no real system or program. Returns where its content starts."""
-    body, bar, ink, outline = colours
-    left, top, right, _ = box
-    bar_bottom = top + 11 * unit
-    draw.rounded_rectangle(box, radius=3 * unit, fill=body, outline=outline, width=3)
-    draw.rounded_rectangle((left, top, right, bar_bottom), radius=3 * unit, fill=bar, corners=(True, True, False, False))
-    font = fonts.load(fonts.text, 4.4 * unit, "Semibold")
-    draw.text(((left + right) / 2, (top + bar_bottom) / 2), title, font=font, fill=ink, anchor="mm")
-    return bar_bottom
+def desktop(size: tuple[int, int]) -> Image.Image:
+    """A calm made-up wallpaper."""
+    shade = Image.linear_gradient("L").resize(size)
+    return Image.composite(Image.new("RGB", size, (126, 146, 196)), Image.new("RGB", size, (196, 206, 230)), shade)
+
+
+def paste_with_shadow(screen: Image.Image, part: Image.Image, place: tuple[int, int], radius: float) -> None:
+    blur = radius * 0.8
+    shadow = Image.new("L", screen.size, 0)
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (place[0], place[1] + blur / 2, place[0] + part.width, place[1] + part.height + blur / 2), radius=radius, fill=95
+    )
+    screen.paste((20, 26, 44), (0, 0), shadow.filter(ImageFilter.GaussianBlur(blur)))
+    screen.paste(part, place, rounded(part.size, radius))
+
+
+def window(size: tuple[int, int], title: str, colours: tuple, unit: float, fonts: Fonts) -> tuple:
+    """An empty window of no real program, its drawing tools and where its content starts."""
+    body, bar, _, faint = colours
+    image = Image.new("RGB", size, body)
+    draw = ImageDraw.Draw(image)
+    bar_height = 8 * unit
+    draw.rectangle((0, 0, size[0], bar_height), fill=bar)
+    for index, colour in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
+        x, radius = (5 + index * 4.2) * unit, 1.3 * unit
+        draw.ellipse((x - radius, bar_height / 2 - radius, x + radius, bar_height / 2 + radius), fill=colour)
+    font = fonts.load(fonts.text, 3.6 * unit, "Semibold")
+    draw.text((size[0] / 2, bar_height / 2), title, font=font, fill=faint, anchor="mm")
+    return image, draw, bar_height
+
+
+def write_at_cursor(draw: ImageDraw.ImageDraw, text: str, top: float, width: float, font, unit: float, ink: tuple) -> None:
+    left, step = 5 * unit, 7.6 * unit
+    lines = wrap(text, font, width - 2 * left)
+    baseline = top
+    for line in lines:
+        baseline += step
+        draw.text((left, baseline), line, font=font, fill=ink, anchor="ls")
+    cursor = left + font.getlength(lines[-1]) + 0.6 * unit
+    draw.rectangle((cursor, baseline - 4.6 * unit, cursor + 0.5 * unit, baseline + 1.1 * unit), fill=CURSOR)
 
 
 def computer_screen(size: tuple[int, int], fonts: Fonts) -> Image.Image:
-    width, height = size
-    unit = width / 100
-    screen = Image.new("RGB", size, DESKTOP)
-    draw = ImageDraw.Draw(screen)
-    middle = height / 2
-    for top, bottom, title, colours, prompt, path in (
-        (7 * unit, middle - 4 * unit, "Document", LIGHT, "", fonts.text),
-        (middle + 4 * unit, height - 7 * unit, "Terminal", DARK, "> ", fonts.mono),
-    ):
-        y = draw_window(draw, (5 * unit, top, 95 * unit, bottom), title, colours, unit, fonts) + 9 * unit
-        font = fonts.load(path, 6 * unit)
-        lines = wrap(prompt + SENTENCE, font, 78 * unit)
-        for line in lines:
-            draw.text((11 * unit, y), line, font=font, fill=colours[2], anchor="ls")
-            y += 9.5 * unit
-        baseline = y - 9.5 * unit
-        cursor = 11 * unit + font.getlength(lines[-1]) + 0.8 * unit
-        draw.rectangle((cursor, baseline - 5.2 * unit, cursor + 0.6 * unit, baseline + 1.2 * unit), fill=(59, 125, 242))
+    unit = size[0] / 100
+    screen = desktop(size)
+    margin, gap = 6 * unit, 5 * unit
+    part = (round(size[0] - 2 * margin), round((size[1] - 2 * margin - 2 * gap) / 3))
+
+    mail, draw, top = window(part, "New message", LIGHT, unit, fonts)
+    small = fonts.load(fonts.text, 4 * unit)
+    for name, value in (("To:", "Team"), ("Subject:", "New plan")):
+        draw.text((5 * unit, top + 5.6 * unit), name, font=small, fill=LIGHT[3], anchor="ls")
+        draw.text((5 * unit + small.getlength(name + " "), top + 5.6 * unit), value, font=small, fill=LIGHT[2], anchor="ls")
+        top += 8 * unit
+        draw.line((5 * unit, top, part[0], top), fill=(222, 222, 227), width=3)
+    write_at_cursor(draw, MAIL, top + 1.5 * unit, part[0], fonts.load(fonts.text, 5.2 * unit), unit, LIGHT[2])
+
+    document, draw, top = window(part, "Document", LIGHT, unit, fonts)
+    draw.text((5 * unit, top + 11 * unit), "The new plan", font=fonts.load(fonts.text, 7 * unit, "Bold"), fill=LIGHT[2], anchor="ls")
+    write_at_cursor(draw, DOCUMENT, top + 13.5 * unit, part[0], fonts.load(fonts.text, 5.2 * unit), unit, LIGHT[2])
+
+    terminal, draw, top = window(part, "Terminal", DARK, unit, fonts)
+    write_at_cursor(draw, f"> {TERMINAL}", top + 1.5 * unit, part[0], fonts.load(fonts.mono, 4.8 * unit), unit, DARK[2])
+
+    for index, image in enumerate((mail, document, terminal)):
+        paste_with_shadow(screen, image, (round(margin), round(margin + index * (part[1] + gap))), 2.6 * unit)
     return screen
+
+
+def qr_code(side: float) -> Image.Image:
+    modules = [list(row) for row in segno.make(PAIRING_CODE, error="m").matrix]
+    quiet = 4
+    module = int(side // (len(modules) + 2 * quiet))
+    size = module * (len(modules) + 2 * quiet)
+    image = Image.new("RGB", (size, size), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    for y, row in enumerate(modules):
+        for x, dark in enumerate(row):
+            if dark:
+                left, top = (x + quiet) * module, (y + quiet) * module
+                draw.rectangle((left, top, left + module - 1, top + module - 1), fill=(0, 0, 0))
+    return image
 
 
 def pairing_screen(question: Image.Image, fonts: Fonts) -> Image.Image:
     """The drawn computer with the QR code above the middle of the real screen, where the app asks."""
     width, height = question.size
     unit = width / 100
-    split = round(height * 0.52)
-    screen = Image.new("RGB", question.size, DESKTOP)
-    draw = ImageDraw.Draw(screen)
-    box = (5 * unit, 5 * unit, 95 * unit, split - 5 * unit)
-    top = draw_window(draw, box, "Terminal", DARK, unit, fonts)
-    draw.text((11 * unit, top + 9 * unit), "> voice-qr", font=fonts.load(fonts.mono, 5 * unit), fill=DARK[2], anchor="ls")
+    screen = desktop(question.size)
+    margin = 6 * unit
+    split = height * 0.53
 
-    modules = [list(row) for row in segno.make(PAIRING_CODE, error="m").matrix]
-    quiet = 4
-    top += 13 * unit
-    module = int((box[3] - 4 * unit - top) // (len(modules) + 2 * quiet))
-    side = module * (len(modules) + 2 * quiet)
-    left = round((width - side) / 2)
-    top = round(top)
-    draw.rectangle((left, top, left + side - 1, top + side - 1), fill=(255, 255, 255))
-    for y, row in enumerate(modules):
-        for x, dark in enumerate(row):
-            if dark:
-                corner = (left + (x + quiet) * module, top + (y + quiet) * module)
-                draw.rectangle((*corner, corner[0] + module - 1, corner[1] + module - 1), fill=(0, 0, 0))
+    part = (round(width - 2 * margin), round(split - margin - 2.5 * unit))
+    terminal, draw, top = window(part, "Terminal", DARK, unit, fonts)
+    draw.text((5 * unit, top + 7.5 * unit), "> voice-qr", font=fonts.load(fonts.mono, 4.8 * unit), fill=DARK[2], anchor="ls")
+    top += 10.5 * unit
+    code = qr_code(part[1] - top - 3 * unit)
+    terminal.paste(code, ((part[0] - code.width) // 2, round(top)))
+    paste_with_shadow(screen, terminal, (round(margin), round(margin)), 2.6 * unit)
 
-    part_height = height - split
-    start = (height - part_height) // 2
-    screen.paste(question.crop((0, start, width, start + part_height)), (0, split))
+    # The question is in the middle of the iPhone screen.
+    part = (round(width - 2 * margin), round(height - split - 2.5 * unit - margin))
+    cut_height = part[1] * width / part[0]
+    start = (height - cut_height) / 2
+    app = question.resize(part, Image.Resampling.LANCZOS, box=(0, start, width, start + cut_height))
+    paste_with_shadow(screen, app, (round(margin), round(split + 2.5 * unit)), 4 * unit)
     return screen
 
 
-def widget_screen(lock_screen: Image.Image, clock_bottom: float) -> Image.Image:
-    """The round widget as iOS shows it: a microphone on a light, see-through circle below the clock."""
+def widget_screen(lock_screen: Image.Image, clock_bottom: float, symbol: Image.Image) -> Image.Image:
+    """The round widget as iOS shows it: the app's symbol on a see-through circle in the row below the clock."""
     width, height = lock_screen.size
-    # Measured in the iOS 26 Simulator: the row for widgets starts a little above the end of the clock's frame.
-    scale = 4  # drawn larger first so that the edges are smooth
     side = round(width * 0.17)
-    big = side * scale
-    circle = Image.new("L", (big, big), 0)
-    ImageDraw.Draw(circle).ellipse((0, 0, big - 1, big - 1), fill=70)
-    microphone = Image.new("L", (big, big), 0)
-    draw = ImageDraw.Draw(microphone)
-
-    def at(*values: float) -> tuple:
-        return tuple(value * big for value in values)
-
-    line = round(big * 0.042)
-    draw.rounded_rectangle(at(0.41, 0.24, 0.59, 0.56), radius=big * 0.09, fill=255)
-    draw.arc(at(0.335, 0.33, 0.665, 0.65), 0, 180, fill=255, width=line)
-    draw.line(at(0.5, 0.64, 0.5, 0.74), fill=255, width=line)
-    draw.rounded_rectangle(at(0.41, 0.725, 0.59, 0.767), radius=line / 2, fill=255)
-
-    screen = lock_screen.copy()
+    circle = rounded((side, side), side / 2).point(lambda value: value * 56 // 255)
+    microphone = symbol.getchannel("A")
+    microphone = microphone.crop(microphone.getbbox())
+    glyph_height = round(side * 0.36)
+    microphone = microphone.resize(
+        (round(microphone.width * glyph_height / microphone.height), glyph_height), Image.Resampling.LANCZOS
+    )
+    glyph = Image.new("L", (side, side), 0)
+    glyph.paste(microphone, ((side - microphone.width) // 2, (side - glyph_height) // 2))
+    # Measured in the iOS 26 Simulator: the row for widgets starts a little above the end of the clock's frame.
     place = ((width - side) // 2, round(height * clock_bottom - width * 0.05))
-    for layer in (circle, microphone):
-        screen.paste((255, 255, 255), place, layer.resize((side, side), Image.Resampling.LANCZOS))
+    screen = lock_screen.copy()
+    screen.paste((255, 255, 255), place, ImageChops.lighter(circle, glyph))
     return screen
 
 
@@ -197,7 +249,7 @@ def app_store_picture(screen: Image.Image, line: str, fonts: Fonts) -> Image.Ima
     small = screen.resize((round(width * screen_height / height), screen_height), Image.Resampling.LANCZOS)
 
     # One text size for all pictures, so the longest line decides.
-    longest = max(fonts.load(fonts.text, 100, "Semibold").getlength(texts[0]) for texts in PICTURES.values())
+    longest = max(fonts.load(fonts.text, 100, "Semibold").getlength(text) for text in LINES.values())
     font = fonts.load(fonts.text, int(100 * width * 0.88 / longest), "Semibold")
 
     picture = Image.new("RGB", screen.size, BACKGROUND)
@@ -216,12 +268,11 @@ def readme_picture(screen: Image.Image) -> Image.Image:
     return small.quantize(256, method=Image.Quantize.FASTOCTREE)
 
 
-def readme_markdown() -> str:
-    share = 100 // len(PICTURES)
+def readme_markdown(names: list[str]) -> str:
     cells = [
-        f'<td align="center" width="{share}%"><a href="docs/images/{name}.png">'
-        f'<img src="docs/images/{name}.png" alt="{alt}" width="160"></a><br>{caption}</td>'
-        for name, (_, caption, alt) in PICTURES.items()
+        f'<td align="center" width="{100 // len(README)}%"><a href="docs/images/{name}">'
+        f'<img src="docs/images/{name}" alt="{alt}" width="160"></a><br>{caption}</td>'
+        for name, (caption, alt) in zip(names, README.values(), strict=True)
     ]
     return "<table><tr>\n" + "\n".join(cells) + "\n</tr></table>\n"
 
@@ -234,14 +285,15 @@ def load_screen(folder: pathlib.Path, name: str, sizes: set) -> Image.Image:
 
 
 def make_screen(name: str, folder: pathlib.Path, sizes: set, fonts: Fonts) -> Image.Image:
-    if name == "5-computer":
+    if name == "computer":
         return computer_screen(max(sizes), fonts)
-    screen = load_screen(folder, name, sizes)
-    if name == "2-pairing":
-        return pairing_screen(screen, fonts)
-    if name == "3-lock-screen-widget":
-        return widget_screen(screen, float((folder / "clock-bottom.txt").read_text()))
-    return screen
+    if name == "pairing":
+        return pairing_screen(load_screen(folder, "pairing-question", sizes), fonts)
+    if name == "lock-screen-widget":
+        clock_bottom = float((folder / "clock-bottom.txt").read_text())
+        with Image.open(folder / "microphone.png") as symbol:
+            return widget_screen(load_screen(folder, "lock-screen", sizes), clock_bottom, symbol.convert("RGBA"))
+    return load_screen(folder, name, sizes)
 
 
 def main() -> None:
@@ -259,27 +311,35 @@ def main() -> None:
         parser.error("RAW_DIR and OUT_DIR are required")
 
     fonts = Fonts(options.font, options.mono_font)
-    readme = options.out / "readme"
-    readme.mkdir(parents=True, exist_ok=True)
+    options.out.mkdir(parents=True, exist_ok=True)
     problems = []
+
+    def save(image: Image.Image, name: str) -> None:
+        target = options.out / name
+        image.save(target, optimize=True)
+        size = target.stat().st_size
+        print(f"{name} {image.width} x {image.height}, {size} bytes")
+        if name.startswith("github-") and size > README_MAX_BYTES:
+            problems.append(f"{name} has {size} bytes, more than {README_MAX_BYTES}")
+
     for display, sizes in SIZES.items():
-        (options.out / display).mkdir(parents=True, exist_ok=True)
-        for name, (line, _, _) in PICTURES.items():
+        screens = {}
+        for name in LINES:
             try:
-                screen = make_screen(name, options.raw / display, sizes, fonts)
+                screens[name] = make_screen(name, options.raw / display, sizes, fonts)
             except (OSError, ValueError) as error:
                 problems.append(f"{display}/{name}: {error}")
-                continue
-            app_store_picture(screen, line, fonts).save(options.out / display / f"{name}.png")
-            print(f"{display}/{name}.png {screen.size}")
-            if display == "large":
-                target = readme / f"{name}.png"
-                readme_picture(screen).save(target, optimize=True)
-                size = target.stat().st_size
-                print(f"readme/{name}.png {size} bytes")
-                if size > README_MAX_BYTES:
-                    problems.append(f"{target} has {size} bytes, more than {README_MAX_BYTES}")
-    (readme / "pictures.md").write_text(readme_markdown())
+        for prefix, names in SETS.items():
+            for number, name in enumerate(names, start=1):
+                if name in screens:
+                    picture = app_store_picture(screens[name], LINES[name], fonts)
+                    save(picture, f"{prefix}-{display}-{number}-{name}.png")
+        if display == "large":
+            files = [f"github-{number}-{name}.png" for number, name in enumerate(README, start=1)]
+            for file, name in zip(files, README, strict=True):
+                if name in screens:
+                    save(readme_picture(screens[name]), file)
+            (options.out / "github-pictures.md").write_text(readme_markdown(files))
     if problems:
         sys.exit("\n".join(problems))
 
