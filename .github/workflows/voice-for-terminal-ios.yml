@@ -575,6 +575,7 @@ jobs:
     timeout-minutes: 75
     permissions:
       contents: read
+      actions: read
 
     steps:
       - name: Checkout
@@ -628,6 +629,18 @@ jobs:
             -derivedDataPath ios/build/DerivedData \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=-
+
+      # Only the main screen is taken again. All other screens stay those of this run.
+      - name: Get the other screens
+        uses: actions/download-artifact@v4
+        with:
+          name: voice-for-terminal-app-store-screens
+          run-id: 51617495737
+          github-token: ${{ github.token }}
+          path: ios/build/app-store/raw
+
+      - name: List the other screens
+        run: ls -l ios/build/app-store/raw/large ios/build/app-store/raw/medium
 
       - name: Take the pictures
         run: |
@@ -696,20 +709,16 @@ jobs:
               return "$STATUS"
             }
             main_screen || main_screen || FAILED=1
-            take "-only-testing:${TESTS}/test2Pairing" || take "-only-testing:${TESTS}/test2Pairing" || FAILED=1
-            lock_screen() {
-              sudo date "$(date +%m%d)0935$(date +%Y)"
-              take "-only-testing:${TESTS}/test3LockScreen"
-            }
-            lock_screen || lock_screen || FAILED=1
-            restore_clock
+            take "-only-testing:${TESTS}/test4LowerMainScreen" || take "-only-testing:${TESTS}/test4LowerMainScreen" || FAILED=1
             xcrun simctl shutdown "$SIM_ID"
           done
           exit "$FAILED"
 
       - name: Finish the pictures for the App Store and the README
         if: ${{ !cancelled() }}
-        run: python ios/Scripts/app_store_screenshots.py ios/build/app-store/raw ios/build/app-store/final
+        run: |
+          python ios/Scripts/app_store_screenshots.py ios/build/app-store/raw ios/build/app-store/final || true
+          python ios/Scripts/main_screen_candidates.py ios/build/app-store/raw ios/build/app-store/final
 
       - name: Upload the finished pictures
         if: always()

@@ -43,6 +43,32 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: picture), "The job did not take the picture")
     }
 
+    /// Second candidate: the screen from the heading Dictation down, after a Dictation.
+    @MainActor
+    func test4LowerMainScreen() throws {
+        let app = try launchPaired()
+        startDictation(in: app)
+        app.buttons["dictateButton"].tap()
+        XCTAssertTrue(app.staticTexts["dictationStatusLabel"].waitForNonExistence(timeout: 30))
+        let heading = app.staticTexts["Dictation"]
+        for _ in 0..<4 {
+            let distance = heading.frame.minY - 160
+            if abs(distance) < 15 { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)),
+                withVelocity: .slow,
+                thenHoldForDuration: 0.5
+            )
+        }
+        let top = heading.frame.minY
+        XCTAssertTrue((140...200).contains(top), "The heading is at \(top)")
+        XCTAssertTrue(app.staticTexts["lastDictationText"].exists, "The Transcript is not in view")
+        try Data("\((top - 10) / app.frame.height)".utf8).write(to: folder.appendingPathComponent("heading.txt"))
+        try save("main-screen-lower")
+    }
+
     @MainActor
     func test2Pairing() throws {
         let app = XCUIApplication()
