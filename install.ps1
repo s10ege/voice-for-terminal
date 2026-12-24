@@ -37,7 +37,7 @@ param(
     $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
     $PairExe = Join-Path $VenvDir 'Scripts\voice-for-terminal-pair.exe'
     $BinDir = Join-Path $AppDir 'bin'  # On the PATH of the account, so it holds only voice-qr.
-    $QrCommand = Join-Path $BinDir 'voice-qr.cmd'
+    $QrCommand = Join-Path $BinDir 'voice-qr.exe'
     $EnvironmentKey = 'Environment'  # Where Windows keeps the PATH of the account, under HKEY_CURRENT_USER.
     $UnfinishedMark = Join-Path $AppDir 'packages-unfinished'  # There while the environment may be half made.
 
@@ -522,7 +522,8 @@ print(json.dumps({
     }
 
     # Makes voice-qr, which shows the Pairing QR code again, and offers to put it on the PATH of this account.
-    # A .cmd file works in PowerShell and in cmd, whatever the execution policy is.
+    # It is a copy of the pairing program, which finds its Python by the full path. A .cmd file would not do:
+    # PowerShell starts it through cmd, which expands a name like %TEMP% in the path of the account.
     # Returns what to type for the code: voice-qr, or the long command. Never fatal.
     function Install-PairCommand {
         $long = "& '$PairExe'"
@@ -535,8 +536,7 @@ print(json.dumps({
                 return $long
             }
             $null = New-Item -ItemType Directory -Force -Path $BinDir
-            # The path starts at the file's own folder, so no character in the account name needs care.
-            Set-Content -LiteralPath $QrCommand -Encoding Ascii -Value '@"%~dp0..\venv\Scripts\voice-for-terminal-pair.exe" %*'
+            Copy-Item -LiteralPath $PairExe -Destination $QrCommand -Force
             if (@(Get-UserPath) -contains $BinDir) {
                 return 'voice-qr'
             }

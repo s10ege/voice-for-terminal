@@ -533,6 +533,14 @@ ADD_TO_PATH = "Add this folder to the PATH of your account? [Y/n]"
 PLACE_COMMAND = "function Install-Receiver { Write-Host \"to type: $(Install-PairCommand)\" }\n"
 
 
+def add_pair_program(installer: Installer) -> Path:
+    """A stand-in for the pairing program in the virtualenv, which voice-qr is a copy of."""
+    program = installer.app_dir / "venv" / "Scripts" / "voice-for-terminal-pair.exe"
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b"the pairing program")
+    return program
+
+
 def answer_with(answer: str | None) -> str:
     """Windows PowerShell and PowerShell 7 both throw at Read-Host when there is no one to ask."""
     return "" if answer is None else f"function Read-Host($Question) {{ Step $Question; '{answer}' }}\n"
@@ -552,6 +560,7 @@ def answer_with(answer: str | None) -> str:
 def test_voice_qr_goes_on_the_path_after_a_yes_and_else_the_line_is_shown(
     installer: Installer, answer: str | None, on_path: bool, steps: list[str]
 ) -> None:
+    program = add_pair_program(installer)
     installer.replace(
         answer_with(answer)
         + f"function Get-UserPath {{ 'C:\\other'; if ('{on_path}' -eq 'True') {{ $BinDir }} }}\n"
@@ -567,6 +576,11 @@ def test_voice_qr_goes_on_the_path_after_a_yes_and_else_the_line_is_shown(
     assert ("to type: voice-qr" in result.stdout) is works
     assert ("to type: & '" in result.stdout) is not works
     assert ("  Step 'added'" in result.stdout.splitlines()) is not works
+    assert (installer.app_dir / "bin" / "voice-qr.exe").read_bytes() == program.read_bytes()
+
+    program.write_bytes(b"the pairing program after an upgrade")
+    assert installer.run().returncode == 0
+    assert (installer.app_dir / "bin" / "voice-qr.exe").read_bytes() == program.read_bytes()
 
 
 def test_a_foreign_voice_qr_is_left_alone(installer: Installer) -> None:
@@ -590,6 +604,7 @@ def test_a_foreign_voice_qr_is_left_alone(installer: Installer) -> None:
 
 
 def test_a_failure_with_voice_qr_does_not_stop_the_install(installer: Installer) -> None:
+    add_pair_program(installer)
     installer.replace("function Get-UserPath { throw 'no access' }\n" + PLACE_COMMAND)
 
     result = installer.run()
@@ -614,6 +629,7 @@ def test_the_path_of_the_account_changes_by_exactly_one_folder(
 ) -> None:
     import winreg
 
+    add_pair_program(installer)
     subkey = rf"Software\vft-test-{os.getpid()}"
     bin_dir = str(installer.app_dir / "bin")
     fakes = (
