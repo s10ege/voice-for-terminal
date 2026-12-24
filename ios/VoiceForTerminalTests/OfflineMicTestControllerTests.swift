@@ -498,7 +498,7 @@ final class OfflineMicTestControllerTests: XCTestCase {
     func testFailedStartUsesTheSameTextsAsADictation() async {
         for (code, message) in [
             (AVAudioSession.ErrorCode.insufficientPriority, "Another app or a call is using the microphone. Try again afterwards."),
-            (.cannotInterruptOthers, "Unable to start microphone recording."),
+            (.cannotInterruptOthers, "Unable to start microphone recording. End calls, close other apps that use the microphone and try again."),
         ] {
             let recorder = MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip.m4a"))
             recorder.startError = NSError(
