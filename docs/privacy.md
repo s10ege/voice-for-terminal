@@ -91,4 +91,4 @@ On your computer:
 
 ## Questions
 
-For help or privacy questions, see [Support](support.md) or open an issue at [github.com/s10ege/voice-for-terminal/issues](https://github.com/s10ege/voice-for-terminal/issues).
+For help or privacy questions, see [Support](support.md) or open an issue at [github.com/s10ege/voice-for-terminal/issues](https://github.com/s10ege/voice-for-terminal/issues). You can also write to [voiceforterminal@icloud.com](mailto:voiceforterminal@icloud.com).
