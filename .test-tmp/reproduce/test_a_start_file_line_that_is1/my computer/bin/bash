@@ -1,0 +1,4 @@
+#!/usr/bin/bash
+trap '' XFSZ
+ulimit -f 8192
+exec /usr/bin/bash "$@"

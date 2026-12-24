@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+echo "launchctl $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/calls.log"
+case "${1:-}" in
+  print)
+    if [[ "${2:-}" == "gui/501" ]]; then
+      [[ "True" == True ]] && exit 0
+      exit 113
+    fi
+    [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-loaded" ]] || exit 113
+    if [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-unloading" ]]; then
+      left="$(cat "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-unloading")"
+      if [[ "$left" -eq 0 ]]; then
+        rm -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-loaded" "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/service-started" "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-unloading"
+        exit 113
+      fi
+      echo "$((left - 1))" > "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-unloading"
+    fi
+    printf 'gui/501/voice-for-terminal = {\n\tstate = running\n\tpid = 4242\n\tlast exit code = (never exited)\n}\n'
+    ;;
+  bootout)
+    [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-loaded" ]] || exit 113
+    echo "0" > "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-unloading"
+    ;;
+  bootstrap)
+    if [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/bootstrap-fails" ]]; then
+      echo "Bootstrap failed: 5: Input/output error" >&2
+      exit 5
+    fi
+    [[ -f "${3:-}" ]] || exit 1
+    touch "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/agent-loaded" "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/service-started"
+    ;;
+esac
+exit 0

@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-for-terminal-laptop"
+version = "0.1.0"
+description = "Local Whisper dictation receiver and Wayland paste helper for /voice for terminal"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "tornado>=6.6.2,<7",
+    "faster-whisper>=1.1.0",
+    # Pin the ModelHolder API used to preload MLX Whisper.
+    "mlx-whisper==0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    # Older versions return a half-downloaded model as if it were complete.
+    "huggingface_hub>=2.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "segno>=1.6.0",
+    "cryptography>=42.0",
+    "zeroconf>=0.130",
+    "ifaddr>=0.2.0",
+]
+
+[project.optional-dependencies]
+cuda = [
+    "nvidia-cublas-cu12; sys_platform != 'win32'",
+    "nvidia-cudnn-cu12; sys_platform != 'win32'",
+    # Windows needs exact versions: not every release has a Windows wheel, and CTranslate2
+    # bundles a cuDNN loader DLL that has to match the cuDNN wheel.
+    "ctranslate2==4.9.3; sys_platform == 'win32'",
+    "nvidia-cublas-cu12==12.9.2.10; sys_platform == 'win32'",
+    "nvidia-cudnn-cu12==9.10.2.21; sys_platform == 'win32'",
+    "nvidia-cuda-nvrtc-cu12==12.9.86; sys_platform == 'win32'",
+]
+bench = [
+    "jiwer>=3.0.0",
+    "edge-tts>=7.0.0",
+]
+dev = [
+    "pytest>=8.0",
+    "jiwer>=3.0.0",
+]
+
+[project.scripts]
+voice-for-terminal-server = "voice_for_terminal.server:main"
+voice-for-terminal-notify = "voice_for_terminal.notify:main"
+voice-for-terminal-demo = "voice_for_terminal.demo:main"
+voice-for-terminal-pair = "voice_for_terminal.pair:main"
+voice-for-terminal-speed = "voice_for_terminal.speed:main"
+
+[tool.setuptools.packages.find]
+include = ["voice_for_terminal*"]
+
+[tool.setuptools.package-data]
+voice_for_terminal = ["samples/*.wav"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+echo "systemctl $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is0/my computer/stub-state/calls.log"
+if [[ "${1:-}" == "--user" && 0 -ne 0 ]]; then
+  echo "Failed to connect to user scope bus" >&2
+  exit 1
+fi
+for arg in "$@"; do
+  case "$arg" in
+    show-environment)
+      if [[ 0 -eq 0 ]]; then
+        printf '%s\n' "WAYLAND_DISPLAY=wayland-1"
+      fi
+      exit 0
+      ;;
+    is-active)
+      if [[ "  " == *" ${@: -1} "* ]]; then
+        echo active
+        exit 0
+      fi
+      echo inactive
+      exit 3
+      ;;
+    is-failed)
+      exit 1
+      ;;
+    disable|stop)
+      rm -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is0/my computer/stub-state/service-started"
+      exit 0
+      ;;
+    restart)
+      touch "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is0/my computer/stub-state/service-started"
+      exit 0
+      ;;
+    NRestarts)
+      printf '%s\n' "0"
+      exit 0
+      ;;
+    ActiveState)
+      if [[ ! -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is0/my computer/stub-state/service-started" ]]; then
+        echo inactive
+        exit 0
+      fi
+      printf '%s\n' "active"
+      exit 0
+      ;;
+    SubState)
+      printf '%s\n' "running"
+      exit 0
+      ;;
+  esac
+done
+exit 0

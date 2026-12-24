@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "venv-python $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/calls.log"
+PYTHONPATH="/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/python:/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/laptop" exec "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv/bin/python" "$@"

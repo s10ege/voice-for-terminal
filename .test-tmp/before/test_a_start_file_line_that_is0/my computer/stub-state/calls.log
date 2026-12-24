@@ -1,0 +1,37 @@
+systemctl --user show-environment
+uv venv --python 3.12 /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.local/share/voice-for-terminal/.venv
+uv pip install --python /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.local/share/voice-for-terminal/.venv/bin/python -e /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.local/share/voice-for-terminal/laptop
+venv-python -c import voice_for_terminal.server, voice_for_terminal.pair, faster_whisper, onnxruntime
+venv-python - /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.local/share/voice-for-terminal/laptop/config.example.toml /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml.tmp.B68Fqv
+venv-python - /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+venv-python -m voice_for_terminal.tls --config /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+venv-python -m voice_for_terminal.linux_shortcut layout
+venv-python -m voice_for_terminal.linux_shortcut choices
+venv-python - /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+venv-python -m voice_for_terminal.linux_shortcut keys super+shift+v
+venv-python -c import sys; from voice_for_terminal.config import load_config; print(getattr(load_config(sys.argv[1]), sys.argv[2]).strip()) /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml ntfy_topic_url
+systemctl --user daemon-reload
+systemctl --user enable voice-for-terminal.service
+systemctl --user stop voice-for-terminal.service
+curl -fsS --noproxy * --max-time 2 http://127.0.0.1:8765/health
+systemctl --user restart voice-for-terminal.service
+systemctl --user show-environment
+systemctl --user is-active graphical-session.target
+venv-python -m voice_for_terminal.firewall --config /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+systemctl is-active ufw
+systemctl is-active firewalld
+tailscale status --json
+venv-python - http://127.0.0.1:8765
+tailscale serve status --json
+venv-python - http://127.0.0.1:8765 120
+tailscale serve --bg http://127.0.0.1:8765
+venv-python - /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+tailscale serve status --json
+systemctl --user show -p NRestarts --value voice-for-terminal.service
+systemctl --user show -p ActiveState --value voice-for-terminal.service
+systemctl --user is-failed --quiet voice-for-terminal.service
+systemctl --user show -p SubState --value voice-for-terminal.service
+curl -fsS --noproxy * --max-time 2 http://127.0.0.1:8765/health
+voice-for-terminal-speed --config /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+voice-for-terminal-pair --config /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.config/voice-for-terminal/config.toml
+tailscale serve status --json

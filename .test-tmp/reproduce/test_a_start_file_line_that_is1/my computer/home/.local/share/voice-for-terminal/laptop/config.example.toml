@@ -1,0 +1,69 @@
+# /voice for terminal laptop configuration example.
+# Copy to ~/.config/voice-for-terminal/config.toml and lock down permissions:
+#   mkdir -p ~/.config/voice-for-terminal
+#   cp config.example.toml ~/.config/voice-for-terminal/config.toml
+#   chmod 600 ~/.config/voice-for-terminal/config.toml
+
+# Shared bearer token required on POST /dictate. The server refuses to start while it is empty.
+# Generate with: openssl rand -hex 32
+token = ""
+
+# Plain HTTP listens on this laptop only (loopback). `tailscale serve` fronts it with HTTPS
+# when you use the optional Tailscale path. Only loopback addresses are accepted.
+host = "127.0.0.1"
+port = 8765
+
+# HTTPS port for phones on the same Wi-Fi. The receiver creates its own certificate in
+# ~/.config/voice-for-terminal/tls and announces itself on the local network (mDNS).
+lan_port = 8766
+
+# "auto" uses MLX Whisper on Apple Silicon with macOS 14+ when it loads.
+# Intel Macs and macOS 13 use faster-whisper on the CPU.
+# Set "mlx" to require MLX (leave device on "auto"), or "faster-whisper" to require that engine.
+# The Receiver logs its engine, model and device choice at startup.
+engine = "auto"
+
+# Empty downloads large-v3-turbo for MLX or NVIDIA, or "small" for the CPU.
+# MLX takes a Hugging Face ID (default "mlx-community/whisper-large-v3-turbo")
+# or local MLX model directory. faster-whisper takes a model name or CTranslate2 directory.
+model = ""
+
+# faster-whisper compute device: "auto" (CUDA if an NVIDIA GPU is found, else CPU), "cuda", or "cpu".
+# Only "auto" can switch to the CPU when the GPU fails; see README.md for when it does.
+# Setting "cuda" or "cpu" also keeps the automatic engine choice on faster-whisper.
+device = "auto"
+
+# faster-whisper quantization type. "int8" keeps large-v3-turbo around 1.1 GiB VRAM (1133 MiB measured peak on a 4 GiB GTX 1650).
+compute_type = "int8"
+
+# Leave empty for automatic language detection (recommended for mixed Turkish + English).
+# Set an ISO 639-1 code such as "tr" or "en" to pin a single language.
+# Clients can override this per recording with the X-Voice-For-Terminal-Language header (tr or en).
+language = ""
+
+# Optional vocabulary hint for Whisper (helps mixed Turkish/English technical terms).
+# Words from dictionary.txt (next to this file) and the active project's .voice-for-terminal.txt
+# are added after it; see the README.
+initial_prompt = "Claude Code, Hyprland, Wayland, Tailscale, GitHub, branch, commit, pull request, lock screen"
+
+# Set to false to return transcripts over HTTP without pasting into the focused window.
+paste_enabled = true
+
+# Optional ntfy topic URL used by `voice-for-terminal-notify` for the laptop shortcut chime.
+# Example: "https://ntfy.sh/replace-with-unguessable-topic"
+ntfy_topic_url = ""
+
+# Optional bearer token if your ntfy topic requires authentication.
+ntfy_token = ""
+
+# Notification tap link and Record action button. The default opens the /voice for terminal
+# iOS app and starts a Dictation; set it to "" to keep the notification a cue only.
+ntfy_click_url = "voice-for-terminal://dictate"
+
+# Global shortcut that sends the "speak now" notification (macOS and Windows Receivers; install.sh
+# and install.ps1 offer a choice. On Windows, cmd means the Windows key and "ctrl+alt+v" is default).
+# Modifiers (ctrl, alt, shift, cmd on macOS and Windows, super on Linux) and one letter (a-z), joined
+# by "+". The key follows your keyboard layout. On Linux install.sh offers it as a compositor keybind
+# (Hyprland or Omarchy, "super+shift+v" is default), so re-run install.sh after changing or clearing
+# it. Needs ntfy_topic_url above. Leave it out or empty for no shortcut.
+# start_dictation_shortcut = "cmd+ctrl+v"

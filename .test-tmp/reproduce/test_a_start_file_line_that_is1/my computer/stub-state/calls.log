@@ -1,0 +1,7 @@
+launchctl print gui/501
+curl -fsSL https://example.invalid/voice-for-terminal/main.tar.gz -o /tmp/voice-for-terminal-src.pgCAQE/source.tar.gz
+curl -LsSf https://astral.sh/uv/0.12.22/install.sh
+uv-installed UV_UNMANAGED_INSTALL=/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/home/.local/share/voice-for-terminal/runtime/uv
+uv venv --python 3.12 /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/home/.local/share/voice-for-terminal/.venv
+uv pip install --python /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/home/.local/share/voice-for-terminal/.venv/bin/python --only-binary :all: -e /home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/home/.local/share/voice-for-terminal/laptop
+venv-python -c import voice_for_terminal.server, voice_for_terminal.pair, faster_whisper, onnxruntime

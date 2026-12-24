@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+case "$*" in
+  *astral.sh/uv/*)
+    echo "curl $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/calls.log"
+    cat "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/uv-installer.sh"
+    exit 0
+    ;;
+  *.tar.gz*)
+    echo "curl $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/calls.log"
+    out=""
+    prev=""
+    for arg in "$@"; do
+      [[ "$prev" == "-o" ]] && out="$arg"
+      prev="$arg"
+    done
+    cp "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/source.tar.gz" "$out"
+    exit 0
+    ;;
+esac
+exec "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/bin/curl-base" "$@"

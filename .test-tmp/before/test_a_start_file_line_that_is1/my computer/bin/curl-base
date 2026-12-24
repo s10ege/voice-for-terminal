@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+echo "curl $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/calls.log"
+if [[ "False" != True && ! -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/service-started" ]]; then
+  exit 7
+fi
+count=0
+if [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/curl-count" ]]; then
+  count="$(cat "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/curl-count")"
+fi
+count=$((count + 1))
+printf '%s' "$count" > "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is1/my computer/stub-state/curl-count"
+if [[ "1" -gt 0 && "$count" -ge "1" ]]; then
+  printf '{"ok": true}\n'
+  exit 0
+fi
+exit 7

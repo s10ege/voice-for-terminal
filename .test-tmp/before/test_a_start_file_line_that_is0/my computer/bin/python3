@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "-m" && "${2:-}" == "venv" ]]; then
+  echo "python3 $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/calls.log"
+  venv_dir="$3"
+  mkdir -p "$venv_dir/bin"
+  cat > "$venv_dir/bin/python" <<'INNER'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "-m" && "${2:-}" == "pip" ]]; then
+  echo "venv-pip $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/calls.log"
+  if [[ "${3:-}" == "--version" ]]; then
+    exit 0
+  fi
+  [[ ! -e "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/package-step" ]] || rm -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.local/share/voice-for-terminal/.venv/old-package"
+case "$(cat "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/package-step" 2>/dev/null)" in
+  kill) kill -KILL 0 ;;
+  fail) echo "error: Failed to fetch the package index" >&2; exit 1 ;;
+  fail-old) if [[ -e "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/home/.local/share/voice-for-terminal/.venv/old-environment" ]]; then echo "error: Failed to read metadata" >&2; exit 2; fi ;;
+  caught-interrupt) trap 'exit 1' INT; kill -INT 0; sleep 5; exit 1 ;;
+  interrupt) kill -INT 0; sleep 5; exit 1 ;;  # what Ctrl+C does: every process of the run gets it
+esac
+  bin_dir="$(dirname "$0")"
+  cat > "$bin_dir/voice-for-terminal-pair" <<'PAIR'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "voice-for-terminal-pair $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/calls.log"
+PYTHONPATH="/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/laptop" exec "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv-test/bin/python" -m voice_for_terminal.pair "$@"
+PAIR
+  chmod +x "$bin_dir/voice-for-terminal-pair"
+  cat > "$bin_dir/voice-for-terminal-speed" <<'SPEED'
+#!/usr/bin/env bash
+echo "voice-for-terminal-speed $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/calls.log"
+if [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/stub-state/speed-fails" ]]; then
+  echo "voice-for-terminal-speed: Failed to initialize Whisper model" >&2
+  exit 1
+fi
+echo "Expected speed: about 1.2 s per typical Dictation (timed on the bundled 6-second sample Clip)."
+
+SPEED
+  chmod +x "$bin_dir/voice-for-terminal-speed"
+  exit 0
+fi
+PYTHONPATH="/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/before/test_a_start_file_line_that_is0/my computer/python:/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/laptop" exec "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv-test/bin/python" "$@"
+INNER
+  chmod +x "$venv_dir/bin/python"
+  exit 0
+fi
+exec "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv-test/bin/python" "$@"

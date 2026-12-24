@@ -1,0 +1,15 @@
+[Unit]
+Description=/voice for terminal local Whisper dictation receiver
+After=network-online.target graphical-session.target
+Wants=network-online.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-server
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=graphical-session.target

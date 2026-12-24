@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo "tailscale $*" >> "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/calls.log"
+cmd="${1:-}"
+shift || true
+
+case "$cmd" in
+  status)
+    if [[ 0 -ne 0 ]]; then
+      echo "failed to connect to local tailscaled" >&2
+      exit 0
+    fi
+    printf '%s\n' '{"BackendState": "Running", "Self": {"DNSName": "test-laptop.example.ts.net."}}'
+    ;;
+  set)
+    for arg in "$@"; do
+      if [[ "$arg" == --operator=* ]]; then
+        touch "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-operator-granted"
+        if [[ 'False' == True ]]; then
+          cp "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-operator-config.json" "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-config.json"
+        fi
+        exit 0
+      fi
+    done
+    exit 0
+    ;;
+  serve)
+    sub="${1:-}"
+    if [[ "$sub" == "status" ]]; then
+      if [[ "ok" == "status-error" ]]; then
+        echo 'failed to read serve config' >&2
+        exit 1
+      fi
+      if [[ "${2:-}" == "--json" ]]; then
+        if [[ "ok" == "status-invalid" ]]; then
+          echo 'invalid JSON'
+        else
+          cat "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-config.json"
+        fi
+        exit 0
+      fi
+      "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv/bin/python" - "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-config.json" <<'STATUS'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+for host_port, web in config.get("Web", {}).items():
+    host, port = host_port.rsplit(":", 1)
+    https = config.get("TCP", {}).get(port, {}).get("HTTPS", False)
+    scheme = "https" if https else "http"
+    suffix = "" if port == ("443" if https else "80") else f":{port}"
+    print(f"{scheme}://{host}{suffix} (tailnet only)")
+    for path, handler in web["Handlers"].items():
+        print(f"|-- {path} proxy {handler.get('Proxy', '')}")
+STATUS
+      exit 0
+    fi
+
+    if [[ "ok" == "needs-operator" && ! -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-operator-granted" ]]; then
+      cat >&2 <<'ERR'
+Access denied: serve config denied
+
+You can allow the current user to run `tailscale serve` without sudo by running:
+  sudo tailscale set --operator=$USER
+ERR
+      exit 1
+    fi
+
+    if [[ "ok" == "https-disabled" ]]; then
+      cat >&2 <<'ERR'
+HTTPS is not enabled on your tailnet.
+Enable HTTPS certificates in the Tailscale admin console: https://login.tailscale.com/admin/dns
+ERR
+      exit 1
+    fi
+
+    if [[ "ok" == enable-link-* ]]; then
+      printf 'Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nTestNode123\n\n'
+      if [[ "ok" == "enable-link-exit0" ]]; then
+        exit 0
+      fi
+      printf 'Waiting for Serve to be enabled...\n'
+      for ((i = 0; i < 600; i++)); do
+        [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-enabled" ]] && break
+        sleep 0.1
+      done
+      [[ -f "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-enabled" ]] || exit 1
+    fi
+
+    if [[ "${@: -1}" == "off" ]]; then
+      "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv/bin/python" - "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-config.json" <<'OFF'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+for host_port, web in config.get("Web", {}).items():
+    if host_port.endswith(":443"):
+        web["Handlers"].pop("/", None)
+with open(sys.argv[1], "w") as f:
+    json.dump(config, f)
+OFF
+      exit 0
+    fi
+
+    target="${@: -1}"
+    "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.venv/bin/python" - "/home/kapaklikuyumculuk.guest/.no-mistakes/worktrees/f832894f21c6/01MAK1ECT40VK71Y3YT10RG2PX/.test-tmp/reproduce/test_a_start_file_line_that_is1/my computer/stub-state/ts-serve-config.json" "$target" <<'SAVE'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    config = json.load(f)
+config.setdefault("TCP", {})["443"] = {"HTTPS": True}
+web = config.setdefault("Web", {}).setdefault("test-laptop.example.ts.net:443", {"Handlers": {}})
+web["Handlers"]["/"] = {"Proxy": sys.argv[2]}
+config.get("AllowFunnel", {}).pop("test-laptop.example.ts.net:443", None)
+with open(sys.argv[1], "w") as f:
+    json.dump(config, f)
+SAVE
+    printf 'Available within your tailnet:\n\nhttps://test-laptop.example.ts.net/\n|-- proxy %s\n' "$target"
+    ;;
+  *)
+    exit 1
+    ;;
+esac
