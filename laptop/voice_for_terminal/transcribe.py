@@ -13,6 +13,7 @@ import os
 import site
 import sys
 import threading
+import time
 from typing import Any
 
 import numpy as np
@@ -26,6 +27,7 @@ VAD_FILTER = True
 BEAM_SIZE = 5
 CONDITION_ON_PREVIOUS_TEXT = False
 CPU_COMPUTE_TYPE = "int8"
+_DOWNLOAD_RETRY_SECONDS = 10.0
 # FFmpeg's names of the only containers it may read: .m4a from the app, the demo and the iOS Shortcut,
 # .wav for the speed check, .wav and .mp3 for the accuracy benchmark.
 AUDIO_CONTAINERS = "mov,wav,mp3"
@@ -339,6 +341,29 @@ def _keep_speech(audio: np.ndarray) -> np.ndarray:
     return np.concatenate([audio[:0], *(audio[c["start"] : c["end"]] for c in get_speech_timestamps(audio))])
 
 
+def _download_mlx_model(model: str) -> str:
+    """The local folder of the model. A download that stops is tried again, because it is no fault of MLX."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import HFValidationError, RepositoryNotFoundError
+
+    if os.path.isdir(model):
+        return model
+    while True:
+        try:
+            return snapshot_download(model)
+        except (HFValidationError, RepositoryNotFoundError):
+            raise
+        except Exception as exc:
+            try:
+                return snapshot_download(model, local_files_only=True)
+            except Exception:
+                logger.warning(
+                    "The speech model could not be downloaded (%s). Trying again in %.0f seconds.",
+                    exc, _DOWNLOAD_RETRY_SECONDS,
+                )
+        time.sleep(_DOWNLOAD_RETRY_SECONDS)
+
+
 class MLXTranscriber:
     """Transcribe Clips with MLX Whisper's process-wide model cache."""
 
@@ -359,6 +384,7 @@ class MLXTranscriber:
         from mlx.core import cpu, default_device, float16
         from mlx_whisper.transcribe import ModelHolder, transcribe
 
+        self._model_path = _download_mlx_model(self._model_path)
         # Populate the same cache transcribe() uses before /health becomes ready.
         ModelHolder.get_model(self._model_path, float16)
         return transcribe, "cpu" if default_device() == cpu else "gpu"
