@@ -128,7 +128,6 @@ final class SetupFlowTests: XCTestCase {
             XCTAssertTrue(steps[1].text.contains("https://"))
 
             XCTAssertTrue((steps[2].command ?? steps[2].text).contains("tailscale serve --bg"))
-            XCTAssertTrue(steps[2].text.contains("install command"))
             XCTAssertTrue(steps[2].text.contains("Pairing QR code"))
 
             XCTAssertTrue(steps[3].text.contains("Scan Pairing Code"))
@@ -139,10 +138,14 @@ final class SetupFlowTests: XCTestCase {
 
         let windowsExposeStep = SetupConnectionMode.anywhere.steps(for: .windows)[2].text
         XCTAssertTrue(windowsExposeStep.contains("in PowerShell"))
+        XCTAssertTrue(windowsExposeStep.contains("voice-qr"))
+        XCTAssertFalse(windowsExposeStep.contains("install command"))
         XCTAssertFalse(windowsExposeStep.localizedCaseInsensitiveContains("administrator"))
 
         let macExposeStep = SetupConnectionMode.anywhere.steps(for: .macOS)[2].text
         let linuxExposeStep = SetupConnectionMode.anywhere.steps(for: .linux)[2].text
+        XCTAssertTrue(macExposeStep.contains("install command"))
+        XCTAssertTrue(linuxExposeStep.contains("install command"))
         XCTAssertFalse(macExposeStep.contains("PowerShell"))
         XCTAssertFalse(linuxExposeStep.contains("PowerShell"))
         XCTAssertTrue(SetupConnectionMode.anywhere.stepsFooter.contains("Same Wi-Fi first"))

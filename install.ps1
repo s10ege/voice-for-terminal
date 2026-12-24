@@ -696,7 +696,7 @@ except PairError:
         Write-Host 'Private network).'
     }
 
-    function Show-Reachability([bool]$SameWifi, [bool]$Tailscale, $Facts) {
+    function Show-Reachability([bool]$SameWifi, [bool]$Tailscale, $Facts, [string]$PairCommand) {
         if ($SameWifi) {
             Write-Host 'Dictate with your iPhone on the same Wi-Fi as this computer.'
             Show-PrivateNetworkStep
@@ -717,14 +717,17 @@ except PairError:
             if (-not $Tailscale) {
                 Write-Host ''
                 Write-Host 'Or use Tailscale, which needs no firewall rule: install it here and on your iPhone, sign in, run this'
-                Write-Host 'line in PowerShell as administrator, then run this installer again:'
+                Write-Host 'line in PowerShell as administrator:'
                 Write-Host ''
                 Write-Host "  tailscale serve --bg $($Facts.url)"
+                Write-Host ''
+                Write-Host "Then show the new Pairing QR code in a normal PowerShell window: $PairCommand"
             }
         }
         elseif (-not $Tailscale) {
             Write-Host 'Optional, to dictate away from this Wi-Fi: install Tailscale here and on your iPhone, sign in, run'
-            Write-Host "'tailscale serve --bg $($Facts.url)' in PowerShell as administrator, then run this installer again."
+            Write-Host "'tailscale serve --bg $($Facts.url)' in PowerShell as administrator."
+            Write-Host "Then show the new Pairing QR code in a normal PowerShell window: $PairCommand"
         }
     }
 
@@ -834,7 +837,7 @@ except PairError:
         Write-Host "Remove all  : & ([scriptblock]::Create((irm $ScriptUrl))) -Uninstall -Purge"
         Write-Host '              also removes the speech models, config, certificate, bearer token, logs and firewall rules'
         Write-Host ''
-        Show-Reachability $sameWifi (Test-TailscaleRoute) $facts
+        Show-Reachability $sameWifi (Test-TailscaleRoute) $facts $pairCommand
     }
 
     # Removes only a background Tailscale Serve root handler that still proxies to this Receiver, by the
