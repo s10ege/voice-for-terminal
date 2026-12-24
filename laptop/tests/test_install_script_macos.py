@@ -319,10 +319,12 @@ def test_fresh_macos_install_provisions_private_python_service_and_pairing(tmp_p
     assert "tailscale serve --bg http://127.0.0.1:8765" in calls
 
     output = res.stdout + res.stderr
-    assert "macOS may ask whether Python may accept incoming network connections" in output
+    assert "macOS may ask whether python3 or python3.12 may accept incoming network connections" in output
     assert "Choose Allow" in output
     assert "Pasting needs Accessibility" in output
     assert "System Settings > Privacy & Security > Accessibility" in output
+    assert "This is /voice for terminal: a private copy of Python that only it uses. Choose Allow" in output
+    assert "macOS calls it python3 or python3.12. This is /voice for terminal: a private copy that only it uses. Switch it on once." in output
     assert "about 1.6 GB" in output
     assert SPEED_ESTIMATE in res.stdout
     assert any(ch in res.stdout for ch in ("▀", "▄", "█"))

@@ -108,6 +108,8 @@ jobs:
           agent_is_running
           wait_for_health
           token="$(grep '^token' "$config_dir/config.toml")"
+          HOME="$install_home" "$install_home/.local/bin/voice-qr" | grep "Bearer token: (hidden"
+          test "$(grep '^token' "$config_dir/config.toml")" = "$token"
 
           launchctl kickstart -k "$agent"
           wait_for_health
@@ -149,6 +151,7 @@ jobs:
             exit 1
           fi
           test ! -e "$install_dir"
+          test ! -L "$install_home/.local/bin/voice-qr"
           test -f "$config_dir/config.toml"
 
           HOME="$install_home" /bin/bash install.sh --uninstall --purge </dev/null

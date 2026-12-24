@@ -365,6 +365,7 @@ def fake_upgrade(installer: Installer, at: str = "", action: str = "", broken: b
         "function Test-NvidiaGpu { $false }\nfunction Test-LanFirewallRule { $false }\nfunction Test-Health { At 'health'; Start-Sleep -Milliseconds 300; $true }\n"
         "function Assert-Platform { }\nfunction Assert-OwnTask { }\nfunction Install-Uv { }\nfunction Initialize-Config { }\n"
         "function Remove-Tree { }\nfunction Select-StartDictationShortcut { }\nfunction Assert-PortsFree { }\n"
+        "function Install-PairCommand { 'voice-qr' }\n"
         "function Register-ReceiverTask { }\nfunction Test-TailscaleRoute { $false }\nfunction Show-Reachability { }\n"
     )
 
@@ -523,3 +524,177 @@ def test_the_health_check_connects_directly_when_a_proxy_is_set(installer: Insta
 
     assert result.returncode == 0
     assert installer.steps() == ["True"]
+
+
+# --- The voice-qr command -----------------------------------------------------------------------
+
+
+ADD_TO_PATH = "Add this folder to the PATH of your account? [Y/n]"
+PLACE_COMMAND = "function Install-Receiver { Write-Host \"to type: $(Install-PairCommand)\" }\n"
+
+
+def add_pair_program(installer: Installer) -> Path:
+    """A stand-in for the pairing program in the virtualenv, which voice-qr is a copy of."""
+    program = installer.app_dir / "venv" / "Scripts" / "voice-for-terminal-pair.exe"
+    program.parent.mkdir(parents=True)
+    program.write_bytes(b"the pairing program")
+    return program
+
+
+def answer_with(answer: str | None) -> str:
+    """Windows PowerShell and PowerShell 7 both throw at Read-Host when there is no one to ask."""
+    return "" if answer is None else f"function Read-Host($Question) {{ Step $Question; '{answer}' }}\n"
+
+
+@pytest.mark.parametrize(
+    ("answer", "on_path", "steps"),
+    [
+        ("", False, [ADD_TO_PATH, "added"]),
+        ("y", False, [ADD_TO_PATH, "added"]),
+        ("n", False, [ADD_TO_PATH]),
+        (None, False, []),
+        ("n", True, []),
+    ],
+    ids=["enter", "yes", "no", "no-one-to-ask", "already-on-the-path"],
+)
+def test_voice_qr_goes_on_the_path_after_a_yes_and_else_the_line_is_shown(
+    installer: Installer, answer: str | None, on_path: bool, steps: list[str]
+) -> None:
+    program = add_pair_program(installer)
+    installer.replace(
+        answer_with(answer)
+        + f"function Get-UserPath {{ 'C:\\other'; if ('{on_path}' -eq 'True') {{ $BinDir }} }}\n"
+        + "function Get-PathAddCommand { \"Step 'added'\" }\n"
+        + PLACE_COMMAND
+    )
+
+    result = installer.run()
+
+    assert result.returncode == 0
+    assert installer.steps() == steps
+    works = on_path or "added" in steps
+    assert ("to type: voice-qr" in result.stdout) is works
+    assert ("to type: & '" in result.stdout) is not works
+    assert ("  Step 'added'" in result.stdout.splitlines()) is not works
+    assert (installer.app_dir / "bin" / "voice-qr.exe").read_bytes() == program.read_bytes()
+
+    program.write_bytes(b"the pairing program after an upgrade")
+    assert installer.run().returncode == 0
+    assert (installer.app_dir / "bin" / "voice-qr.exe").read_bytes() == program.read_bytes()
+
+
+def test_a_foreign_voice_qr_is_left_alone(installer: Installer) -> None:
+    folder = installer.folder / "other tools"
+    folder.mkdir()
+    foreign = folder / ("voice-qr.cmd" if WINDOWS else "voice-qr")
+    foreign.write_text("@echo mine\n" if WINDOWS else "#!/bin/sh\necho mine\n", encoding="ascii")
+    foreign.chmod(0o755)
+    before = foreign.read_bytes()
+    installer.env["PATH"] = os.pathsep.join([installer.env.get("PATH", os.defpath), str(folder)])
+    installer.replace(answer_with("y") + PLACE_COMMAND)
+
+    result = installer.run()
+
+    assert result.returncode == 0
+    assert f"{foreign} is not from this installer" in result.stdout
+    assert "to type: & '" in result.stdout
+    assert installer.steps() == []
+    assert not (installer.app_dir / "bin").exists()
+    assert foreign.read_bytes() == before
+
+
+def test_a_failure_with_voice_qr_does_not_stop_the_install(installer: Installer) -> None:
+    add_pair_program(installer)
+    installer.replace("function Get-UserPath { throw 'no access' }\n" + PLACE_COMMAND)
+
+    result = installer.run()
+
+    assert result.returncode == 0
+    assert "Could not set up the command voice-qr: no access" in result.stdout
+    assert "to type: & '" in result.stdout
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs the Windows registry")
+@pytest.mark.parametrize(
+    ("before", "kind"),
+    [
+        (r"%USERPROFILE%\bin;C:\A B\%NOT_SET%;;C:\last", "REG_EXPAND_SZ"),
+        (r"C:\100%PATH%\bin;", "REG_SZ"),
+        (None, None),
+    ],
+    ids=["expandable", "plain-text", "no-path"],
+)
+def test_the_path_of_the_account_changes_by_exactly_one_folder(
+    installer: Installer, before: str | None, kind: str | None
+) -> None:
+    import winreg
+
+    add_pair_program(installer)
+    subkey = rf"Software\vft-test-{os.getpid()}"
+    bin_dir = str(installer.app_dir / "bin")
+    fakes = (
+        f"$EnvironmentKey = '{subkey}'\n" + answer_with("y") + PLACE_COMMAND
+        + "function Assert-OwnTask { }\nfunction Get-ReceiverTask { }\nfunction Stop-Receiver { }\n"
+        "function Remove-TailscaleRoute { $false }\nfunction Test-ReceiverFirewallRule { $false }\n"
+    )
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+        try:
+            if before is not None:
+                winreg.SetValueEx(key, "Path", 0, getattr(winreg, kind), before)
+            installer.replace(fakes)
+            for steps in ([ADD_TO_PATH], []):
+                result = installer.run()
+                assert "to type: voice-qr" in result.stdout
+                assert installer.steps() == steps
+                assert winreg.QueryValueEx(key, "Path") == (
+                    f"{before};{bin_dir}" if before else bin_dir,
+                    getattr(winreg, kind or "REG_EXPAND_SZ"),
+                )
+
+            assert installer.run(flags="-Uninstall").returncode == 0
+            assert not Path(bin_dir).exists()
+            assert winreg.QueryValueEx(key, "Path") == (before or "", getattr(winreg, kind or "REG_EXPAND_SZ"))
+
+            # The line it prints after a no does the same, also when it is run twice.
+            add_pair_program(installer)  # The uninstall removed it.
+            installer.replace(fakes + answer_with("n"))
+            result = installer.run()
+            (line,) = (line for line in result.stdout.splitlines() if "SetValue('Path'" in line)
+            for _ in range(2):
+                assert installer.run(line).returncode == 0
+            assert winreg.QueryValueEx(key, "Path")[0] == (f"{before};{bin_dir}" if before else bin_dir)
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as account:
+                with pytest.raises(FileNotFoundError):
+                    winreg.QueryValueEx(account, "voice-qr")
+        finally:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="needs Windows programs")
+def test_voice_qr_runs_in_powershell_and_cmd_whatever_the_account_name(installer: Installer) -> None:
+    from pip._vendor.distlib.scripts import ScriptMaker
+
+    local = installer.folder / "R&D %TEMP% (x)!^" / "Local"
+    app_dir = local / "voice-for-terminal" / "app"
+    scripts = app_dir / "venv" / "Scripts"
+    scripts.mkdir(parents=True)
+    (installer.folder / "fake_pair.py").write_text(
+        "import sys\ndef main():\n    print('options:', sys.argv[1:])\n    return 3\n", encoding="utf-8"
+    )
+    maker = ScriptMaker(None, str(scripts))
+    maker.executable = sys.executable
+    maker.variants = {""}
+    maker.make("voice-for-terminal-pair = fake_pair:main")
+    installer.env |= {"LOCALAPPDATA": str(local), "PYTHONPATH": str(installer.folder)}
+    installer.replace("function Get-UserPath { $BinDir }\n" + PLACE_COMMAND)
+    assert "to type: voice-qr" in installer.run().stdout
+
+    env = {**installer.env, "PATH": os.pathsep.join([str(app_dir / "bin"), os.environ["PATH"]])}
+    for command in (
+        ["cmd.exe", "/d", "/c", "voice-qr", "--config", "a b", "--show-token"],
+        [installer.shell, "-NoProfile", "-ExecutionPolicy", "Restricted", "-Command",
+         "voice-qr --config 'a b' --show-token; exit $LASTEXITCODE"],
+    ):  # fmt: skip
+        result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60, check=False)
+        assert "options: ['--config', 'a b', '--show-token']" in result.stdout, result.stderr
+        assert result.returncode == 3
