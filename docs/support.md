@@ -72,7 +72,7 @@ Open this address in a browser on the computer itself: `http://127.0.0.1:8765/he
 
 ### The installer stops with "Timed out" or "was not ready after 300 seconds"
 
-The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then run the install command again to see the Pairing QR code.
+The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then type `voice-qr` in a new terminal to see the Pairing QR code. If the command is not found, run the install command again.
 
 ### An upgrade on Windows was interrupted
 

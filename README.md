@@ -24,7 +24,7 @@ _iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip
 
 One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Next: Pair with Your Receiver**, then **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. If you skipped the setup flow, **Scan Pairing Code** is on the app's main screen. See [iPhone Setup](#iphone-setup) for the app itself.
 
-**To show the Pairing QR code again**, type `voice-qr` in a new terminal on your computer, on any of the three systems. Phones that are already paired keep working. If the command is not found, run the install command again, which adds it and offers to put it on your PATH.
+**To show the Pairing QR code again**, type `voice-qr` in a new terminal on your computer, on any of the three systems. Phones that are already paired keep working. When the command's folder is not on your PATH, the installer asks before it adds it: one marked line in your shell's start file on Linux and macOS (for Bash in two files), one entry for your account on Windows. After a no, or with no one to ask, it prints what to run instead. If the command is not found, run the install command again.
 
 For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Action Button and the Lock Screen control need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
 
@@ -267,7 +267,7 @@ The installer:
 - On macOS 15 and newer, explains the question whether `python3` or `python3.12` may find devices on your local network: choose **Allow**, because without it your iPhone cannot find the Mac over **Same Wi-Fi**. If you chose **Don't Allow**, see [Support](docs/support.md#connection-test-fails-test-connection).
 - Explains the Accessibility permission pasting needs and names the Python to switch on. macOS ties that permission to the exact Python file, so re-running the installer keeps the same Python and your earlier choice still applies. If an upgrade has to change the Python, macOS needs your permission once more: the installer names the old and the new entry, and you switch the old one off and the new one on.
 - Offers a shortcut that sends a 'speak now' notification to your iPhone (up to five choices plus Skip, `Cmd+Ctrl+V` by default) and saves it as `start_dictation_shortcut` in `config.toml`; re-running keeps your choice, and a run with no terminal available uses the default (the `curl | bash` command above still asks you in Terminal). The Receiver registers it globally and pressing it sends the 'speak now' notification, so it needs `ntfy_topic_url` (the Receiver log says so when it is empty).
-- Puts the command `voice-qr`, which shows the Pairing QR code again, into `~/.local/bin`. If that folder is not on your PATH, the installer asks first and then adds one marked line to your shell's start file. After a no, or with no terminal, it prints the line to run instead.
+- Puts the command `voice-qr`, which shows the Pairing QR code again, into `~/.local/bin`, and asks before it changes your PATH; see [Supported Systems](#supported-systems).
 - Runs the speed check to show the expected seconds per Dictation, sets up **Anywhere (needs Tailscale)** with Tailscale Serve if Tailscale is installed and signed in (**MagicDNS** and **HTTPS Certificates** must be on in the [Tailscale admin console](https://login.tailscale.com/admin/dns)), and shows the Pairing QR code. If Tailscale needs operator permission for this, the installer explains it and asks first: after a **yes** it runs `sudo tailscale set --operator` for your account (`sudo` may ask for your password), which may then manage Tailscale on this computer without `sudo`. Enter means no, and so does a run with no terminal: the installer then prints the command and goes on, and Pairing covers your Wi-Fi only. If Tailscale prints a link to turn on Serve, open it: after two minutes the installer goes on, and Pairing covers your Wi-Fi only. To take the permission back, run `sudo tailscale set --operator=""`.
 
 **Anywhere (needs Tailscale):** to add it later, install Tailscale on the Mac and the iPhone, sign in to the same account, turn on **MagicDNS** and **HTTPS Certificates**, run the install command again and scan the new Pairing QR code.
@@ -351,7 +351,7 @@ The command works the same from any folder. It installs the Receiver for your Wi
 
 **PCs with several accounts:** one account on the PC can have the Receiver. When its logon task belongs to another account, or the installer cannot read whose it is, including when Windows hides the task from a normal window, installing and uninstalling stop before anything is changed and say what to do. To move the Receiver to your account, first uninstall it from the other one.
 
-**The command `voice-qr`:** it shows the Pairing QR code again, in PowerShell and in cmd. The installer asks before it adds the command's folder to the PATH of your account. After a no, or when there is no one to ask, it prints the line to run instead.
+**The command `voice-qr`:** it shows the Pairing QR code again, in PowerShell and in cmd. The installer asks before it changes your PATH; see [Supported Systems](#supported-systems).
 
 **Where pasting stops:** Windows does not let the Receiver press keys in a window that runs as administrator. The Transcript is on the clipboard, so paste it there by hand. In the classic console window, which Windows 10 uses by default, WSL and some other programs read the paste keys themselves, and the Receiver then does not press them: right-click in the window to paste, or use Windows Terminal. In both cases the app says "Not pasted".
 
@@ -422,7 +422,7 @@ The installer automates the manual steps below:
 - Creates `~/.config/voice-for-terminal/config.toml` (`chmod 600`) with a freshly generated bearer token if no config exists yet, keeping your existing settings.
 - Creates the laptop's own TLS certificate once (EC P-256, valid 10 years) in `~/.config/voice-for-terminal/tls/`. The key is `chmod 600` in a `chmod 700` directory. Re-running the installer reuses the certificate, so already paired phones keep working.
 - Saves a Start-Dictation shortcut once as `start_dictation_shortcut` in `config.toml` and, in an Omarchy or Hyprland session, offers to add a managed keybind; see [Optional Laptop Nudge Trigger](#5-optional-laptop-nudge-trigger-ntfy-chime).
-- Puts the command `voice-qr`, which shows the Pairing QR code again, into `~/.local/bin`. If that folder is not on your PATH, the installer asks first and then adds one marked line to your shell's start file. After a no, or with no terminal, it prints the line to run instead.
+- Puts the command `voice-qr`, which shows the Pairing QR code again, into `~/.local/bin`, and asks before it changes your PATH; see [Supported Systems](#supported-systems).
 - Installs, enables, and starts `voice-for-terminal.service` as a systemd user unit, which serves HTTPS on your Wi-Fi (port `8766`) and announces itself on the network, then waits until that service itself is running and `/health` answers. If the service stops or crashes, or a stale Receiver still holds the port, the installer exits with an error instead of reporting ready.
 - If a firewall is active, checks whether it blocks the Wi-Fi port. With `ufw` (the Omarchy default) it explains why, and after you answer **yes** at the prompt it runs `sudo ufw allow` for the private ranges `10.0.0.0/8`, `172.16.0.0/12`, and `192.168.0.0/16` only on that port. It never changes firewall rules without asking. When it cannot ask (no terminal), or with `firewalld`, it prints the exact commands for you to run instead. It does not detect other firewalls; see [Firewall](docs/support.md#firewall).
 - Runs `voice-for-terminal-speed` to time the bundled sample Clip and print the expected seconds per typical Dictation, then runs `voice-for-terminal-pair` to show the Pairing QR code in the terminal.
@@ -495,7 +495,7 @@ curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/inst
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash -s -- --uninstall --purge
 ```
 
-- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, and removes `~/.local/share/voice-for-terminal` (the Receiver and its virtualenv, on macOS also its private Python). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On Linux it also keeps any Start-Dictation keybind this installer added; on macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
+- `install.sh --uninstall` stops and removes the service (the systemd user unit on Linux, the LaunchAgent on macOS), removes the Tailscale Serve root route, removes the `voice-qr` command and the PATH lines the installer added for it, and removes `~/.local/share/voice-for-terminal` (the Receiver and its virtualenv, on macOS also its private Python). It keeps `~/.config/voice-for-terminal` (config, certificate and bearer token), so installing again needs no new Pairing. On Linux it also keeps any Start-Dictation keybind this installer added; on macOS it also keeps the logs and the speech model cache. If the service cannot be stopped, it exits with an error and removes nothing.
 - `install.sh --uninstall --purge` also removes `~/.config/voice-for-terminal`. If one of these folders, or a file directly in it, is a link (for example into a dotfiles folder), only the link is removed: the installer names what it points to, which is kept and may still hold the bearer token. On macOS it also removes the Receiver's logs (`~/Library/Logs/voice-for-terminal`) and its own speech model cache (`~/Library/Caches/voice-for-terminal`). On Linux it also removes downloaded benchmark data (`~/.cache/voice-for-terminal`) and any Start-Dictation keybind this installer added, and reminds you of the `ufw` rules to delete (below); the speech model stays in the shared Hugging Face cache (normally `~/.cache/huggingface`). It never touches that shared cache, a `uv` you installed yourself, other Python installs (on Linux also a Python that `uv` downloaded for the Receiver) or your other files.
 
 On Linux and macOS, the uninstall removes the Tailscale route only when Tailscale is running and signed in, and the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver. A route that another application now owns, or one that runs in the foreground, is left alone and reported. Other paths and ports are always kept.
@@ -504,15 +504,18 @@ On Linux and macOS, the uninstall removes the Tailscale route only when Tailscal
 
 To do the same by hand on Linux, check `tailscale serve status --json` first. Only run the route-removal command below if the background configuration's HTTPS port 443 `/` handler still proxies to your Receiver (`http://127.0.0.1:8765` by default; use the host and port in your config if changed). Skip it if another application now owns that handler. For a route under `Foreground`, manage its removal through the process that owns that configuration. The explicit `--set-path=/` removes only the root handler, preserving other paths and ports ([Tailscale removal implementation](https://github.com/tailscale/tailscale/blob/main/cmd/tailscale/cli/serve_v2.go)).
 
-Stop and remove the systemd user service, remove the verified Receiver route, and remove the install directory:
+Stop and remove the systemd user service, remove the verified Receiver route, and remove the `voice-qr` command and the install directory:
 
 ```bash
 systemctl --user disable --now voice-for-terminal.service
 rm -f ~/.config/systemd/user/voice-for-terminal.service
 systemctl --user daemon-reload
 tailscale serve --https=443 --set-path=/ off   # skip if you never used Tailscale
+rm -f ~/.local/bin/voice-qr
 rm -rf ~/.local/share/voice-for-terminal
 ```
+
+If the installer added `voice-qr` to your PATH, delete the line that ends with `voice-qr command (managed by install.sh)` from your shell's start files. For Bash these are `~/.bashrc` and one of `~/.bash_profile`, `~/.bash_login` and `~/.profile`.
 
 If the installer opened the Wi-Fi port in `ufw`, there are three rules commented `voice-for-terminal`. Remove them one at a time: `sudo ufw status numbered`, then `sudo ufw delete <number>`. The numbers change after each one.
 
