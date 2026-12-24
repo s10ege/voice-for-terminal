@@ -1012,7 +1012,8 @@ require_macos_install_dir() {
   if [[ -e "$install_dir/.git" ]]; then
     die "$install_dir is a git checkout, not an install made by this installer, so nothing was removed. Move it elsewhere, or delete it yourself, then re-run."
   fi
-  if [[ ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/runtime" ]]; then
+  if [[ ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/runtime" \
+    && ! -d "$install_dir/.previous-version" ]]; then
     die "$install_dir does not look like a /voice for terminal install, so nothing was removed. Move your own files out of it, or delete it yourself, then re-run."
   fi
 }
@@ -1057,6 +1058,8 @@ sync_source_archive() {
   mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
   move_source "$install_dir" "$install_dir/.previous-version/source"
   touch "$install_dir/.previous-version/source-is-out"
+  # First, because it marks the folder as an install when this run is stopped.
+  mv "$TMP_DIR/source/laptop" "$install_dir/"
   move_source "$TMP_DIR/source" "$install_dir"
 }
 

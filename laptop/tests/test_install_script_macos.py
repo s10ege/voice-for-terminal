@@ -843,6 +843,40 @@ def _source_tree(h: MacHarness) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize("ending", ["KILL", "HUP"])
+@pytest.mark.parametrize("move", [1, 2, 3])
+def test_macos_first_install_that_stopped_while_it_moved_the_source_can_be_run_again(
+    tmp_path: Path, move: int, ending: str
+) -> None:
+    h = _mac(tmp_path)
+    count = h.state_dir / "moves"
+    count.write_text("0", encoding="utf-8")
+    real_mv = shutil.which("mv")
+    h.remove_bin("mv")
+    # The run ends right before the given move of a source entry.
+    stub = _write_exec(
+        h.bin_dir / "mv",
+        f"""#!/usr/bin/env bash
+n=$(( $(cat "{count}") + 1 ))
+echo "$n" > "{count}"
+if [[ "$n" -eq {move} ]]; then
+  kill -{ending} 0
+  sleep 5
+fi
+exec "{real_mv}" "$@"
+""",
+    )
+
+    assert h.run().returncode != 0
+    stub.unlink()
+    (h.bin_dir / "mv").symlink_to(real_mv)
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (h.install_dir / "VERSION").is_file()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
 def test_macos_failed_first_install_does_not_mention_an_old_version(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     h.package_step.write_text("fail", encoding="utf-8")
