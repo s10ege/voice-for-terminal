@@ -615,6 +615,23 @@ def test_a_port_is_held_while_the_model_is_loading() -> None:
             server_module.take_port(port.getsockname())
 
 
+def test_a_port_with_connections_from_before_a_restart_is_taken_and_held() -> None:
+    before = server_module.take_port(("127.0.0.1", 0))
+    address = before.getsockname()
+    server = VoiceForTerminalServer(address, token="secret", transcriber=StubTranscriber(), port=before)
+    before.setblocking(True)
+    with socket.create_connection(address, timeout=5) as client:
+        accepted, _ = before.accept()
+        # The side that closes first keeps the port busy for a while.
+        accepted.close()
+        assert client.recv(1) == b""
+    server.server_close()
+
+    with server_module.take_port(address):
+        with pytest.raises(OSError):
+            server_module.take_port(address)
+
+
 def test_nobody_can_connect_while_the_model_is_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ports = [_free_port(), _free_port()]
     config_file = tmp_path / "config.toml"

@@ -177,3 +177,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Why this way: the multicast sockets belong to the adapter that was removed.
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `LanAdvertiser.sync` in `laptop/voice_for_terminal/discovery.py`; test `test_the_same_address_on_a_replugged_adapter_is_announced_from_fresh_sockets`.
+
+## Two Receivers could take the same port on Linux
+- What it does now: the Receiver takes its ports before it loads the model, first without `SO_REUSEADDR`, and with it only when that fails, as after a restart.
+- Why this way: Linux lets sockets that were bound with this option share a port until one of them listens, also when the option is cleared after the bind.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `take_port` in `laptop/voice_for_terminal/server.py`; tests `test_a_port_is_held_while_the_model_is_loading` and `test_a_port_with_connections_from_before_a_restart_is_taken_and_held`.

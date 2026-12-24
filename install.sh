@@ -529,7 +529,7 @@ install_python_package() {
     set -- uv pip install --python "$venv_python" -e "$install_spec"
   else
     set -- "$venv_python" -m pip install -e "$install_spec"
-    failure="Could not install the Receiver's packages. If pip says above that it found no matching version, some package is not ready for this computer's $("$venv_python" --version </dev/null) yet: install uv (https://docs.astral.sh/uv/), which gets Python 3.12 for the Receiver, and re-run. Otherwise check your connection and re-run."
+    failure="Could not install the Receiver's packages. If pip says \"no matching distribution\" above, some package is not ready for this computer's $("$venv_python" --version </dev/null) yet: install uv (https://docs.astral.sh/uv/), which gets Python 3.12 for the Receiver, and re-run. Otherwise check your connection and re-run."
   fi
   ensure_receiver_packages "$install_dir" "$venv_created" install_python_package "$failure" "$@"
 }
@@ -712,8 +712,8 @@ install_systemd_service() {
     fi
   fi
   if [[ "$(systemctl --user is-active graphical-session.target </dev/null 2>/dev/null || true)" == "inactive" ]]; then
-    warn "Your desktop does not start graphical-session.target, so nothing starts the Receiver at your next login."
-    warn "Add this command to your desktop's autostart (exec in Sway, exec-once in Hyprland): systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
+    warn "Your desktop does not start graphical-session.target, so nothing starts the Receiver at your next login unless your desktop's autostart already does."
+    warn "If it does not, add this command to it (exec in Sway, exec-once in Hyprland): systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
   fi
 }
 

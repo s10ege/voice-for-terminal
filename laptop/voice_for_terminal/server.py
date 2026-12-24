@@ -204,13 +204,18 @@ def take_port(address: tuple[str, int]) -> socket.socket:
     """Take the port before the model is loaded. It refuses connections until a server listens on it."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        # As Tornado does: on Windows this option permits two owners of a port.
-        if os.name != "nt":
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setblocking(False)
-        sock.bind(address)
-        # Linux lets two sockets with this option share a port until one of them listens.
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+        try:
+            # Without SO_REUSEADDR first: Linux lets sockets bound with it share a port until one of them listens.
+            sock.bind(address)
+        except OSError:
+            # On Windows this option permits two owners of a port.
+            if os.name == "nt":
+                raise
+            # Connections from before a restart can still use the port, and only this option allows that.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(address)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
     except BaseException:
         sock.close()
         raise

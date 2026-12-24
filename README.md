@@ -474,7 +474,7 @@ journalctl --user -u voice-for-terminal.service -n 50 --no-pager
 
   Hyprland ignores `hyprland.conf` when `~/.config/hypr/hyprland.lua` exists, so run the same command from the autostart of that Lua config instead.
 
-- **Sway and other desktops that do not start `graphical-session.target`:** nothing starts the Receiver at your next login. The installer says so and prints the command for your desktop's autostart.
+- **Sway and other desktops that do not start `graphical-session.target`:** nothing starts the Receiver at your next login until you add a command to your desktop's autostart. The installer prints that command.
 
 ### Uninstall
 

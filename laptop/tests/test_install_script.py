@@ -1554,7 +1554,8 @@ def test_says_when_nothing_starts_the_service_at_login(tmp_path: Path, session_t
     res = h.run()
 
     assert res.returncode == 0, res.stderr
-    assert ("nothing starts the Receiver at your next login" in res.stderr) is not session_target
+    warning = "nothing starts the Receiver at your next login unless your desktop's autostart already does"
+    assert (warning in res.stderr) is not session_target
 
 
 def test_the_service_gets_the_model_folder_and_until_logout_the_proxy(tmp_path: Path) -> None:
@@ -1696,6 +1697,8 @@ def test_without_uv_failed_packages_name_the_python_and_the_way_out(tmp_path: Pa
     res = h.run()
 
     assert res.returncode != 0
+    # Pip writes "No matching distribution found" or "no matching distributions available".
+    assert 'If pip says "no matching distribution" above' in res.stderr
     assert f"not ready for this computer's Python {sys.version.split()[0]} yet: install uv" in res.stderr
 
 
