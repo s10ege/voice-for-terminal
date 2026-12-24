@@ -30,6 +30,7 @@ _HWND_MESSAGE = -3
 _EXTENDED_KEYS = {VK_INSERT}
 _TH32CS_SNAPPROCESS = 0x00000002
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+_ERROR_ACCESS_DENIED = 5
 
 # hotkey.parse_shortcut's modifier masks (cmd, shift, alt, ctrl) to RegisterHotKey's MOD_WIN,
 # MOD_SHIFT, MOD_ALT and MOD_CONTROL.
@@ -148,6 +149,10 @@ class Win32Desktop:
         user32.GetWindowTextLengthW.restype = ctypes.c_int
         user32.GetWindowTextW.argtypes = [void_p, wintypes.LPWSTR, ctypes.c_int]
         user32.GetWindowTextW.restype = ctypes.c_int
+        user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+        user32.RegisterWindowMessageW.restype = uint
+        user32.PostMessageW.argtypes = [void_p, uint, void_p, void_p]
+        user32.PostMessageW.restype = bool_t
         user32.SendInput.argtypes = [uint, ctypes.POINTER(_INPUT), ctypes.c_int]
         user32.SendInput.restype = uint
         kernel32.GlobalAlloc.argtypes = [uint, ctypes.c_size_t]
@@ -265,8 +270,22 @@ class Win32Desktop:
         finally:
             self._kernel32.CloseHandle(snapshot)
 
+    def _has_more_rights(self, hwnd: int) -> bool:
+        """Whether Windows keeps the Receiver's input from this window, for example one run as administrator.
+
+        SendInput can report success there. A posted message is refused by the same rule, but with an error;
+        this one has a name of its own, so a window that does get it ignores it.
+        """
+        message = self._user32.RegisterWindowMessageW("voice-for-terminal-check")
+        return not self._user32.PostMessageW(hwnd, message, 0, 0) and ctypes.get_last_error() == _ERROR_ACCESS_DENIED
+
     def send_chord(self, keys: Sequence[int]) -> None:
         """Press `keys` together and release them, as one uninterruptible SendInput call."""
+        hwnd = self._user32.GetForegroundWindow()
+        if hwnd and self._has_more_rights(hwnd):
+            raise Win32Error(
+                "the focused window runs as administrator and cannot receive keystrokes from the Receiver"
+            )
         events = _key_events(keys)
         inputs = (_INPUT * len(events))()
         for slot, (vk, flags) in zip(inputs, events):

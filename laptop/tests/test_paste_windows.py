@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import ntpath
+import subprocess
 import sys
 from typing import Sequence
 
@@ -135,6 +136,51 @@ def test_windows_paste_reports_a_keystroke_failure() -> None:
         paste_on_windows("hello", BlockedDesktop(WINDOWS_TERMINAL))
 
 
+class FakeWindowsCalls:
+    """The user32 and kernel32 calls behind a keystroke, for one focused window."""
+
+    def __init__(self, *, refuses: bool = False) -> None:
+        self.refuses = refuses
+        self.sent = 0
+
+    def GetForegroundWindow(self) -> int:
+        return 100
+
+    def PostMessageW(self, _hwnd: int, _message: int, _wparam: int, _lparam: int) -> int:
+        return 0 if self.refuses else 1
+
+    def RegisterWindowMessageW(self, _name: str) -> int:
+        return 0xC123
+
+    def SendInput(self, count: int, _inputs: object, _size: int) -> int:
+        self.sent += count
+        return count  # What Windows can also answer when no key arrives.
+
+
+def desktop_with(calls: FakeWindowsCalls, monkeypatch: pytest.MonkeyPatch) -> win32.Win32Desktop:
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)  # ERROR_ACCESS_DENIED
+    desktop = object.__new__(win32.Win32Desktop)
+    desktop._user32 = desktop._kernel32 = calls
+    return desktop
+
+
+def test_an_administrator_window_gets_no_keys_and_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = FakeWindowsCalls(refuses=True)
+
+    with pytest.raises(win32.Win32Error, match="administrator"):
+        desktop_with(calls, monkeypatch).send_chord((VK_CONTROL, VK_V))
+
+    assert calls.sent == 0
+
+
+def test_a_normal_window_gets_the_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = FakeWindowsCalls()
+
+    desktop_with(calls, monkeypatch).send_chord((VK_CONTROL, VK_V))
+
+    assert calls.sent == 4
+
+
 def test_key_events_press_in_order_and_release_in_reverse() -> None:
     assert win32._key_events((VK_CONTROL, VK_V)) == [
         (VK_CONTROL, 0),
@@ -175,6 +221,41 @@ def test_real_foreground_lookup_names_a_program() -> None:
     focused = win32.Win32Desktop().foreground()
 
     assert focused.exe == "" or ntpath.isabs(focused.exe)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows desktop")
+@pytest.mark.parametrize("lowered", [False, True])
+def test_real_windows_refuses_a_message_to_a_window_with_more_rights(lowered: bool) -> None:
+    """Any gap in rights counts, so a program with less rights than this one stands in for the Receiver."""
+    user32 = win32.Win32Desktop()._user32
+    window = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 9, 9, None, None, None, None)
+    assert window
+    code = (LOWER_OWN_RIGHTS if lowered else "") + (
+        "import sys; from voice_for_terminal.win32 import Win32Desktop; "
+        "print(Win32Desktop()._has_more_rights(int(sys.argv[1])))"
+    )
+
+    result = subprocess.run([sys.executable, "-c", code, str(window)], capture_output=True, text=True, timeout=60)
+    user32.DestroyWindow(window)
+
+    assert result.stdout.strip() == str(lowered), result.stderr
+
+
+# Sets the process to low integrity. It has to happen before user32 is loaded, which remembers the level.
+LOWER_OWN_RIGHTS = """
+import ctypes
+from ctypes import wintypes
+class Label(ctypes.Structure):
+    _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+token, sid = wintypes.HANDLE(), ctypes.c_void_p()
+TOKEN_QUERY_AND_ADJUST_DEFAULT, SE_GROUP_INTEGRITY, TOKEN_INTEGRITY_LEVEL = 0x88, 0x20, 25
+assert advapi32.OpenProcessToken(wintypes.HANDLE(-1), TOKEN_QUERY_AND_ADJUST_DEFAULT, ctypes.byref(token))
+assert advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid))
+label = Label(sid, SE_GROUP_INTEGRITY)
+if not advapi32.SetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, ctypes.byref(label), ctypes.sizeof(label)):
+    raise ctypes.WinError(ctypes.get_last_error())
+"""
 
 
 def _read_clipboard() -> str:
