@@ -99,8 +99,7 @@ final class LiveActivityManager: LiveActivityManaging {
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
         if state.phase == .interrupted { interruptedActivity = activity }
-        await activity.update(content)
-        await end(activity, with: content, visibleTime: Self.visibleTime(for: state.phase))
+        await finish(activity, with: content, visibleTime: Self.visibleTime(for: state.phase))
     }
 
     func finishFailed(startedAt: Date, message: String, alert: Bool) async {
@@ -113,30 +112,49 @@ final class LiveActivityManager: LiveActivityManaging {
         let content = Self.content(for: state)
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
-        if alert {
-            failedSends.append(activity)
-            await activity.update(content, alertConfiguration: AlertConfiguration(
-                title: "Dictation failed", body: "\(message)", sound: .default
-            ))
-        } else {
-            await activity.update(content)
-        }
-        await end(activity, with: content, visibleTime: Self.visibleTime(for: state.phase, alert: alert))
+        if alert { failedSends.append(activity) }
+        await finish(
+            activity,
+            with: content,
+            visibleTime: Self.visibleTime(for: state.phase, alert: alert),
+            alertMessage: alert ? message : nil
+        )
     }
 
-    /// Ends an activity that already shows its result. The pause does not add to the time on the Lock Screen.
-    private func end(
+    /// Shows the result, then ends the activity. The pause does not add to the time on the Lock Screen.
+    private func finish(
         _ activity: Activity<DictationActivityAttributes>,
         with content: ActivityContent<DictationActivityAttributes.ContentState>,
-        visibleTime: TimeInterval
+        visibleTime: TimeInterval,
+        alertMessage: String? = nil
     ) async {
         let dismissalDate = Date().addingTimeInterval(visibleTime)
-        let pause = Self.resultPause(
-            isInBackground: UIApplication.shared.applicationState == .background,
-            backgroundTime: UIApplication.shared.backgroundTimeRemaining
-        )
-        try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
-        await activity.end(content, dismissalPolicy: .after(dismissalDate))
+        await Self.showResult {
+            if let alertMessage {
+                await activity.update(content, alertConfiguration: AlertConfiguration(
+                    title: "Dictation failed", body: "\(alertMessage)", sound: .default
+                ))
+            } else {
+                await activity.update(content)
+            }
+        } pause: {
+            Self.resultPause(
+                isInBackground: UIApplication.shared.applicationState == .background,
+                backgroundTime: UIApplication.shared.backgroundTimeRemaining
+            )
+        } end: {
+            await activity.end(content, dismissalPolicy: .after(dismissalDate))
+        }
+    }
+
+    static func showResult(
+        update: @MainActor () async -> Void,
+        pause: @MainActor () -> TimeInterval,
+        end: @MainActor () async -> Void
+    ) async {
+        await update()
+        try? await Task.sleep(nanoseconds: UInt64(pause() * 1_000_000_000))
+        await end()
     }
 
     func dismissFailedSends() async {

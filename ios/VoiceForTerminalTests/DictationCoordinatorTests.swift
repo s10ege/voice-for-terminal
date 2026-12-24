@@ -1752,6 +1752,25 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testTheResultIsShownAndPausesBeforeTheActivityEnds() async {
+        var steps: [String] = []
+        var shownAt = ContinuousClock.now
+        var shownFor = Duration.zero
+        await LiveActivityManager.showResult {
+            steps.append("update")
+            shownAt = .now
+        } pause: {
+            steps.append("pause")
+            return 0.2
+        } end: {
+            steps.append("end")
+            shownFor = shownAt.duration(to: .now)
+        }
+        XCTAssertEqual(steps, ["update", "pause", "end"])
+        XCTAssertGreaterThanOrEqual(shownFor, .milliseconds(200))
+    }
+
+    @MainActor
     func testInterruptedResultStaysVisibleAfterACall() {
         XCTAssertEqual(LiveActivityManager.visibleTime(for: .interrupted), 15 * 60)
         XCTAssertEqual(LiveActivityManager.visibleTime(for: .failed, alert: true), 15 * 60)

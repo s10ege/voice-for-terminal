@@ -5,7 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var coordinator: DictationCoordinator
     private let settingsStore: SettingsStore
-    private let client: DictationClient
+    let client: DictationClient
 
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var micTest = OfflineMicTestController()

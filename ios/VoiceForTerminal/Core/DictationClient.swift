@@ -207,7 +207,7 @@ struct DictationClient: Sendable {
     }
 
     private let transport: HTTPTransport
-    private let pinnedTransport: @Sendable (LocalReceiver) -> HTTPTransport
+    let pinnedTransport: @Sendable (LocalReceiver) -> HTTPTransport
     private let dictateTimeoutOverride: TimeInterval?
 
     /// `transport` reaches the Tailscale address; `pinnedTransport` makes the transport for the

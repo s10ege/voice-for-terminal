@@ -109,6 +109,20 @@ final class PinnedTransportTests: XCTestCase {
         XCTAssertFalse(upload.configuration(for: request).waitsForConnectivity)
     }
 
+    @MainActor
+    func testTheAppUsesTheWaitingConnectionTestAndUploadsWithoutWaiting() throws {
+        let local = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 8766, fingerprint: String(repeating: "ab", count: 32)
+        ))
+        let settings = SettingsView(coordinator: DictationCoordinator(observeAudioInterruptions: false))
+        let test = try XCTUnwrap(settings.client.pinnedTransport(local) as? PinnedURLSessionTransport)
+        XCTAssertTrue(test.waitsForLocalNetwork)
+        XCTAssertEqual(test.expectedFingerprint, local.fingerprint)
+
+        let upload = try XCTUnwrap(DictationClient().pinnedTransport(local) as? PinnedURLSessionTransport)
+        XCTAssertFalse(upload.waitsForLocalNetwork)
+    }
+
     func testNoAnswerFromThePairedReceiverIsNotReportedAsUnreachable() async throws {
         let receiver = try TLSReceiver(answer: nil)
         do {
