@@ -51,7 +51,7 @@ SETS = {
 README = {
     "main-screen": (
         "Main screen",
-        "Main screen of the iPhone app after a Dictation, with the Transcript under Last Dictation",
+        "Main screen of the iPhone app with a paired Receiver and the Start Dictation button",
     ),
     "pairing": (
         "Pairing",
@@ -285,6 +285,14 @@ def load_screen(folder: pathlib.Path, name: str, sizes: set) -> Image.Image:
         return image.convert("RGB")
 
 
+def check_token_field(screen: Image.Image, place: str) -> None:
+    """iOS empties this field in some pictures. Then nothing dark is in the row, not even a dot."""
+    top, bottom = (round(float(part) * screen.height) for part in place.split())
+    row = screen.crop((round(screen.width * 0.08), top, round(screen.width * 0.92), bottom)).convert("L")
+    if row.getextrema()[0] > 100:
+        raise ValueError("the field for the bearer token is empty")
+
+
 def make_screen(name: str, folder: pathlib.Path, sizes: set, fonts: Fonts) -> Image.Image:
     if name == "computer":
         return computer_screen(max(sizes), fonts)
@@ -294,7 +302,10 @@ def make_screen(name: str, folder: pathlib.Path, sizes: set, fonts: Fonts) -> Im
         clock_bottom = float((folder / "clock-bottom.txt").read_text())
         with Image.open(folder / "microphone.png") as symbol:
             return widget_screen(load_screen(folder, "lock-screen", sizes), clock_bottom, symbol.convert("RGBA"))
-    return load_screen(folder, name, sizes)
+    screen = load_screen(folder, name, sizes)
+    if name == "main-screen":
+        check_token_field(screen, (folder / "token-field.txt").read_text())
+    return screen
 
 
 def main() -> None:

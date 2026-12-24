@@ -682,9 +682,21 @@ jobs:
             xcrun simctl install "$SIM_ID" "$APP"
             xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
             # A slow Simulator can fail to open the app or miss the minute, so each test has a second attempt.
-            for TEST in test1MainScreen test2Pairing; do
-              take "-only-testing:${TESTS}/${TEST}" || take "-only-testing:${TESTS}/${TEST}" || FAILED=1
-            done
+            main_screen() {
+              rm -f "$RAW/token-field.txt" "$RAW/main-screen.png"
+              (
+                until [ -f "$RAW/token-field.txt" ]; do sleep 0.5; done
+                xcrun simctl io "$SIM_ID" screenshot --mask=ignored "$RAW/capture.png"
+                mv "$RAW/capture.png" "$RAW/main-screen.png"
+              ) &
+              CAPTURE=$!
+              STATUS=0
+              take "-only-testing:${TESTS}/test1MainScreen" || STATUS=1
+              kill "$CAPTURE" 2>/dev/null || true
+              return "$STATUS"
+            }
+            main_screen || main_screen || FAILED=1
+            take "-only-testing:${TESTS}/test2Pairing" || take "-only-testing:${TESTS}/test2Pairing" || FAILED=1
             lock_screen() {
               sudo date "$(date +%m%d)0935$(date +%Y)"
               take "-only-testing:${TESTS}/test3LockScreen"
