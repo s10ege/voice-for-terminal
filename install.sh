@@ -1103,6 +1103,10 @@ install_python_package_macos() {
     copy_venv "$install_dir"
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
+    # uv calls install_name_tool, which macOS answers with that window when it has no such tools.
+    if ! xcode-select -p </dev/null >/dev/null 2>&1; then
+      info "If macOS offers to install developer tools, choose Cancel: the Receiver does not need them."
+    fi
     set_aside_venv "$install_dir"
     venv_created=1
     UV_PYTHON_PREFERENCE=only-managed "$uv_bin" venv --python 3.12 "$venv_dir" </dev/null

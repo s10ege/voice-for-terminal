@@ -395,6 +395,17 @@ def test_macos_15_and_newer_explain_the_local_network_question(tmp_path: Path, v
     assert ("Privacy & Security > Local Network" in res.stdout) is asks
 
 
+@pytest.mark.parametrize("has_tools", [False, True])
+def test_macos_without_developer_tools_explains_the_window_that_offers_them(tmp_path: Path, has_tools: bool) -> None:
+    h = _mac(tmp_path)
+    _write_exec(h.bin_dir / "xcode-select", f"#!/usr/bin/env bash\nexit {0 if has_tools else 2}\n")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert ("If macOS offers to install developer tools" in res.stdout) is not has_tools
+
+
 def test_macos_13_is_accepted(tmp_path: Path) -> None:
     h = _mac(tmp_path, macos_version="13.7", machine="x86_64")
 
