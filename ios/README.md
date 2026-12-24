@@ -244,7 +244,7 @@ gh workflow run voice-for-terminal-ios.yml --ref <branch> -f app_store_screensho
 
 `AppStoreScreenshotTests` drives a Debug build with made-up data and no Receiver, on one Simulator for each [display size Apple asks for](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications). `ios/Scripts/app_store_screenshots.py` makes the pictures from these screens. It fails if a screen is missing or has a size Apple does not accept, or if a README picture is larger than 300 KB, but still finishes the other pictures. The `voice-for-terminal-app-store-pictures` artifact holds:
 
-- `store-large-...` and `store-medium-...`: the App Store pictures, with one line of text above each. The script draws what the Simulator cannot show: the computer with the Pairing QR code and with the Transcript, and the round widget on the Lock Screen, because no documented test call adds one.
+- `store-large-...` and `store-medium-...`: the App Store pictures, with one line of text above each. The script draws what the Simulator cannot show: the computer with the Pairing QR code and with the Transcript, and the round widget on the Lock Screen, because no documented test call adds one. That picture shows the upper part of the Lock Screen larger, and in dark appearance.
 - `store-real-large-...` and `store-real-medium-...`: another App Store set, made only from real screens of the app.
 - `github-...`: small pictures without the line of text, to be copied to `docs/images/`, and `github-pictures.md` with their captions and alt texts for the README.
 

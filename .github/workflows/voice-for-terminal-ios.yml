@@ -698,10 +698,14 @@ jobs:
             main_screen || main_screen || FAILED=1
             take "-only-testing:${TESTS}/test2Pairing" || take "-only-testing:${TESTS}/test2Pairing" || FAILED=1
             lock_screen() {
-              sudo date "$(date +%m%d)0935$(date +%Y)"
-              take "-only-testing:${TESTS}/test3LockScreen"
+              sudo date "$(date +%m%d)$2$(date +%Y)"
+              take "-only-testing:${TESTS}/$1"
             }
-            lock_screen || lock_screen || FAILED=1
+            # The round widget shows best on a dark wallpaper. All other pictures stay light.
+            xcrun simctl ui "$SIM_ID" appearance dark
+            lock_screen test3DarkLockScreen 0937 || lock_screen test3DarkLockScreen 0937 || FAILED=1
+            xcrun simctl ui "$SIM_ID" appearance light
+            lock_screen test3LockScreen 0935 || lock_screen test3LockScreen 0935 || FAILED=1
             restore_clock
             xcrun simctl shutdown "$SIM_ID"
           done

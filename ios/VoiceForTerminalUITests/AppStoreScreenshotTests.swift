@@ -69,6 +69,29 @@ final class AppStoreScreenshotTests: XCTestCase {
         alert.buttons["Cancel"].tap()
     }
 
+    /// The empty Lock Screen for the picture of the round widget. The job switches the Simulator to dark
+    /// before, because the widget shows best on a dark wallpaper. The clock is set as for the next test.
+    @MainActor
+    func test3DarkLockScreen() throws {
+        let clock = springboard.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '9:41'")).firstMatch
+        let app = try launchPaired()
+        XCTAssertTrue(app.buttons["dictateButton"].waitForExistence(timeout: 60))
+        lockAndWake()
+        clearNotifications()
+        unlock(app)
+
+        try waitUntilNineFortyOne()
+        lockAndWake()
+        XCTAssertTrue(clock.waitForExistence(timeout: 10), "The Lock Screen clock does not show 9:41")
+        XCTAssertFalse(notification.exists, "A notification is on the Lock Screen")
+        // The script draws the round widget in the row below the clock, with the symbol the app uses.
+        let clockBottom = clock.frame.maxY / springboard.frame.height
+        try save("lock-screen")
+        try Data("\(clockBottom)".utf8).write(to: folder.appendingPathComponent("clock-bottom.txt"))
+        let symbol = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 200))
+        try XCTUnwrap(symbol?.pngData()).write(to: folder.appendingPathComponent("microphone.png"))
+    }
+
     /// The Lock Screen shows the clock of the Mac, not the time set for the status bar. The job sets that
     /// clock to a few minutes before 9:41 and runs this test on its own, which waits for the minute to start.
     @MainActor
@@ -95,18 +118,6 @@ final class AppStoreScreenshotTests: XCTestCase {
         }
 
         try waitUntilNineFortyOne()
-        lockAndWake()
-        XCTAssertTrue(clock.waitForExistence(timeout: 10), "The Lock Screen clock does not show 9:41")
-        // The script draws the round widget in the row below the clock, with the symbol the app uses.
-        let clockBottom = clock.frame.maxY / springboard.frame.height
-        XCTAssertFalse(notification.exists, "A notification is on the Lock Screen")
-        XCTAssertFalse(springboard.staticTexts["Sent"].exists, "The Live Activity of the first Dictation is still shown")
-        try save("lock-screen")
-        try Data("\(clockBottom)".utf8).write(to: folder.appendingPathComponent("clock-bottom.txt"))
-        let symbol = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 200))
-        try XCTUnwrap(symbol?.pngData()).write(to: folder.appendingPathComponent("microphone.png"))
-        unlock(app)
-
         startDictation(in: app)
         lockAndWake()
         let isShown = recording.waitForExistence(timeout: 15)
@@ -128,7 +139,7 @@ final class AppStoreScreenshotTests: XCTestCase {
 
     /// A second attempt must not start on a locked Simulator.
     override func tearDown() async throws {
-        guard folder.path != "/", name.contains("test3LockScreen") else { return }
+        guard folder.path != "/", name.contains("LockScreen") else { return }
         await MainActor.run { XCUIDevice.shared.press(.home) }
     }
 

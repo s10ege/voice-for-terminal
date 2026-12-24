@@ -17,7 +17,7 @@ import pathlib
 import sys
 
 import segno
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat
 
 # Portrait pixels Apple accepts for "iPhone with Dynamic Island", by display.
 SIZES = {
@@ -223,22 +223,48 @@ def pairing_screen(question: Image.Image, fonts: Fonts) -> Image.Image:
 
 
 def widget_screen(lock_screen: Image.Image, clock_bottom: float, symbol: Image.Image) -> Image.Image:
-    """The round widget as iOS shows it: the app's symbol on a see-through circle in the row below the clock."""
+    """The upper part of the real Lock Screen, larger, with the round widget in the row below the clock.
+
+    The widget is drawn as iOS shows it on a dark wallpaper: the app's symbol on a see-through circle with a rim.
+    A soft light around it makes it the first thing one sees. The brightness it prints shows whether the
+    wallpaper is dark: below 100 the white symbol stands out.
+    """
     width, height = lock_screen.size
-    side = round(width * 0.17)
-    circle = rounded((side, side), side / 2).point(lambda value: value * 56 // 255)
+    part = 0.72  # of the width and the height: the date, the clock and the widget, without the status bar
+    left, top = width * (1 - part) / 2, height * 0.05
+    screen = lock_screen.resize(
+        lock_screen.size, Image.Resampling.LANCZOS, box=(left, top, left + width * part, top + height * part)
+    )
+    # Measured in the iOS 26 Simulator: the row for widgets starts a little above the end of the clock's frame.
+    side = round(width * 0.17 / part)
+    place = ((width - side) // 2, round((height * clock_bottom - width * 0.05 - top) / part))
+
+    big = side * 4  # drawn larger first so that the edges are smooth
+    layer = Image.new("L", (big, big), 0)
+    rim = round(big * 0.018)
+    ImageDraw.Draw(layer).ellipse((0, 0, big - 1, big - 1), fill=78, outline=215, width=rim)
     microphone = symbol.getchannel("A")
     microphone = microphone.crop(microphone.getbbox())
-    glyph_height = round(side * 0.36)
+    glyph_height = round(big * 0.44)
     microphone = microphone.resize(
         (round(microphone.width * glyph_height / microphone.height), glyph_height), Image.Resampling.LANCZOS
     )
-    glyph = Image.new("L", (side, side), 0)
-    glyph.paste(microphone, ((side - microphone.width) // 2, (side - glyph_height) // 2))
-    # Measured in the iOS 26 Simulator: the row for widgets starts a little above the end of the clock's frame.
-    place = ((width - side) // 2, round(height * clock_bottom - width * 0.05))
-    screen = lock_screen.copy()
-    screen.paste((255, 255, 255), place, ImageChops.lighter(circle, glyph))
+    glyph = Image.new("L", (big, big), 0)
+    glyph.paste(microphone, ((big - microphone.width) // 2, (big - glyph_height) // 2))
+    layer = ImageChops.lighter(layer, glyph).resize((side, side), Image.Resampling.LANCZOS)
+
+    around = (place[0] - side // 2, place[1], place[0] + side * 3 // 2, place[1] + side)
+    brightness = ImageStat.Stat(screen.convert("L").crop(around)).mean[0]
+    print(f"lock-screen-widget: brightness {brightness:.0f} of 255 around the widget")
+    light = Image.new("L", screen.size, 0)
+    reach = side * 0.06
+    ImageDraw.Draw(light).ellipse(
+        (place[0] - reach, place[1] - reach, place[0] + side + reach, place[1] + side + reach), fill=120
+    )
+    light = light.filter(ImageFilter.GaussianBlur(side * 0.16))
+    light.paste(0, place, rounded((side, side), side / 2))  # only outside, so the symbol keeps its contrast
+    screen.paste((190, 205, 255), (0, 0), light)
+    screen.paste((255, 255, 255), place, layer)
     return screen
 
 
