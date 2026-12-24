@@ -1973,6 +1973,26 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
+    @MainActor
+    func testScreenStaysAwakeUntilTheLastOfTwoRecordingsEnds() {
+        let original = UIApplication.shared.isIdleTimerDisabled
+        defer { UIApplication.shared.isIdleTimerDisabled = original }
+
+        let micTest = ApplicationIdleTimerController()
+        let dictation = ApplicationIdleTimerController()
+        micTest.isIdleTimerDisabled = true
+
+        // A Dictation starts during the mic test, which stops right after.
+        let savedByDictation = dictation.isIdleTimerDisabled
+        XCTAssertFalse(savedByDictation)
+        dictation.isIdleTimerDisabled = true
+        micTest.isIdleTimerDisabled = false
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+
+        dictation.isIdleTimerDisabled = savedByDictation
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+    }
+
     // MARK: - Helpers
 
     private struct TestFixture {
