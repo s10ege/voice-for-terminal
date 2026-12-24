@@ -643,9 +643,17 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     powershell("Start-ScheduledTask voice-for-terminal")
     assert wait_until(healthy)
 
-    # A re-run where the user says no.
-    output = machine.install(answer="n")
+    # A re-run where the user says no. It replaces voice-qr, even when that is another version that still runs.
+    voice_qr = machine.app_dir / "bin" / "voice-qr.exe"
+    shutil.copyfile(os.environ["COMSPEC"], voice_qr)
+    with subprocess.Popen([voice_qr, "/d"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as running:
+        time.sleep(1)
+        assert running.poll() is None
+        output = machine.install(answer="n")
+        assert running.poll() is not None
     assert machine.returncode == 0
+    for shown in machine.voice_qr():
+        assert f"Bearer token: {config['token']}" in shown
     assert "keeping the choice saved" in output
     assert "Pair again  : voice-qr" in output
     assert machine.prompts() == ["Ask Windows for approval and add both rules now? [y/N]"]
