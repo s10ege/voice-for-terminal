@@ -111,6 +111,7 @@ final class AudioRecorderTests: XCTestCase {
         }
     }
 
+<<<<<<< HEAD
     @MainActor
     func testRecordingsAreLeftOutOfBackups() throws {
         // tempDir already exists, like the folder of an earlier version.
@@ -128,6 +129,8 @@ final class AudioRecorderTests: XCTestCase {
         }
     }
 
+=======
+>>>>>>> origin/main
     func testStartFailureMessagesDistinguishBackgroundRefusalFromBusyMicrophone() {
         let busy = "Another app or a call is using the microphone. Try again afterwards."
         let refused = "iOS did not allow the microphone from the Lock Screen. Open the app and start there."
