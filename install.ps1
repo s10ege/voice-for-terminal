@@ -529,8 +529,12 @@ print(json.dumps({
         if (-not ($owners | Where-Object { $_.Path -like "$PythonDir\*" })) {
             return $false
         }
+        # The Receiver is on this computer, so never ask a proxy for it. Windows PowerShell has no
+        # -NoProxy and connects to this computer directly by itself.
+        $direct = @{}
+        if ($PSVersionTable.PSVersion.Major -ge 6) { $direct['NoProxy'] = $true }
         try {
-            return (Invoke-RestMethod -UseBasicParsing -TimeoutSec 2 -Uri "$Url/health").ok -eq $true
+            return (Invoke-RestMethod -UseBasicParsing -TimeoutSec 2 -Uri "$Url/health" @direct).ok -eq $true
         }
         catch {
             return $false
