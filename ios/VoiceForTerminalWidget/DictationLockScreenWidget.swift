@@ -38,24 +38,28 @@ private struct DictationWidgetProvider: TimelineProvider {
 
 private struct DictationWidgetView: View {
     var body: some View {
-        switch DictationWidgetTap.current {
-        case .runIntent:
-            Button(intent: ToggleDictationIntent()) { icon }
-                .buttonStyle(.plain)
-        case .openApp:
-            icon.widgetURL(DictationWidgetTap.appURL)
+        ZStack {
+            // Outside the button: inside its label, it can keep part of the circle from reacting.
+            AccessoryWidgetBackground()
+            switch DictationWidgetTap.current {
+            case .runIntent:
+                Button(intent: ToggleDictationFromWidgetIntent()) { icon }
+                    .buttonStyle(.plain)
+            case .openApp:
+                icon
+            }
         }
+        // What iOS opens when a tap opens the app, so the app knows that it should record.
+        .widgetURL(DictationWidgetTap.appURL)
     }
 
     private var icon: some View {
-        ZStack {
-            AccessoryWidgetBackground()
-            Image(systemName: "mic.fill")
-                .font(.title2)
-                .widgetAccentable()
-        }
-        .contentShape(Circle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Dictate")
+        Image(systemName: "mic.fill")
+            .font(.title2)
+            .widgetAccentable()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Dictate")
     }
 }

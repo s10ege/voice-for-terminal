@@ -9,6 +9,8 @@ final class RecordingTestSession: RecordingAudioSession {
     }
 
     var failure: Failure?
+    var isOtherAudioPlaying = false
+    var isInputAvailable = true
     private(set) var categories: [AVAudioSession.Category] = []
     private(set) var modes: [AVAudioSession.Mode] = []
     private(set) var categoryOptions: [AVAudioSession.CategoryOptions] = []
