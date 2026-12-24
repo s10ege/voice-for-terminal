@@ -495,7 +495,7 @@ print(json.dumps({
         }
         Write-Info "Start-Dictation shortcut: $chosen (saved in $ConfigFile)."
         if (-not $NtfyTopicUrl) {
-            Write-Warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $ConfigFile."
+            Write-Warn "The shortcut does nothing until you set ntfy_topic_url to your ntfy topic URL in $ConfigFile and restart the Receiver."
         }
     }
 

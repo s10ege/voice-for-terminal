@@ -136,12 +136,17 @@ def register_start_dictation(
     send: Callable[[list[str]], int] = notify.main,
     load: Callable[..., Config] = load_config,
     spawn: Callable[[Callable[[], None]], None] = _thread,
+    platform: str = sys.platform,
 ) -> StartDictationHotkey | None:
     """Register the configured shortcut for this process. Never raises: a problem is logged."""
     text = config.start_dictation_shortcut.strip()
     if not text:
         return None
     path = config.config_path
+    if platform == "win32" and not config.ntfy_topic_url.strip():
+        # Windows gives a hot key to one program only, and other programs use Ctrl+Alt+V too.
+        logger.warning(_NOT_TAKEN, text, path)
+        return None
 
     def press() -> None:
         # Read the file again so a topic added since startup works without a restart.
@@ -175,6 +180,10 @@ def register_start_dictation(
 _NOT_ACTIVE = (
     "Start-Dictation shortcut %s is not active: %s. Set another "
     "`start_dictation_shortcut` in %s, then restart the Receiver."
+)
+_NOT_TAKEN = (
+    "Start-Dictation shortcut %s is not active: set `ntfy_topic_url` to your ntfy topic URL in %s "
+    "(for example \"https://ntfy.sh/replace-with-unguessable-topic\"), then restart the Receiver."
 )
 _NO_TOPIC = (
     "Start-Dictation shortcut %s needs `ntfy_topic_url`: set it to your ntfy topic URL in %s "

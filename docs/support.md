@@ -101,7 +101,7 @@ The log line `Speech engine:` names the engine, model and device chosen at the s
 
 ### The Start-Dictation shortcut does nothing
 
-- Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime).
+- Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime). On Windows, restart the Receiver afterwards.
 - On Linux the shortcut is a keybind in your desktop's own settings. On Omarchy and Hyprland, run the install command again and answer `y` when it offers to add the keybind. If you chose Skip before, first delete the `start_dictation_shortcut` line in `config.toml`. On other desktops, or when Hyprland uses `hyprland.lua`, bind the keys to the command the installer prints.
 - On Windows and macOS another program may already use the same keys. The log then says that the shortcut is not active. Choose another one in `start_dictation_shortcut` and restart the Receiver.
 
