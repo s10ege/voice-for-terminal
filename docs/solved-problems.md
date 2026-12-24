@@ -149,6 +149,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#95](https://github.com/s10ege/voice-for-terminal/issues/95). The scroll helpers swipe with `.slow`, which moves the list by clearly less than a screen.
 - Stops it: `scrollUntilVisible` and `scrollUpUntilVisible` in `ios/VoiceForTerminalUITests/SetupFlowUITests.swift`.
 
+## A UI test took an app that was still in front for one that a tap had opened
+- Went wrong: the test for the Lock Screen banner said once that a tap opened the app, while the banner was on the screen.
+- Cause: on a new Simulator, XCTest can count the app as in front for a while after the Home button, also when Notification Center covers it. It hears of a new state only while it waits itself, so a loop with `Thread.sleep` reads an old one.
+- Fix: [#146](https://github.com/s10ege/voice-for-terminal/issues/146). The test waits with `app.wait(for:)` until the app is behind and checks that before the tap.
+- Stops it: `leave` in `ios/VoiceForTerminalUITests/LiveActivityUITests.swift`.
+
 ## macOS installer prompt tests stalled at process exit
 - Went wrong: the macOS CI job ran into its 30-minute limit on a test that answers the `install.sh` shortcut prompt.
 - Cause: the test pseudo-terminal echoed the typed input and nobody read it; [macOS waits for that output to drain](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_exit.c) when a session leader exits, even after SIGKILL.

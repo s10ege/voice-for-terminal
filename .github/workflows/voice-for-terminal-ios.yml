@@ -329,7 +329,7 @@ jobs:
     name: iOS Simulator Dictation Demo Video
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -475,6 +475,8 @@ jobs:
 
           xcrun simctl install "$SIM_ID" \
             ios/build/DerivedData/Build/Products/Debug-iphonesimulator/VoiceForTerminal.app
+          # Nobody answers a question of iOS here. No test needs the microphone.
+          xcrun simctl privacy "$SIM_ID" grant microphone com.example.voice-for-terminal
 
           echo "Starting simulator screen recording to ${VIDEO_PATH}..."
           nice -n 20 xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force "$VIDEO_PATH" > "$RECORD_LOG" 2>&1 &
