@@ -101,6 +101,7 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
     private(set) var uploadMessage: String?
     private(set) var finishSentCount = 0
     private(set) var finishFailedCount = 0
+    private(set) var dismissSentCount = 0
     private(set) var dismissFailedSendsCount = 0
     private(set) var endImmediatelyCount = 0
     private(set) var lastSentState: DictationActivityAttributes.ContentState?
@@ -135,6 +136,10 @@ private final class CoordinatorTestLiveActivityManager: LiveActivityManaging {
         if let onFinishFailed {
             await onFinishFailed()
         }
+    }
+
+    func dismissSent() async {
+        dismissSentCount += 1
     }
 
     func dismissFailedSends() async {
@@ -1696,6 +1701,61 @@ final class DictationCoordinatorTests: XCTestCase {
         ] {
             XCTAssertFalse(state.showsStopButton, state.phase.rawValue)
         }
+    }
+
+    func testATapOnTheLiveActivityFitsEveryState() {
+        let now = Date()
+        let states: [(DictationActivityAttributes.ContentState, DictationActivityAttributes.ContentState.Tap)] = [
+            (.listening(startedAt: now), .stop),
+            (.uploading(startedAt: now), .nothing),
+            (.sent(startedAt: now, preview: "hello"), .dismiss),
+            (.failed(startedAt: now, message: "Not sent."), .openApp),
+            (.init(phase: .interrupted, startedAt: now, detail: nil), .openApp),
+        ]
+        for (state, tap) in states {
+            XCTAssertEqual(state.tap, tap, state.phase.rawValue)
+            XCTAssertEqual(state.showsStopButton, tap == .stop, state.phase.rawValue)
+        }
+        // After the app closed while it recorded or sent, there is something to look at in the app.
+        XCTAssertEqual(DictationActivityAttributes.ContentState.listening(startedAt: now).displayed(isStale: true).tap, .openApp)
+        XCTAssertEqual(DictationActivityAttributes.ContentState.uploading(startedAt: now).displayed(isStale: true).tap, .openApp)
+    }
+
+    func testTheButtonsOfTheLiveActivityAskForNoAuthenticationAndDoNotOpenTheApp() {
+        XCTAssertEqual(StopDictationIntent.authenticationPolicy, .alwaysAllowed)
+        XCTAssertEqual(DismissSentDictationIntent.authenticationPolicy, .alwaysAllowed)
+        XCTAssertFalse(StopDictationIntent.openAppWhenRun)
+        XCTAssertFalse(DismissSentDictationIntent.openAppWhenRun)
+    }
+
+    @MainActor
+    func testATapWhileSendingOrAfterwardsOnlyTakesTheResultAway() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        let gate = UploadGate()
+        let response = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            return (Data(#"{"text":"hello world"}"#.utf8), response)
+        }
+        try await coordinator.toggleDictation()
+        // Two fast taps: the banner shows Sending already when the second one arrives.
+        let stop = Task { @MainActor in await StopDictationIntent().stop(coordinator) }
+        await waitUntil { fixture.transport.requestCount == 1 }
+        await DismissSentDictationIntent().dismiss(coordinator)
+        XCTAssertTrue(coordinator.isUploading)
+        XCTAssertNil(coordinator.dictationErrorMessage)
+        XCTAssertNil(fixture.liveActivity.uploadMessage)
+
+        gate.open()
+        await stop.value
+        await DismissSentDictationIntent().dismiss(coordinator)
+        XCTAssertEqual(fixture.liveActivity.dismissSentCount, 2)
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+        XCTAssertEqual(fixture.recorder.stopCount, 1)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+        XCTAssertEqual(coordinator.lastStatusMessage, "Sent: hello world")
     }
 
     @MainActor

@@ -9,6 +9,7 @@ protocol LiveActivityManaging: AnyObject {
     func updateUploading(startedAt: Date, message: String?) async
     func finishSent(_ state: DictationActivityAttributes.ContentState) async
     func finishFailed(startedAt: Date, message: String, alert: Bool) async
+    func dismissSent() async
     func dismissFailedSends() async
     func endImmediately() async
 }
@@ -18,6 +19,7 @@ protocol LiveActivityManaging: AnyObject {
 final class LiveActivityManager: LiveActivityManaging {
     private var currentActivity: Activity<DictationActivityAttributes>?
     private var interruptedActivity: Activity<DictationActivityAttributes>?
+    private var sentActivity: Activity<DictationActivityAttributes>?
     /// Ended, but still on the Lock Screen with the hint to send again.
     private var failedSends: [Activity<DictationActivityAttributes>] = []
 
@@ -99,6 +101,7 @@ final class LiveActivityManager: LiveActivityManaging {
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
         if state.phase == .interrupted { interruptedActivity = activity }
+        if state.phase == .sent { sentActivity = activity }
         await finish(activity, with: content, visibleTime: Self.visibleTime(for: state.phase))
     }
 
@@ -155,6 +158,12 @@ final class LiveActivityManager: LiveActivityManaging {
         await update()
         try? await Task.sleep(nanoseconds: UInt64(pause() * 1_000_000_000))
         await end()
+    }
+
+    func dismissSent() async {
+        let activity = sentActivity
+        sentActivity = nil
+        await activity?.end(nil, dismissalPolicy: .immediate)
     }
 
     func dismissFailedSends() async {

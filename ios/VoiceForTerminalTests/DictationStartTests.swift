@@ -53,6 +53,7 @@ private final class StartTestLiveActivity: LiveActivityManaging {
         if running > 0 { running -= 1 }
     }
 
+    func dismissSent() async {}
     func dismissFailedSends() async {}
     func endImmediately() async { if running > 0 { running -= 1 } }
 }
