@@ -1615,6 +1615,19 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testAResultStaysInTheDynamicIslandForAFewSecondsWhileThereIsTime() {
+        func pause(isInBackground: Bool = true, backgroundTime: TimeInterval) -> TimeInterval {
+            LiveActivityManager.resultPause(isInBackground: isInBackground, backgroundTime: backgroundTime)
+        }
+        XCTAssertEqual(pause(backgroundTime: 25), 4)
+        XCTAssertEqual(pause(backgroundTime: .greatestFiniteMagnitude), 4)
+        // The activity has to end before iOS stops the app.
+        XCTAssertEqual(pause(backgroundTime: 7), 2)
+        XCTAssertEqual(pause(backgroundTime: 3), 0)
+        XCTAssertEqual(pause(isInBackground: false, backgroundTime: .greatestFiniteMagnitude), 0)
+    }
+
+    @MainActor
     func testInterruptedResultStaysVisibleAfterACall() {
         XCTAssertEqual(LiveActivityManager.visibleTime(for: .interrupted), 15 * 60)
         XCTAssertEqual(LiveActivityManager.visibleTime(for: .failed, alert: true), 15 * 60)
