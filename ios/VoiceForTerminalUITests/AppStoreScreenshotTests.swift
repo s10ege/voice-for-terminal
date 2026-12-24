@@ -93,6 +93,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(clock.waitForExistence(timeout: 10), "The Lock Screen clock does not show 9:41")
         // The script draws the round widget in the row below the clock, with the symbol the app uses.
         let clockBottom = clock.frame.maxY / springboard.frame.height
+        XCTAssertFalse(notification.exists, "A notification is on the Lock Screen")
+        XCTAssertFalse(springboard.staticTexts["Sent"].exists, "The Live Activity of the first Dictation is still shown")
         try save("lock-screen")
         try Data("\(clockBottom)".utf8).write(to: folder.appendingPathComponent("clock-bottom.txt"))
         let symbol = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 200))
@@ -115,7 +117,7 @@ final class AppStoreScreenshotTests: XCTestCase {
 
     /// A second attempt must not start on a locked Simulator.
     override func tearDown() async throws {
-        guard folder.path != "/" else { return }
+        guard folder.path != "/", name.contains("test3LockScreen") else { return }
         await MainActor.run { XCUIDevice.shared.press(.home) }
     }
 

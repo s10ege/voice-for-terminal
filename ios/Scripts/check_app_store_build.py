@@ -34,6 +34,7 @@ def main() -> None:
     version = (info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"))
     binary = (app / info.get("CFBundleExecutable", "")).read_bytes()
 
+    # What the app uses today. Change it together with the app.
     checks = {
         f"built with the iOS {MINIMUM_SDK} SDK or later ({sdk})": bool(sdk_major) and int(sdk_major[0]) >= MINIMUM_SDK,
         "iPhone only, so no iPad pictures": info.get("UIDeviceFamily") == widget.get("UIDeviceFamily") == [1],
@@ -55,7 +56,7 @@ def main() -> None:
         checks[key] = bool(info.get(key, "").strip())
 
     for name, passed in checks.items():
-        print("ok     " if passed else "MISSING", name)
+        print("ok     " if passed else "FAILED ", name)
     if not all(checks.values()):
         sys.exit(1)
 

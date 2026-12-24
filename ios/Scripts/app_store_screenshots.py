@@ -26,6 +26,7 @@ SIZES = {
 }
 # Made up: this address and token belong to no Receiver.
 PAIRING_CODE = '{"v":1,"url":"https://example.ts.net","token":"example-token"}'
+# The same sentence as in AppStoreScreenshotTests, so the iPhone and the computer show one Transcript.
 MAIL = "Let us move the meeting to Thursday and send the new plan today."
 DOCUMENT = "The new plan has three steps. We start on Monday with the first one."
 TERMINAL = "Add a test for an empty settings file."
