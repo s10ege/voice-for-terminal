@@ -370,9 +370,14 @@ final class DictationCoordinator: ObservableObject {
         )
     }
 
+    /// False while a Dictation is recorded or a Clip is being sent.
+    var canSendAgain: Bool {
+        !isRecording && !isUploading
+    }
+
     func retryUnsentClip(_ clip: UnsentClip) async {
         pruneUnsentClips()
-        guard !isStarting, !isRecording, !isUploading,
+        guard !isStarting, canSendAgain,
               settingsStore.unsentClips.contains(where: { $0.id == clip.id })
         else { return }
         let backgroundTask = beginUploadBackgroundTask()

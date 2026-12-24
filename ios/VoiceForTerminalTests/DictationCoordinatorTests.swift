@@ -1141,6 +1141,29 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testSendAgainIsOfferedOnlyWhileNothingIsRecordedOrSent() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        XCTAssertTrue(coordinator.canSendAgain)
+
+        try await coordinator.startRecording()
+        XCTAssertFalse(coordinator.canSendAgain)
+
+        let gate = UploadGate()
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            throw URLError(.notConnectedToInternet)
+        }
+        let upload = Task { @MainActor in await coordinator.stopAndUpload() }
+        await waitUntil { coordinator.isUploading }
+        XCTAssertFalse(coordinator.canSendAgain)
+
+        gate.open()
+        await upload.value
+        XCTAssertTrue(coordinator.canSendAgain)
+    }
+
+    @MainActor
     func testMissingClipDoesNotOfferSendAgain() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         try await fixture.coordinator.startRecording()

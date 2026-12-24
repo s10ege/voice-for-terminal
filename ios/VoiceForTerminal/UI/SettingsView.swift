@@ -248,7 +248,7 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .disabled(coordinator.isUploading || !settingsStore.isConfigured)
+                            .disabled(!coordinator.canSendAgain || !settingsStore.isConfigured)
 
                             Button("Discard Clip", role: .destructive) {
                                 coordinator.discardUnsentClip(clip)
