@@ -6,13 +6,20 @@ private final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
 
     private let lock = NSLock()
     private var handlers: [Handler]
+    private let handlesHealth: Bool
     private(set) var recordedRequests: [URLRequest] = []
 
-    init(handlers: [Handler]) {
+    /// Answers `/health` like an older Receiver and does not record it, unless a handler does that.
+    init(handlers: [Handler], handlesHealth: Bool = false) {
         self.handlers = handlers
+        self.handlesHealth = handlesHealth
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if !handlesHealth, let url = request.url, url.path() == "/health" {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"ok":true}"#.utf8), response)
+        }
         let handler: Handler = lock.withLock {
             recordedRequests.append(request)
             precondition(!handlers.isEmpty, "Unexpected HTTP request #\(recordedRequests.count)")
@@ -27,7 +34,7 @@ final class DictationClientTests: XCTestCase {
     private var endpoints: ReceiverEndpoints { ReceiverEndpoints(tailscaleURL: baseURL) }
 
     func testMakeHealthRequestBuildsUnauthenticatedGET() {
-        let request = DictationClient.makeHealthRequest(baseURL: baseURL)
+        let request = DictationClient.makeHealthRequest(baseURL: baseURL, challenge: ReceiverChallenge())
 
         XCTAssertEqual(request.httpMethod, "GET")
         XCTAssertEqual(request.url?.absoluteString, "https://laptop.tailnet.ts.net/health")
@@ -143,18 +150,18 @@ final class DictationClientTests: XCTestCase {
     func testCheckHealthValidatesOkTrue() async throws {
         let okTransport = MockHTTPTransport(handlers: [
             { _ in (Data(#"{"ok":true}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
-        ])
+        ], handlesHealth: true)
         let okClient = DictationClient(transport: okTransport)
-        let path = try await okClient.checkHealth(endpoints: endpoints)
+        let path = try await okClient.checkHealth(endpoints: endpoints, token: "tok")
         XCTAssertEqual(path, .tailscale)
         XCTAssertEqual(okTransport.recordedRequests.count, 1)
 
         let badBodyTransport = MockHTTPTransport(handlers: [
             { _ in (Data(#"{"ok":false}"#.utf8), self.makeHTTPResponse(path: "health", statusCode: 200)) }
-        ])
+        ], handlesHealth: true)
         let badBodyClient = DictationClient(transport: badBodyTransport)
         do {
-            _ = try await badBodyClient.checkHealth(endpoints: endpoints)
+            _ = try await badBodyClient.checkHealth(endpoints: endpoints, token: "tok")
             XCTFail("Expected invalidResponse error")
         } catch let error as DictationClientError {
             XCTAssertEqual(error, .invalidResponse)

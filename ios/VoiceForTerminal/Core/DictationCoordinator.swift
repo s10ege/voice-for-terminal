@@ -25,7 +25,7 @@ enum VoiceForTerminalError: Error, LocalizedError, CustomLocalizedStringResource
         case .stillSending:
             return "Still sending the last Clip. Press again when it is done."
         case .liveActivitiesDisabled:
-            return "Enable Live Activities for /voice for terminal in iOS Settings."
+            return "Enable Live Activities for /voice in iOS Settings."
         case .microphonePermissionRequired:
             return "Open the app and allow microphone access."
         case .notConfigured:
@@ -69,7 +69,10 @@ final class DictationCoordinator: ObservableObject {
                 client: DictationClient(
                     dictateTimeout: debugConfig.requestTimeout
                 ),
-                recorder: SampleClipAudioRecorder(clipURL: debugConfig.sampleClipURL)
+                recorder: SampleClipAudioRecorder(
+                    clipURL: debugConfig.sampleClipURL,
+                    autoStopDelay: debugConfig.autoStopDelay
+                )
             )
         }
         #endif
@@ -85,6 +88,7 @@ final class DictationCoordinator: ObservableObject {
     @Published private(set) var uploadingClipID: String?
     @Published private(set) var lastStatusMessage: String?
     @Published private(set) var dictationErrorMessage: String?
+    @Published private(set) var microphoneStartErrorCode: String?
     @Published private(set) var pendingPairingRequest: PairingRequest?
 
     private let settingsStore: SettingsStore
@@ -174,6 +178,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func toggleDictation() async throws {
+        microphoneStartErrorCode = nil
         if isUploading {
             let error = VoiceForTerminalError.stillSending
             dictationErrorMessage = error.localizedDescription
@@ -188,6 +193,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func toggleDictationFromApp() async {
+        microphoneStartErrorCode = nil
         dictationErrorMessage = nil
         if isRecording {
             await stopAndUpload()
@@ -197,6 +203,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func startDictationFromApp() async {
+        microphoneStartErrorCode = nil
         if isUploading {
             dictationErrorMessage = VoiceForTerminalError.stillSending.localizedDescription
             return
@@ -204,7 +211,7 @@ final class DictationCoordinator: ObservableObject {
         guard !isStarting, !isRecording else { return }
         dictationErrorMessage = nil
         do {
-            try await startRecording(requestPermissionIfNeeded: true)
+            try await startRecording(origin: .app, requestPermissionIfNeeded: true)
         } catch {
             dictationErrorMessage = Self.inAppErrorMessage(for: error)
         }
@@ -217,6 +224,7 @@ final class DictationCoordinator: ObservableObject {
         case .dictate:
             await startDictationFromApp()
         case .unsupported:
+            microphoneStartErrorCode = nil
             dictationErrorMessage = Self.unsupportedLinkMessage
         }
         return route
@@ -239,11 +247,13 @@ final class DictationCoordinator: ObservableObject {
         settingsStore.localReceiver = request.local
         settingsStore.baseURLString = request.tailscaleURL?.absoluteString ?? ""
         dictationErrorMessage = nil
+        microphoneStartErrorCode = nil
     }
 
     func startRecording() async throws {
+        microphoneStartErrorCode = nil
         do {
-            try await startRecording(requestPermissionIfNeeded: false)
+            try await startRecording(origin: .intent, requestPermissionIfNeeded: false)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -255,7 +265,7 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    private func startRecording(requestPermissionIfNeeded: Bool) async throws {
+    private func startRecording(origin: RecordingOrigin, requestPermissionIfNeeded: Bool) async throws {
         pruneUnsentClips()
         guard !isStarting, !isRecording, !isUploading else { return }
 
@@ -304,7 +314,7 @@ final class DictationCoordinator: ObservableObject {
         }
 
         do {
-            _ = try recorder.startRecording { [weak self] reason in
+            _ = try recorder.startRecording(origin: origin) { [weak self] reason in
                 Task { @MainActor [weak self] in
                     guard self?.currentStartedAt == startedAt else { return }
                     await self?.handleAutoStop(reason: reason)
@@ -317,7 +327,9 @@ final class DictationCoordinator: ObservableObject {
         } catch {
             setRecordingActive(false)
             recorder.cancelRecording()
-            let failure = AudioRecorderError.startFailure(error)
+            // Keep the original code only in app state, before mapping to safe Lock Screen text.
+            microphoneStartErrorCode = AudioRecorderError.reportCode(for: error)
+            let failure = AudioRecorderError.startFailure(error, origin: origin)
             if requestPermissionIfNeeded {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: failure.localizedDescription, alert: false)
             }
@@ -358,9 +370,14 @@ final class DictationCoordinator: ObservableObject {
         )
     }
 
+    /// False while a Dictation is recorded or a Clip is being sent.
+    var canSendAgain: Bool {
+        !isRecording && !isUploading
+    }
+
     func retryUnsentClip(_ clip: UnsentClip) async {
         pruneUnsentClips()
-        guard !isStarting, !isRecording, !isUploading,
+        guard !isStarting, canSendAgain,
               settingsStore.unsentClips.contains(where: { $0.id == clip.id })
         else { return }
         let backgroundTask = beginUploadBackgroundTask()
@@ -451,6 +468,7 @@ final class DictationCoordinator: ObservableObject {
         let endpoints = settingsStore.receiverEndpoints
         guard !endpoints.isEmpty else {
             lastStatusMessage = DictationClientError.invalidBaseURL.localizedDescription
+            saveFailure(DictationClientError.invalidBaseURL, fileName: fileURL.lastPathComponent)
             pruneUnsentClips()
             if updateLiveActivity {
                 await reportSendFailure(DictationClientError.invalidBaseURL, fileURL: fileURL, startedAt: startedAt)
@@ -458,7 +476,7 @@ final class DictationCoordinator: ObservableObject {
             return
         }
 
-        let token = settingsStore.loadToken()
+        let token = settingsStore.pairedToken
         isUploading = true
         uploadingClipID = fileURL.lastPathComponent
 
@@ -494,6 +512,7 @@ final class DictationCoordinator: ObservableObject {
             await liveActivityManager.finishSent(state)
         } catch {
             lastStatusMessage = (cutOff.map { "\($0). " } ?? "") + error.localizedDescription
+            saveFailure(error, fileName: fileURL.lastPathComponent)
             finishUpload()
             await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
         }
@@ -523,17 +542,30 @@ final class DictationCoordinator: ObservableObject {
     /// A new recording is listed only once its first upload fails; a clip being retried stays listed.
     private func publishUnsentClips() {
         unsentClips = settingsStore.unsentClips.filter { clip in
-            clip.id != uploadingClipID || unsentClips.contains(clip)
+            clip.id != uploadingClipID || unsentClips.contains { $0.id == clip.id }
         }
     }
 
     private func saveUnsentClip(_ fileURL: URL, language: DictationLanguage) {
         var clips = settingsStore.unsentClips
         // A retry keeps the original save time, so a clip never outlives its hour.
-        if !clips.contains(where: { $0.fileName == fileURL.lastPathComponent }) {
+        if let index = clips.firstIndex(where: { $0.fileName == fileURL.lastPathComponent }) {
+            // The reason of the last try says nothing about this one, which iOS can cut off.
+            clips[index].failure = nil
+            settingsStore.unsentClips = clips
+            publishUnsentClips()
+        } else {
             clips.append(UnsentClip(fileName: fileURL.lastPathComponent, language: language, savedAt: now()))
             settingsStore.unsentClips = clips
         }
+    }
+
+    /// Last Dictation is gone after iOS closed the app, the reason next to the clip is not.
+    private func saveFailure(_ error: Error, fileName: String) {
+        var clips = settingsStore.unsentClips
+        guard let index = clips.firstIndex(where: { $0.fileName == fileName }) else { return }
+        clips[index].failure = DictationClientError.storedReason(for: error)
+        settingsStore.unsentClips = clips
     }
 
     private func removeUnsentClip(_ clip: UnsentClip) {

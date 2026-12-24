@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -17,6 +18,9 @@ struct DictationLiveActivity: Widget {
                     Label(title(for: state.phase), systemImage: iconName(for: state.phase))
                         .font(.headline)
                         .foregroundStyle(tint(for: state.phase))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if state.phase == .listening {
@@ -24,16 +28,29 @@ struct DictationLiveActivity: Widget {
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.trailing)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            // A timer takes all the width it is offered and leaves the title too little.
+                            .frame(width: 56, alignment: .trailing)
+                            // Keeps the last digit clear of the island's rounded edge.
+                            .padding(.trailing, 4)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(subtitle(for: state))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .privacySensitive(state.isDetailPrivacySensitive)
+                    HStack(spacing: 12) {
+                        Text(subtitle(for: state))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .privacySensitive(state.isDetailPrivacySensitive)
+                        if state.showsStopButton {
+                            StopButton()
+                        }
+                    }
+                    .dynamicTypeSize(...(state.showsStopButton ? DynamicTypeSize.xxxLarge : .accessibility5))
                 }
             } compactLeading: {
                 Image(systemName: iconName(for: state.phase))
@@ -60,7 +77,7 @@ struct DictationLiveActivity: Widget {
 
     private func title(for phase: DictationActivityAttributes.Phase) -> String {
         switch phase {
-        case .listening: "Listening"
+        case .listening: "Recording"
         case .uploading: "Sending"
         case .sent: "Sent"
         case .interrupted: "Interrupted"
@@ -115,6 +132,23 @@ struct DictationLiveActivity: Widget {
     }
 }
 
+private struct StopButton: View {
+    var body: some View {
+        Button(intent: StopDictationIntent()) {
+            Text("Stop")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .fixedSize()
+                .padding(.horizontal, 14)
+                .frame(minWidth: 64, minHeight: 44)
+                .background(.red, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop and send")
+    }
+}
+
 private struct LockScreenBannerView: View {
     let state: DictationActivityAttributes.ContentState
 
@@ -131,11 +165,18 @@ private struct LockScreenBannerView: View {
                     Text(titleText)
                         .font(.headline)
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .layoutPriority(1)
                     Spacer()
                     if state.phase == .listening {
                         Text(state.startedAt, style: .timer)
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.white.opacity(0.9))
+                            .multilineTextAlignment(.trailing)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: 64, alignment: .trailing)
                     }
                 }
                 if let detail = detailText {
@@ -147,12 +188,18 @@ private struct LockScreenBannerView: View {
                         .privacySensitive(state.isDetailPrivacySensitive)
                 }
             }
+
+            if state.showsStopButton {
+                StopButton()
+            }
         }
+        // Larger text would push the timer or the button out of the 160 points iOS allows.
+        .dynamicTypeSize(...(state.showsStopButton ? DynamicTypeSize.xxxLarge : .accessibility5))
     }
 
     private var titleText: String {
         switch state.phase {
-        case .listening: "Listening"
+        case .listening: "Recording"
         case .uploading: "Sending"
         case .sent: "Sent"
         case .interrupted: "Interrupted"

@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import VoiceForTerminal
 
@@ -98,6 +99,16 @@ private final class MockAudioClipPlayer: AudioPlaying {
         onFinish = nil
         callback?(successfully)
     }
+}
+
+@MainActor
+private final class MockIdleTimerController: IdleTimerControlling {
+    var isIdleTimerDisabled: Bool = false {
+        didSet {
+            assignedValues.append(isIdleTimerDisabled)
+        }
+    }
+    private(set) var assignedValues: [Bool] = []
 }
 
 final class OfflineMicTestControllerTests: XCTestCase {
@@ -333,6 +344,115 @@ final class OfflineMicTestControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testScreenStaysAwakeOnlyWhileRecording() async {
+        let endings: [(String, @MainActor (OfflineMicTestController, MockMeteredAudioRecorder) -> Void)] = [
+            ("manual stop", { controller, _ in controller.stopRecording() }),
+            ("silence", { _, recorder in recorder.emitAutoStop(.silenceAfterSpeech) }),
+            ("no speech", { _, recorder in recorder.emitAutoStop(.noSpeechTimeout) }),
+            ("time limit", { _, recorder in recorder.emitAutoStop(.maxDurationReached) }),
+            ("interrupted", { _, recorder in recorder.emitAutoStop(.interrupted) }),
+            ("stop all", { controller, _ in controller.stopAll() }),
+            ("discard", { controller, _ in controller.discardClip() }),
+        ]
+        for (name, end) in endings {
+            let recorder = MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-awake.m4a"))
+            let idleTimer = MockIdleTimerController()
+            let controller = OfflineMicTestController(
+                recorder: recorder,
+                player: MockAudioClipPlayer(),
+                requestPermission: { true },
+                clipsDirectory: tempDir,
+                observeAudioInterruptions: false,
+                idleTimerController: idleTimer
+            )
+
+            await controller.startRecording()
+            XCTAssertTrue(controller.isRecording, name)
+            XCTAssertTrue(idleTimer.isIdleTimerDisabled, name)
+
+            end(controller, recorder)
+            XCTAssertFalse(controller.isRecording, name)
+            XCTAssertFalse(idleTimer.isIdleTimerDisabled, name)
+        }
+    }
+
+    @MainActor
+    func testScreenCanSleepAfterAFailedStart() async {
+        let recorder = MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-failed.m4a"))
+        recorder.startError = AudioRecorderError.failedToStart
+        let idleTimer = MockIdleTimerController()
+        let controller = OfflineMicTestController(
+            recorder: recorder,
+            player: MockAudioClipPlayer(),
+            requestPermission: { true },
+            clipsDirectory: tempDir,
+            observeAudioInterruptions: false,
+            idleTimerController: idleTimer
+        )
+
+        await controller.startRecording()
+
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertEqual(idleTimer.assignedValues, [true, false])
+    }
+
+    @MainActor
+    func testScreenCanSleepAfterAnAudioInterruption() async {
+        let idleTimer = MockIdleTimerController()
+        let controller = OfflineMicTestController(
+            recorder: MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip-interrupted.m4a")),
+            player: MockAudioClipPlayer(),
+            requestPermission: { true },
+            clipsDirectory: tempDir,
+            idleTimerController: idleTimer
+        )
+
+        await controller.startRecording()
+        XCTAssertTrue(idleTimer.isIdleTimerDisabled)
+
+        NotificationCenter.default.post(
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            userInfo: [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+            ]
+        )
+        let deadline = Date().addingTimeInterval(30.0)
+        while controller.isRecording && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertFalse(idleTimer.isIdleTimerDisabled)
+    }
+
+    @MainActor
+    func testStopAllSaysThatTheRecordingWasDeletedAndDiscardDoesNot() async {
+        let clipURL = tempDir.appendingPathComponent("clip-stopped.m4a")
+        let controller = OfflineMicTestController(
+            recorder: MockMeteredAudioRecorder(fileURL: clipURL),
+            player: MockAudioClipPlayer(),
+            requestPermission: { true },
+            clipsDirectory: tempDir,
+            observeAudioInterruptions: false,
+            idleTimerController: MockIdleTimerController()
+        )
+
+        controller.stopAll()
+        XCTAssertNil(controller.statusMessage)
+
+        await controller.startRecording()
+        controller.stopAll()
+        XCTAssertEqual(controller.statusMessage, "Mic test stopped. The recording was deleted.")
+        XCTAssertNil(controller.recordedClipURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: clipURL.path))
+
+        await controller.startRecording()
+        controller.discardClip()
+        XCTAssertNil(controller.statusMessage)
+    }
+
+    @MainActor
     func testClipsLeftByPreviousLaunchAreRemovedOnInit() throws {
         let orphanedClip = tempDir.appendingPathComponent("mictest-orphan.m4a")
         try Data([0x00, 0x00, 0x00, 0x18]).write(to: orphanedClip)
@@ -372,6 +492,31 @@ final class OfflineMicTestControllerTests: XCTestCase {
         XCTAssertNil(controller.recordedClipURL)
         XCTAssertTrue(player.playedURLs.isEmpty)
         XCTAssertNotNil(controller.errorMessage)
+    }
+
+    @MainActor
+    func testFailedStartUsesTheSameTextsAsADictation() async {
+        for (code, message) in [
+            (AVAudioSession.ErrorCode.insufficientPriority, "Another app or a call is using the microphone. Try again afterwards."),
+            (.cannotInterruptOthers, "Unable to start microphone recording."),
+        ] {
+            let recorder = MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip.m4a"))
+            recorder.startError = NSError(
+                domain: NSOSStatusErrorDomain,
+                code: Int(code.rawValue),
+                userInfo: [NSLocalizedDescriptionKey: "Session activation failed"]
+            )
+            let controller = OfflineMicTestController(
+                recorder: recorder,
+                player: MockAudioClipPlayer(),
+                requestPermission: { true },
+                clipsDirectory: tempDir,
+                observeAudioInterruptions: false
+            )
+            await controller.startRecording()
+            XCTAssertFalse(controller.isRecording)
+            XCTAssertEqual(controller.errorMessage, message)
+        }
     }
 
     func testLiveActivityTranscriptPreviewIsPrivacySensitive() {

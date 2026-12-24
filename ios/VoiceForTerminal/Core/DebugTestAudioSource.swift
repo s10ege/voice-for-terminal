@@ -8,11 +8,13 @@ struct DebugLaunchConfiguration: Equatable {
     static let tokenEnvKey = "VOICE_FOR_TERMINAL_TEST_TOKEN"
     static let sampleClipPathEnvKey = "VOICE_FOR_TERMINAL_SAMPLE_CLIP_PATH"
     static let requestTimeoutEnvKey = "VOICE_FOR_TERMINAL_TEST_TIMEOUT"
+    static let autoStopDelayEnvKey = "VOICE_FOR_TERMINAL_TEST_AUTO_STOP_DELAY"
 
     let baseURL: String?
     let token: String?
     let sampleClipURL: URL
     let requestTimeout: TimeInterval?
+    let autoStopDelay: TimeInterval
 
     static var current: DebugLaunchConfiguration? {
         DebugLaunchConfiguration(environment: ProcessInfo.processInfo.environment)
@@ -35,6 +37,8 @@ struct DebugLaunchConfiguration: Equatable {
         self.requestTimeout = environment[Self.requestTimeoutEnvKey]
             .flatMap(Double.init)
             .flatMap { ($0 >= 5.0 && $0 <= DictationClient.maxDictateTimeout) ? $0 : nil }
+        self.autoStopDelay = environment[Self.autoStopDelayEnvKey]
+            .flatMap(Double.init) ?? SampleClipAudioRecorder.defaultAutoStopDelay
     }
 
     func applySettings(to store: SettingsStore) {
@@ -60,7 +64,7 @@ enum SampleClipAudioRecorderError: Error, LocalizedError {
 }
 
 /// Debug-only `AudioRecording` implementation that copies a bundled sample `.m4a` clip
-/// into the recordings directory and triggers silence auto-stop after a brief listening window.
+/// into the recordings directory and triggers silence auto-stop after a brief recording window.
 @MainActor
 final class SampleClipAudioRecorder: AudioRecording {
     static let defaultAutoStopDelay: TimeInterval = 2.0
@@ -89,6 +93,7 @@ final class SampleClipAudioRecorder: AudioRecording {
     }
 
     func startRecording(
+        origin: RecordingOrigin = .app,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
         guard fileManager.fileExists(atPath: clipURL.path) else {

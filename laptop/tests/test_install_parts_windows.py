@@ -7,12 +7,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import zipfile
 
 import pytest
@@ -312,6 +314,30 @@ def test_the_exit_code_of_a_program_decides_whether_it_failed(
     assert ("it failed" in result.stdout) == (exit_code != 0)
 
 
+# --- The Pairing QR code in PowerShell ISE ------------------------------------------------------
+
+
+@pytest.mark.parametrize(("ise", "expected"), [("$true", "2588"), ("$false", "0393")])
+def test_powershell_ise_shows_the_blocks_of_the_pairing_code(installer: Installer, ise: str, expected: str) -> None:
+    """ISE reads what a program prints in an old code page; a console shows it without reading it."""
+    program = installer.folder / "pair.py"
+    program.write_text("print(chr(0x2588))", encoding="ascii")
+    installer.replace(
+        f"function Test-Ise {{ {ise} }}\n$PairExe = {quote(sys.executable)}\n$ConfigFile = {quote(program)}\n"
+        "function Install-Receiver { Show-PairingCode }"
+    )
+    text = installer.script.read_text(encoding="ascii")
+    installer.script.write_text(text.replace("@('--config', $ConfigFile)", "@($ConfigFile)"), encoding="ascii")
+
+    result = installer.run(
+        "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); "
+        f"$code = \"$(& {quote(installer.script)})\"; "
+        "Write-Host ('first {0:x4}, code page {1}' -f [int]$code[0], [Console]::OutputEncoding.CodePage)"
+    )
+
+    assert f"first {expected}, code page 437" in result.stdout
+
+
 # --- Interrupted and failed upgrades ------------------------------------------------------------
 
 
@@ -460,3 +486,40 @@ def test_a_private_python_that_does_not_run_is_replaced(installer: Installer) ->
 
     steps = installer.steps()
     assert steps[steps.index("venv --clear") - 1] == "remove python"
+
+
+# --- The health check ---------------------------------------------------------------------------
+
+
+def test_the_health_check_connects_directly_when_a_proxy_is_set(installer: Installer) -> None:
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    installer.env = {key: value for key, value in installer.env.items() if key.lower() != "no_proxy"}
+    installer.env["http_proxy"] = "http://127.0.0.1:9"  # Nothing listens on port 9.
+    installer.replace(
+        "function Get-NetTCPConnection { [pscustomobject]@{ OwningProcess = 1 } }\n"
+        'function Get-Process { [pscustomobject]@{ Path = "$PythonDir\\python.exe" } }\n'
+        f"function Install-Receiver {{ Step ([string](Test-Health {quote(url)} {server.server_address[1]})) }}"
+    )
+
+    try:
+        result = installer.run()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert result.returncode == 0
+    assert installer.steps() == ["True"]

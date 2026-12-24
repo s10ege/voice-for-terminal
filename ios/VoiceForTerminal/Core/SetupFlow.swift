@@ -153,7 +153,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
                 exposeStep = "Run the Receiver install command on your computer again. It sets up Tailscale Serve (tailscale serve --bg) and shows a new Pairing QR code with your Tailscale URL."
             case .windows:
                 exposeCommand = "tailscale serve --bg http://127.0.0.1:8765"
-                exposeStep = "Run this in PowerShell, then run the Receiver install command again to show the Pairing QR code with your Tailscale URL."
+                exposeStep = "Run this in PowerShell as administrator, then run the Receiver install command again in a normal PowerShell window to show the Pairing QR code with your Tailscale URL."
             }
 
             return [
@@ -172,7 +172,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
                 ),
                 SetupStepItem(
                     number: 4,
-                    text: "Scan the Pairing QR code with Scan Pairing Code and tap Save & Test, or enter your Tailscale https:// URL and bearer token under Receiver in Settings and tap Test Connection."
+                    text: "Scan the Pairing QR code with Scan Pairing Code and tap Save & Test, or enter your Tailscale https:// URL and bearer token under Receiver in Settings, tap Save Token and tap Test Connection."
                 ),
             ]
         }
@@ -233,6 +233,11 @@ enum ConnectionStatus: Equatable {
 
     var isConnected: Bool {
         if case .connected = self { return true }
+        return false
+    }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
         return false
     }
 }

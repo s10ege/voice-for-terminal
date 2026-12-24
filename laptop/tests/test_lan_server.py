@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import contextlib
 from contextlib import contextmanager
 import http.client
 import json
@@ -16,11 +17,13 @@ import threading
 import time
 
 import pytest
-from test_server import wait_for_health
+from test_server import CHALLENGE, _expected_answer, wait_for_health
+from tornado.iostream import IOStream
 
 from voice_for_terminal import server as server_module, tls
 from voice_for_terminal.config import Config
-from voice_for_terminal.server import LANGUAGE_HEADER, VoiceForTerminalServer, create_lan_server
+from voice_for_terminal.server import CHALLENGE_HEADER, LANGUAGE_HEADER, VoiceForTerminalServer, create_lan_server
+from voice_for_terminal.transcribe import TranscriptionError
 
 
 class StubTranscriber:
@@ -89,6 +92,16 @@ def test_health_is_served_over_https_to_a_client_that_trusts_the_certificate(
         status, payload = https_request(server, trusting(identity), identity.hostname, "GET", "/health")
 
     assert (status, payload) == (200, {"ok": True})
+
+
+def test_health_answers_a_challenge_over_https(identity: tls.TlsIdentity) -> None:
+    with running_lan_server(identity) as server:
+        status, payload = https_request(
+            server, trusting(identity), identity.hostname, "GET", "/health",
+            headers={CHALLENGE_HEADER: CHALLENGE, "Host": f"{identity.hostname}:8766"},
+        )
+
+    assert (status, payload["answer"]) == (200, _expected_answer("lan-secret", CHALLENGE, identity.hostname))
 
 
 def test_dictate_still_requires_the_bearer_token_over_https(identity: tls.TlsIdentity) -> None:
@@ -374,19 +387,48 @@ def test_a_slow_upload_that_keeps_sending_is_not_cut_off(identity: tls.TlsIdenti
     assert b"merhaba Claude Code" in response
 
 
+def _time_first_close(server: VoiceForTerminalServer) -> list[float]:
+    """Receive the seconds from accepting the first connection to the Receiver closing it."""
+    seconds: list[float] = []
+    start_deadline = server.start_deadline
+
+    def start(stream: IOStream) -> None:
+        server.start_deadline = start_deadline  # Only the first connection is timed.
+        accepted, close = time.monotonic(), stream.close
+
+        def timed_close(*args: object, **kwargs: object) -> None:
+            if not stream.closed():
+                seconds.append(time.monotonic() - accepted)
+            close(*args, **kwargs)
+
+        stream.close = timed_close
+        start_deadline(stream)
+
+    server.start_deadline = start
+    return seconds
+
+
 @pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
 def test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released(
     identity: tls.TlsIdentity, secure: bool,
 ) -> None:
     with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=1) as server:
+        closed_after = _time_first_close(server)
         with _socket(identity, server, secure) as conn:
             conn.settimeout(3)
-            deadline = time.monotonic() + 8
-            with pytest.raises(OSError) as closed:
-                while time.monotonic() < deadline:
+            # Send until the Receiver closes, or until the unread replies leave no room for more.
+            with pytest.raises(OSError):
+                while True:
                     conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n" * 200)
-            assert not isinstance(closed.value, TimeoutError)
+            # Nothing is read yet, and the only slot has to come free.
             _wait_for_health(server, identity if secure else None)
+            # Timed in the Receiver: when a peer that reads nothing hears of the close is up to its system.
+            assert closed_after and closed_after[0] < 3, closed_after
+            # Once the client reads, the end has to reach it.
+            conn.settimeout(30)
+            with contextlib.suppress(ssl.SSLError, ConnectionError):
+                while conn.recv(65536):
+                    pass
 
 
 @pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
@@ -588,6 +630,66 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
     assert transcriber.received == [b"audio"]
     assert announced[0].startswith("start vft-") and announced[0].endswith(f":{lan_port}")
     assert announced[-1] == "stop"
+
+
+@pytest.mark.parametrize(("taken", "address"), [("port", "127.0.0.1"), ("lan_port", "0.0.0.0")])
+def test_a_port_in_use_is_noticed_before_the_model_is_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taken: str, address: str
+) -> None:
+    loaded: list[object] = []
+    monkeypatch.setattr(server_module, "load_transcriber", lambda config: loaded.append(config))
+    with socket.create_server((address, 0)) as other:
+        ports = {"port": _free_port(), "lan_port": _free_port(), taken: other.getsockname()[1]}
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(
+            f'token = "main-secret"\nport = {ports["port"]}\nlan_port = {ports["lan_port"]}\n', encoding="utf-8"
+        )
+
+        assert server_module.main(["--config", str(config_file)]) == 1
+
+    assert loaded == []
+
+
+def test_a_port_is_held_while_the_model_is_loading() -> None:
+    with server_module.take_port(("127.0.0.1", 0)) as port:
+        with pytest.raises(OSError):
+            server_module.take_port(port.getsockname())
+
+
+def test_a_port_with_connections_from_before_a_restart_is_taken_and_held() -> None:
+    before = server_module.take_port(("127.0.0.1", 0))
+    address = before.getsockname()
+    server = VoiceForTerminalServer(address, token="secret", transcriber=StubTranscriber(), port=before)
+    before.setblocking(True)
+    with socket.create_connection(address, timeout=5) as client:
+        accepted, _ = before.accept()
+        # The side that closes first keeps the port busy for a while.
+        accepted.close()
+        assert client.recv(1) == b""
+    server.server_close()
+
+    with server_module.take_port(address):
+        with pytest.raises(OSError):
+            server_module.take_port(address)
+
+
+def test_nobody_can_connect_while_the_model_is_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = [_free_port(), _free_port()]
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(f'token = "main-secret"\nport = {ports[0]}\nlan_port = {ports[1]}\n', encoding="utf-8")
+    refused: list[int] = []
+
+    def load(_config: object) -> None:
+        for port in ports:
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", port), timeout=5)
+            refused.append(port)
+        raise TranscriptionError("stop here")
+
+    monkeypatch.setattr(server_module, "load_transcriber", load)
+
+    assert server_module.main(["--config", str(config_file)]) == 1
+    assert refused == ports
 
 
 class _LoadableStub(StubTranscriber):

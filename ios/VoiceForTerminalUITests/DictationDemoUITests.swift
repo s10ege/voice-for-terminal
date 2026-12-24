@@ -32,7 +32,16 @@ final class DictationDemoUITests: XCTestCase {
 
         testConnectionButton.tap()
         let connectionStatus = app.staticTexts["connectionStatusLabel"]
-        XCTAssertTrue(connectionStatus.waitForExistence(timeout: 10), "Health check confirmation did not appear")
+        XCTAssertTrue(connectionStatus.waitForExistence(timeout: 15), "Health check confirmation did not appear")
+
+        // The first network request of a fresh Simulator can be slower than the app waits,
+        // so a time-out gets at most two more taps. Any other message fails at once.
+        for _ in 0..<2 where connectionStatus.label == "Cannot reach Receiver: The request timed out." {
+            testConnectionButton.tap()
+            // The app removes the old result while it tests. The new one may be there already.
+            _ = connectionStatus.waitForNonExistence(timeout: 2)
+            XCTAssertTrue(connectionStatus.waitForExistence(timeout: 15), "No new health check result appeared")
+        }
         XCTAssertTrue(
             connectionStatus.label.contains("Connected"),
             "Expected connected status, got: \(connectionStatus.label)"
@@ -45,11 +54,11 @@ final class DictationDemoUITests: XCTestCase {
         XCTAssertTrue(dictateButton.isEnabled, "Start Dictation button should be enabled when configured")
         dictateButton.tap()
 
-        // Wait through the 2s listening window and initial upload before polling
+        // Wait through the 2s recording window and initial upload before polling
         // so XCTest accessibility snapshots do not compete for CI runner CPU.
         Thread.sleep(forTimeInterval: 3.0)
 
-        // Wait for Listening -> Sending to finish against the localhost Whisper receiver.
+        // Wait for Recording -> Sending to finish against the localhost Whisper receiver.
         let dictationStatus = app.staticTexts["dictationStatusLabel"]
         XCTAssertTrue(dictationStatus.waitForNonExistence(timeout: 95), "Dictation did not finish")
 

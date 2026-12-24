@@ -572,7 +572,7 @@ ERR
         exit 0
       fi
       printf 'Waiting for Serve to be enabled...\\n'
-      for ((i = 0; i < 100; i++)); do
+      for ((i = 0; i < 600; i++)); do
         [[ -f "{self.serve_enabled_flag}" ]] && break
         sleep 0.1
       done
@@ -1309,6 +1309,57 @@ def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Pa
     assert "Receiver over Tailscale (for use away from this Wi-Fi): https://test-laptop.example.ts.net" in stdout
 
 
+def test_tailscale_keeps_waiting_when_the_terminal_of_a_nohup_install_closes(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="enable-link-wait")
+
+    with subprocess.Popen(
+        ["bash", str(INSTALL_SCRIPT)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=h.env(),
+        start_new_session=True,
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN),  # what nohup does
+    ) as proc:
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            if "Waiting for Serve to be enabled" in line:
+                break
+        os.killpg(proc.pid, signal.SIGHUP)
+        h.serve_enabled_flag.touch()
+        stdout, stderr = proc.communicate(timeout=30)
+
+    assert proc.returncode == 0, stderr
+    assert "Receiver over Tailscale" in stdout
+
+
+def _script_that_waits_one_second_for_tailscale(tmp_path: Path) -> Path:
+    text = INSTALL_SCRIPT.read_text(encoding="utf-8")
+    return _write_exec(tmp_path / "install.sh", text.replace("TAILSCALE_SERVE_TIMEOUT=120", "TAILSCALE_SERVE_TIMEOUT=1"))
+
+
+@pytest.mark.parametrize("wrapper", [False, True])
+def test_install_goes_on_without_tailscale_when_nobody_enables_serve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrapper: bool
+) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="enable-link-wait")
+    if wrapper:  # A script that starts the real program and waits for it.
+        (h.bin_dir / "tailscale").rename(h.bin_dir / "tailscale-program")
+        _write_exec(h.bin_dir / "tailscale", f'#!/usr/bin/env bash\n"{h.bin_dir}/tailscale-program" "$@"\nexit $?\n')
+    monkeypatch.setitem(globals(), "INSTALL_SCRIPT", _script_that_waits_one_second_for_tailscale(tmp_path))
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert ENABLE_SERVE_LINK in res.stderr
+    assert "Tailscale was still waiting" in res.stderr
+    assert "Receiver on this Wi-Fi:" in res.stdout
+    assert "Tailscale: not set up" in res.stdout
+
+
 def test_install_log_redirected_to_file_keeps_earlier_output(tmp_path: Path) -> None:
     # `curl ... | bash > install.log 2>&1`: the log must keep everything the
     # installer printed before the `tailscale serve` step, not just what follows.
@@ -1546,6 +1597,44 @@ def test_wayland_env_hint_restarts_service_after_import(tmp_path: Path) -> None:
     ) in res.stderr
 
 
+@pytest.mark.parametrize("session_target", [True, False])
+def test_says_when_nothing_starts_the_service_at_login(tmp_path: Path, session_target: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_systemctl(active_services=("graphical-session.target",) if session_target else ())
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    warning = "nothing starts the Receiver at your next login unless your desktop's autostart already does"
+    assert (warning in res.stderr) is not session_target
+
+
+def test_the_service_gets_the_model_folder_and_until_logout_the_proxy(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    unit = h.home / ".config" / "systemd" / "user" / "voice-for-terminal.service"
+    shipped = (REPO_ROOT / "laptop" / "systemd" / unit.name).read_text(encoding="utf-8")
+    runtime = tmp_path / "runtime"
+    proxy = runtime / "systemd" / "user" / f"{unit.name}.d" / "voice-for-terminal-proxy.conf"
+    settings = {"XDG_RUNTIME_DIR": str(runtime)}
+
+    res = h.run(extra_env={**settings, "HF_HOME": '/models/my "50%"', "https_proxy": "http://me:a%40b@192.0.2.10:3128",
+                           "all_proxy": "socks5://192.0.2.10:1080"})
+
+    assert res.returncode == 0, res.stderr
+    assert unit.read_text(encoding="utf-8") == (
+        shipped + '\n[Service]\nEnvironment="HF_HOME=/models/my \\"50%%\\""\n'
+    )
+    assert proxy.read_text(encoding="utf-8") == (
+        '[Service]\nEnvironment="https_proxy=http://me:a%%40b@192.0.2.10:3128"\n'
+    )
+    assert stat.S_IMODE(proxy.stat().st_mode) == 0o600
+    assert "a%40b" not in res.stdout + res.stderr
+
+    assert h.run(extra_env=settings).returncode == 0
+    assert unit.read_text(encoding="utf-8") == shipped
+    assert not proxy.exists()
+
+
 def test_upgrade_fails_cleanly_on_non_fast_forward_checkout(tmp_path: Path) -> None:
     h = InstallerHarness(tmp_path)
     assert h.run().returncode == 0
@@ -1616,6 +1705,52 @@ def test_update_after_a_killed_one_still_knows_the_version_from_before(tmp_path:
     h.package_step.unlink()
     assert h.run().returncode == 0
     assert (install_dir / "VERSION").read_text(encoding="utf-8") == "2\n"
+
+
+@pytest.mark.parametrize("git_writes_files", [False, True])
+def test_install_after_a_first_one_killed_while_git_downloads(tmp_path: Path, git_writes_files: bool) -> None:
+    h = InstallerHarness(tmp_path)
+    kill = _write_exec(h.state_dir / "kill", "#!/usr/bin/env bash\nkill -KILL 0\n")
+    # Git runs the first one before it has a version, and the second one for each file it writes.
+    settings = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.sshCommand", "GIT_CONFIG_VALUE_0": str(kill),
+                "VOICE_FOR_TERMINAL_REPO_URL": "ssh://example-host/repo"}
+    if git_writes_files:
+        (h.origin / ".gitattributes").write_text("VERSION filter=slow\n", encoding="utf-8")
+        h.commit_to_origin("attributes")
+        settings = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "filter.slow.smudge", "GIT_CONFIG_VALUE_0": str(kill)}
+    assert h.run(extra_env=settings).returncode == -signal.SIGKILL
+    install_dir = h.home / ".local" / "share" / "voice-for-terminal"
+    assert list(install_dir.parent.iterdir()) != []
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (install_dir / "VERSION").read_text(encoding="utf-8") == "1\n"
+    assert list(install_dir.parent.iterdir()) == [install_dir]
+
+
+def test_uv_may_download_python_when_the_system_settings_forbid_it(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    uv = h.bin_dir / "uv"
+    uv.write_text(uv.read_text(encoding="utf-8").replace(
+        "  venv)\n", '  venv)\n    [[ "${UV_PYTHON_DOWNLOADS:-manual}" == automatic ]] || exit 2\n', 1), encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+
+
+def test_without_uv_failed_packages_name_the_python_and_the_way_out(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_uv(enabled=False)
+    h.package_step.write_text("fail", encoding="utf-8")
+
+    res = h.run()
+
+    assert res.returncode != 0
+    # Pip writes "No matching distribution found" or "no matching distributions available".
+    assert 'If pip says "no matching distribution" above' in res.stderr
+    assert f"not ready for this computer's Python {sys.version.split()[0]} yet: install uv" in res.stderr
 
 
 def test_update_interrupted_while_git_writes_files_leaves_no_mix(tmp_path: Path) -> None:

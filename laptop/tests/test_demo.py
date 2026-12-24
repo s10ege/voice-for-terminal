@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import select
 import socket
+import urllib.request
 import wave
 
 import numpy as np
@@ -18,6 +19,7 @@ from voice_for_terminal.client import (
     SilenceDetector,
     WavAudioSource,
     is_receiver_healthy,
+    post_dictate,
 )
 from voice_for_terminal.config import Config
 from voice_for_terminal.demo import (
@@ -132,6 +134,19 @@ def test_managed_receiver_reuses_already_healthy_server() -> None:
     output = out.getvalue()
     assert "already running" in output
     assert "--no-paste" in output
+
+
+def test_requests_to_the_receiver_connect_directly_when_a_proxy_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    # Nothing listens on port 9, so a request that goes to the proxy fails.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen reads the variables once.
+
+    with running_server(token="secret", paste_enabled=False) as (addr, _stub, _pasted):
+        base_url = f"http://{addr[0]}:{addr[1]}"
+        assert is_receiver_healthy(base_url) is True
+        assert post_dictate(base_url, "secret", b"audio")
 
 
 def test_managed_receiver_starts_and_stops_child_process() -> None:

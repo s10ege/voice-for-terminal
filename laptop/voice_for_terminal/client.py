@@ -38,6 +38,8 @@ MAX_DICTATE_TIMEOUT = 600.0
 DEFAULT_CHUNK_DURATION = 0.1
 _FLOOR_DB = -160.0
 _TIME_EPSILON = 1e-9
+# The Receiver is on this computer, so never ask a proxy for it.
+_open_directly = urllib_request.build_opener(urllib_request.ProxyHandler({})).open
 
 
 class AudioCaptureError(RuntimeError):
@@ -452,7 +454,7 @@ def check_health(
     base_url: str,
     *,
     timeout: float = 5.0,
-    opener: Callable[..., object] = urllib_request.urlopen,
+    opener: Callable[..., object] = _open_directly,
 ) -> None:
     """Verify `GET /health` returns HTTP 200 with `{\"ok\": true}`."""
     req = urllib_request.Request(_join_url(base_url, "health"), method="GET")
@@ -484,7 +486,7 @@ def is_receiver_healthy(
     base_url: str,
     *,
     timeout: float = 2.0,
-    opener: Callable[..., object] = urllib_request.urlopen,
+    opener: Callable[..., object] = _open_directly,
 ) -> bool:
     """Return True iff `GET /health` succeeds with `{\"ok\": true}`."""
     try:
@@ -501,7 +503,7 @@ def post_dictate(
     *,
     content_type: str = "audio/mp4",
     timeout: float = MAX_DICTATE_TIMEOUT,
-    opener: Callable[..., object] = urllib_request.urlopen,
+    opener: Callable[..., object] = _open_directly,
 ) -> str:
     """POST audio bytes to `/dictate` matching `DictationClient.swift` and return the transcript."""
     trimmed_token = token.strip()

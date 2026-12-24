@@ -49,7 +49,12 @@ private final class TLSReceiver: @unchecked Sendable {
     private func receive(on connection: NWConnection, clip: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, isComplete, error in
             guard let data, !isComplete, error == nil else { return connection.cancel() }
-            let received = clip + data
+            var received = clip + data
+            if received.starts(with: Data("GET /health".utf8)), received.range(of: Data("\r\n\r\n".utf8)) != nil {
+                let health = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}"
+                connection.send(content: Data(health.utf8), completion: .idempotent)
+                received = Data()
+            }
             if let answer, received.range(of: PinnedTransportTests.clip) != nil {
                 connection.send(content: answer, completion: .idempotent)
             }
@@ -90,6 +95,32 @@ final class PinnedTransportTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? DictationClientError, .certificateMismatch)
         }
+    }
+
+    func testOnlyTheConnectionTestWaitsWhileIOSAsksForLocalNetwork() {
+        var request = URLRequest(url: URL(string: "https://example-host.local:8766/health")!)
+        request.timeoutInterval = 10
+        let test = PinnedURLSessionTransport(expectedFingerprint: "", waitsForLocalNetwork: true)
+        XCTAssertTrue(test.configuration(for: request).waitsForConnectivity)
+        // A Receiver that cannot be reached still ends the test.
+        XCTAssertEqual(test.configuration(for: request).timeoutIntervalForResource, 20)
+
+        let upload = PinnedURLSessionTransport(expectedFingerprint: "")
+        XCTAssertFalse(upload.configuration(for: request).waitsForConnectivity)
+    }
+
+    @MainActor
+    func testTheAppUsesTheWaitingConnectionTestAndUploadsWithoutWaiting() throws {
+        let local = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 8766, fingerprint: String(repeating: "ab", count: 32)
+        ))
+        let settings = SettingsView(coordinator: DictationCoordinator(observeAudioInterruptions: false))
+        let test = try XCTUnwrap(settings.client.pinnedTransport(local) as? PinnedURLSessionTransport)
+        XCTAssertTrue(test.waitsForLocalNetwork)
+        XCTAssertEqual(test.expectedFingerprint, local.fingerprint)
+
+        let upload = try XCTUnwrap(DictationClient().pinnedTransport(local) as? PinnedURLSessionTransport)
+        XCTAssertFalse(upload.waitsForLocalNetwork)
     }
 
     func testNoAnswerFromThePairedReceiverIsNotReportedAsUnreachable() async throws {

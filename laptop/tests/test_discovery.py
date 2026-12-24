@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import errno
+import logging
 import socket
 from pathlib import Path
 
 import pytest
 
 from voice_for_terminal import discovery, tls
+
+
+_real_send_empty_query = discovery._send_empty_query
+
+
+@pytest.fixture(autouse=True)
+def _no_real_packets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discovery, "_send_empty_query", lambda address: None)
 
 
 @dataclass
@@ -21,6 +31,7 @@ class FakeIp:
 class FakeAdapter:
     nice_name: str
     ips: list[FakeIp]
+    index: int = 2
 
 
 class FakeZeroconf:
@@ -116,6 +127,20 @@ def test_unchanged_addresses_are_not_announced_again(identity: tls.TlsIdentity) 
     assert not zc.closed
 
 
+def test_the_same_address_on_a_replugged_adapter_is_announced_from_fresh_sockets(identity: tls.TlsIdentity) -> None:
+    factory = FakeZeroconfFactory()
+    before, after = wifi("192.168.1.20", name="eth0"), wifi("192.168.1.20", name="eth0")
+    after.index = 3
+    advertiser = make_advertiser(identity, [[before], [after], [after]], factory)
+
+    for _ in range(3):
+        advertiser.sync()
+
+    old, new = factory.instances
+    assert old.events == ["register", "unregister"] and old.closed
+    assert new.events == ["register"] and not new.closed
+
+
 def test_new_address_is_announced_from_fresh_sockets(identity: tls.TlsIdentity) -> None:
     factory = FakeZeroconfFactory()
     advertiser = make_advertiser(
@@ -181,6 +206,56 @@ def test_failed_announcement_is_retried_even_if_the_old_address_returns(
     assert instances[1].closed
     assert instances[2].events == ["register"]
     assert instances[2].registered[0].addresses == [socket.inet_aton("192.168.1.20")]
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_the_log_says_when_the_announcement_cannot_be_sent(
+    identity: tls.TlsIdentity, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, refused: bool
+) -> None:
+    def send(address: str) -> None:
+        if refused or address == "10.1.2.3":
+            raise OSError(errno.EHOSTUNREACH, "No route to host")
+
+    monkeypatch.setattr(discovery, "_send_empty_query", send)
+    monkeypatch.setattr(discovery.sys, "platform", "darwin")
+    advertiser = make_advertiser(identity, [[wifi("10.1.2.3", "192.168.1.20")]], FakeZeroconfFactory())
+
+    with caplog.at_level(logging.INFO):
+        advertiser.sync()
+
+    (record,) = caplog.records
+    if refused:
+        assert record.levelno == logging.ERROR
+        assert "No route to host" in record.getMessage()
+        assert "Privacy & Security > Local Network" in record.getMessage()
+        assert "Announced" not in record.getMessage()
+    else:
+        assert record.getMessage().startswith(f"Announced {identity.hostname} ")
+
+
+def test_the_empty_query_goes_to_the_multicast_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[object, ...]] = []
+
+    class FakeSocket:
+        def __init__(self, *args: object) -> None: ...
+        def __enter__(self) -> FakeSocket:
+            return self
+
+        def __exit__(self, *args: object) -> None: ...
+        def setsockopt(self, *args: object) -> None:
+            sent.append(args)
+
+        def sendto(self, *args: object) -> None:
+            sent.append(args)
+
+    monkeypatch.setattr(discovery.socket, "socket", FakeSocket)
+
+    _real_send_empty_query("192.168.1.20")
+
+    assert sent == [
+        (socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("192.168.1.20")),
+        (bytes(12), ("224.0.0.251", 5353)),
+    ]
 
 
 def test_stop_withdraws_the_announcement_and_closes_zeroconf(identity: tls.TlsIdentity) -> None:
