@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import VoiceForTerminal
 
@@ -372,6 +373,31 @@ final class OfflineMicTestControllerTests: XCTestCase {
         XCTAssertNil(controller.recordedClipURL)
         XCTAssertTrue(player.playedURLs.isEmpty)
         XCTAssertNotNil(controller.errorMessage)
+    }
+
+    @MainActor
+    func testFailedStartUsesTheSameTextsAsADictation() async {
+        for (code, message) in [
+            (AVAudioSession.ErrorCode.insufficientPriority, "Another app or a call is using the microphone. Try again afterwards."),
+            (.cannotInterruptOthers, "Unable to start microphone recording."),
+        ] {
+            let recorder = MockMeteredAudioRecorder(fileURL: tempDir.appendingPathComponent("clip.m4a"))
+            recorder.startError = NSError(
+                domain: NSOSStatusErrorDomain,
+                code: Int(code.rawValue),
+                userInfo: [NSLocalizedDescriptionKey: "Session activation failed"]
+            )
+            let controller = OfflineMicTestController(
+                recorder: recorder,
+                player: MockAudioClipPlayer(),
+                requestPermission: { true },
+                clipsDirectory: tempDir,
+                observeAudioInterruptions: false
+            )
+            await controller.startRecording()
+            XCTAssertFalse(controller.isRecording)
+            XCTAssertEqual(controller.errorMessage, message)
+        }
     }
 
     func testLiveActivityTranscriptPreviewIsPrivacySensitive() {
