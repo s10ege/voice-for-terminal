@@ -38,6 +38,10 @@ struct StopDictationIntent: LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         #if VOICE_FOR_TERMINAL_APP
+        #if DEBUG
+        LaunchTrace.log("stop intent begin")
+        defer { LaunchTrace.log("stop intent end") }
+        #endif
         await stop(DictationCoordinator.shared)
         #endif
         return .result()

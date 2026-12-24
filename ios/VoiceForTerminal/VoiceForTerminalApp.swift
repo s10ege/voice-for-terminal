@@ -6,7 +6,10 @@ struct VoiceForTerminalApp: App {
 
     init() {
         #if DEBUG
+        LaunchTrace.logStart()
+        LaunchTrace.log("before reset url='\(SettingsStore.shared.baseURLString)' configured=\(SettingsStore.shared.isConfigured)")
         DebugLaunchConfiguration.resetPairingIfRequested()
+        LaunchTrace.log("after reset url='\(SettingsStore.shared.baseURLString)' configured=\(SettingsStore.shared.isConfigured)")
         #endif
     }
 

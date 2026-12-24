@@ -407,6 +407,9 @@ struct SettingsView: View {
                 )
             }
             .onAppear {
+                #if DEBUG
+                LaunchTrace.log("onAppear state=\(UIApplication.shared.applicationState.rawValue) url='\(settingsStore.baseURLString)' configured=\(settingsStore.isConfigured)")
+                #endif
                 setupFlowGate.evaluateAtLaunch(isConfigured: settingsStore.isConfigured)
                 baseURLText = settingsStore.baseURLString
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
@@ -419,6 +422,9 @@ struct SettingsView: View {
                 refreshPermissionState()
             }
             .onChange(of: scenePhase) { _, newPhase in
+                #if DEBUG
+                LaunchTrace.log("scene \(newPhase)")
+                #endif
                 Self.handleScenePhaseChange(
                     newPhase,
                     isDictationRecording: coordinator.isRecording,
