@@ -23,6 +23,7 @@ from tornado.iostream import IOStream
 from voice_for_terminal import server as server_module, tls
 from voice_for_terminal.config import Config
 from voice_for_terminal.server import LANGUAGE_HEADER, VoiceForTerminalServer, create_lan_server
+from voice_for_terminal.transcribe import TranscriptionError
 
 
 class StubTranscriber:
@@ -619,6 +620,66 @@ def test_main_serves_plain_http_on_localhost_and_https_with_announcement(
     assert transcriber.received == [b"audio"]
     assert announced[0].startswith("start vft-") and announced[0].endswith(f":{lan_port}")
     assert announced[-1] == "stop"
+
+
+@pytest.mark.parametrize(("taken", "address"), [("port", "127.0.0.1"), ("lan_port", "0.0.0.0")])
+def test_a_port_in_use_is_noticed_before_the_model_is_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taken: str, address: str
+) -> None:
+    loaded: list[object] = []
+    monkeypatch.setattr(server_module, "load_transcriber", lambda config: loaded.append(config))
+    with socket.create_server((address, 0)) as other:
+        ports = {"port": _free_port(), "lan_port": _free_port(), taken: other.getsockname()[1]}
+        config_file = tmp_path / "config.toml"
+        config_file.write_text(
+            f'token = "main-secret"\nport = {ports["port"]}\nlan_port = {ports["lan_port"]}\n', encoding="utf-8"
+        )
+
+        assert server_module.main(["--config", str(config_file)]) == 1
+
+    assert loaded == []
+
+
+def test_a_port_is_held_while_the_model_is_loading() -> None:
+    with server_module.take_port(("127.0.0.1", 0)) as port:
+        with pytest.raises(OSError):
+            server_module.take_port(port.getsockname())
+
+
+def test_a_port_with_connections_from_before_a_restart_is_taken_and_held() -> None:
+    before = server_module.take_port(("127.0.0.1", 0))
+    address = before.getsockname()
+    server = VoiceForTerminalServer(address, token="secret", transcriber=StubTranscriber(), port=before)
+    before.setblocking(True)
+    with socket.create_connection(address, timeout=5) as client:
+        accepted, _ = before.accept()
+        # The side that closes first keeps the port busy for a while.
+        accepted.close()
+        assert client.recv(1) == b""
+    server.server_close()
+
+    with server_module.take_port(address):
+        with pytest.raises(OSError):
+            server_module.take_port(address)
+
+
+def test_nobody_can_connect_while_the_model_is_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ports = [_free_port(), _free_port()]
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(f'token = "main-secret"\nport = {ports[0]}\nlan_port = {ports[1]}\n', encoding="utf-8")
+    refused: list[int] = []
+
+    def load(_config: object) -> None:
+        for port in ports:
+            with pytest.raises(OSError):
+                socket.create_connection(("127.0.0.1", port), timeout=5)
+            refused.append(port)
+        raise TranscriptionError("stop here")
+
+    monkeypatch.setattr(server_module, "load_transcriber", load)
+
+    assert server_module.main(["--config", str(config_file)]) == 1
+    assert refused == ports
 
 
 class _LoadableStub(StubTranscriber):
