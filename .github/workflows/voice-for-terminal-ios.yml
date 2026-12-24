@@ -9,10 +9,16 @@ on:
         description: Archive and upload a TestFlight build
         type: boolean
         default: false
+      app_store_screenshots:
+        description: Take the App Store and README pictures in the Simulator
+        type: boolean
+        default: false
 
 jobs:
+  # A run for the pictures needs only its own job, so the other jobs do not take a Mac then.
   voice-for-terminal-build-and-test:
     name: Build & Unit Tests (iOS Simulator)
+    if: ${{ !inputs.app_store_screenshots }}
     runs-on: macos-26
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
@@ -113,6 +119,7 @@ jobs:
   # Catches errors that only a Release build for a real iPhone shows. Nothing is packaged or uploaded.
   voice-for-terminal-release-build:
     name: Release Build Check (iOS)
+    if: ${{ !inputs.app_store_screenshots }}
     runs-on: macos-26
     permissions:
       contents: read
@@ -138,6 +145,11 @@ jobs:
             -derivedDataPath "${RUNNER_TEMP}/release-build" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Check the Release app for App Store requirements
+        run: |
+          python3 ios/Scripts/check_app_store_build.py \
+            "${RUNNER_TEMP}/release-build/Build/Products/Release-iphoneos/VoiceForTerminal.app"
 
       - name: Check the embedded widget extension
         run: |
@@ -327,7 +339,10 @@ jobs:
 
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: >-
+      !inputs.app_store_screenshots &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: macos-26
     timeout-minutes: 40
 
@@ -553,4 +568,167 @@ jobs:
         with:
           name: voice-for-terminal-ui-test-screenshots
           path: ios/build/screenshots
+          if-no-files-found: warn
+
+  voice-for-terminal-app-store-screenshots:
+    name: App Store Screenshots
+    if: github.event_name == 'workflow_dispatch' && inputs.app_store_screenshots
+    runs-on: macos-26
+    timeout-minutes: 75
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          ls /System/Library/Fonts/SFNS.ttf /System/Library/Fonts/SFNSMono.ttf
+          python -m pip install "pillow>=12,<14" "segno>=1.6,<2"
+          brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      # Apple asks for a large and a medium display with Dynamic Island, which are the newest
+      # Pro Max and Pro. The app is built for iPhone only, so there are no iPad pictures.
+      - name: Select one Simulator per display size
+        run: |
+          xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          found = {}
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if "SimRuntime.iOS-" not in runtime:
+                  continue
+              version = tuple(int(n) for n in re.findall(r"\d+", runtime))
+              for device in devices:
+                  match = re.fullmatch(r"iPhone (\d+) Pro( Max)?", device["name"])
+                  if match:
+                      display = "LARGE" if match[2] else "MEDIUM"
+                      candidate = (version, int(match[1]), device["name"], device["udid"])
+                      found[display] = max(candidate, found.get(display, candidate))
+          if len(found) != 2:
+              sys.exit(f"Expected a Pro Max and a Pro Simulator, found: {found}")
+          for display, (_, _, name, udid) in found.items():
+              print(f"{display}={udid}")
+              print(display, name, file=sys.stderr)
+          ' >> "$GITHUB_ENV"
+
+      - name: Build app and UI tests for the Simulator
+        run: |
+          xcodebuild build-for-testing \
+            -project ios/VoiceForTerminal.xcodeproj \
+            -scheme VoiceForTerminalUITests \
+            -destination "platform=iOS Simulator,id=${LARGE}" \
+            -derivedDataPath ios/build/DerivedData \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=-
+
+      - name: Take the pictures
+        run: |
+          set -euo pipefail
+          APP=ios/build/DerivedData/Build/Products/Debug-iphonesimulator/VoiceForTerminal.app
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+          TESTS=VoiceForTerminalUITests/AppStoreScreenshotTests
+
+          # The Lock Screen shows the clock of the Mac. The monotonic clock keeps running while that
+          # one is changed, so it gives the real time back afterwards.
+          STARTED=$(python -c 'import time; print(time.time() - time.monotonic())')
+          restore_clock() {
+            NOW=$(python -c 'import sys, time; print(int(float(sys.argv[1]) + time.monotonic()))' "$STARTED")
+            sudo date "$(date -r "$NOW" +%m%d%H%M%Y.%S)"
+          }
+          trap restore_clock EXIT
+          sudo systemsetup -setusingnetworktime off || true
+
+          PAIRING_CODE=$(python ios/Scripts/app_store_screenshots.py --pairing-code)
+          take() {
+            TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_PAIRING_CODE="$PAIRING_CODE" \
+            TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_DIR="$RAW" \
+            xcodebuild test-without-building \
+              -project ios/VoiceForTerminal.xcodeproj \
+              -scheme VoiceForTerminalUITests \
+              -destination "platform=iOS Simulator,id=${SIM_ID}" \
+              -derivedDataPath ios/build/DerivedData \
+              CODE_SIGN_STYLE=Manual \
+              -resultBundlePath "${RUNNER_TEMP}/$(uuidgen).xcresult" \
+              CODE_SIGN_IDENTITY=- \
+              "$@"
+          }
+
+          FAILED=0
+          for DISPLAY_AND_ID in "large ${LARGE}" "medium ${MEDIUM}"; do
+            read -r DISPLAY_SIZE SIM_ID <<< "$DISPLAY_AND_ID"
+            RAW="$PWD/ios/build/app-store/raw/${DISPLAY_SIZE}"
+            mkdir -p "$RAW"
+            xcrun simctl boot "$SIM_ID" || true
+            xcrun simctl bootstatus "$SIM_ID" -b
+            sleep 10
+            xcrun simctl status_bar "$SIM_ID" override \
+              --time "9:41" \
+              --batteryState charged \
+              --batteryLevel 100 \
+              --dataNetwork wifi \
+              --wifiMode active \
+              --wifiBars 3 \
+              --cellularMode active \
+              --cellularBars 4 \
+              --operatorName ""
+            xcrun simctl install "$SIM_ID" "$APP"
+            xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
+            # A slow Simulator can fail to open the app or miss the minute, so each test has a second attempt.
+            main_screen() {
+              rm -f "$RAW/token-field.txt" "$RAW/main-screen.png"
+              (
+                until [ -f "$RAW/token-field.txt" ]; do sleep 0.5; done
+                xcrun simctl io "$SIM_ID" screenshot --mask=ignored "$RAW/capture.png"
+                mv "$RAW/capture.png" "$RAW/main-screen.png"
+              ) &
+              CAPTURE=$!
+              STATUS=0
+              take "-only-testing:${TESTS}/test1MainScreen" || STATUS=1
+              kill "$CAPTURE" 2>/dev/null || true
+              return "$STATUS"
+            }
+            main_screen || main_screen || FAILED=1
+            take "-only-testing:${TESTS}/test2Pairing" || take "-only-testing:${TESTS}/test2Pairing" || FAILED=1
+            lock_screen() {
+              sudo date "$(date +%m%d)$2$(date +%Y)"
+              take "-only-testing:${TESTS}/$1"
+            }
+            # The round widget shows best on a dark wallpaper. All other pictures stay light.
+            xcrun simctl ui "$SIM_ID" appearance dark
+            lock_screen test3DarkLockScreen 0937 || lock_screen test3DarkLockScreen 0937 || FAILED=1
+            xcrun simctl ui "$SIM_ID" appearance light
+            lock_screen test3LockScreen 0935 || lock_screen test3LockScreen 0935 || FAILED=1
+            restore_clock
+            xcrun simctl shutdown "$SIM_ID"
+          done
+          exit "$FAILED"
+
+      - name: Finish the pictures for the App Store and the README
+        if: ${{ !cancelled() }}
+        run: python ios/Scripts/app_store_screenshots.py ios/build/app-store/raw ios/build/app-store/final
+
+      - name: Upload the finished pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-app-store-pictures
+          path: ios/build/app-store/final/
+          if-no-files-found: warn
+
+      - name: Upload the plain screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-app-store-screens
+          path: ios/build/app-store/raw/
           if-no-files-found: warn

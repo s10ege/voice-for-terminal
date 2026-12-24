@@ -2,7 +2,7 @@
 
 Lock-screen iPhone dictation client for [/voice for terminal](../README.md). Press the Action Button or a Lock Screen control to start recording without unlocking your iPhone or opening the app, stop speaking for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and /voice for terminal uploads the audio to your laptop receiver over the **Same Wi-Fi** (default) or from **Anywhere (needs Tailscale)**.
 
-App Store name: **/voice for terminal**. Suggested App Store subtitle: **Say and read in your terminal**. The iPhone home-screen label is **/voice**.
+App Store name: **/voice for terminal**. App Store subtitle: **Dictate wherever you type**. The iPhone home-screen label is **/voice**.
 
 ## Get the App
 
@@ -111,7 +111,7 @@ No personal bundle IDs, team IDs, or signing credentials live in this repository
    - Platform: iOS
    - Bundle ID: select `com.yourname.voice-for-terminal`
    - Name: `/voice for terminal`.
-   - Subtitle: `Say and read in your terminal`.
+   - Subtitle: `Dictate wherever you type`.
    - SKU: choose a unique SKU for your build.
 
 ### 2. Create an App Store Connect API Key
@@ -235,7 +235,7 @@ open VoiceForTerminal.xcodeproj
 
 The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.github/workflows/voice-for-terminal-ios.yml)) runs on the `macos-26` runner with Xcode 26 (App Store Connect only accepts uploads built with Xcode 26 or later), generates the Xcode project with XcodeGen, compiles both the `VoiceForTerminal` app and `VoiceForTerminalWidget` extension, and runs `VoiceForTerminalTests` on an iOS 18+ Simulator:
 
-- **Proven by `voice-for-terminal-release-build` on every run:** a signing-free Release build for `generic/platform=iOS` with the required embedded `PlugIns/VoiceForTerminalWidget.appex`. Nothing is packaged, uploaded or released.
+- **Proven by `voice-for-terminal-release-build` on every run:** a signing-free Release build for `generic/platform=iOS` with the required embedded `PlugIns/VoiceForTerminalWidget.appex`. `ios/Scripts/check_app_store_build.py` then checks that app for what an App Store upload needs, such as the SDK and the privacy manifest. Nothing is packaged, uploaded or released.
 - **Proven by CI unit tests:**
   - `SilenceDetectorTests`: energy threshold, 10 s default post-speech silence auto-stop, speech resetting the silence clock, the default 8 s no-speech timeout and 300 s (5-minute) maximum length, reset behavior.
   - `DictationClientTests`: `GET /health` unauthenticated request, `POST /dictate` `Authorization: Bearer` header, `Content-Type: audio/mp4`, optional `X-Voice-For-Terminal-Language` header (`tr` for Turkish, `en` for English, omitted for Auto), raw body, clip-length-scaled timeouts up to 600 s, 25 MB limit, empty body rejection, status code mapping (`200`, `400`, `401`, `503`, `5xx`), no automatic resend after a timeout or `503`, the file name sent as the Clip id on the first try and on a retry, file deletion on success (also when an older Receiver leaves out `pasted`), file retention on failure, on `"pasted": false` and on an empty Transcript.
@@ -253,6 +253,24 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
   - `PairingRequestTests`: pairing QR payload parsing (valid `v: 1` and `v: 2` payloads, including every example in `docs/pairing-payload-examples.json`, which the laptop tests use too, unknown versions, malformed `host`, `port`, `fp` or `ts`, missing or empty fields, plain HTTP rejection for non-localhost hosts, disguised hosts, unknown extra keys ignored, non-JSON text rejected), host-only confirmation display, token redaction, and the coordinator's pairing gate (staging a scanned code or cancelling the confirmation writes no settings; applying the confirmed request after the alert closes saves the URL and token, and the Receiver has to answer anew).
   - `SetupFlowTests`: the install command for each computer system, the setup flow opening at launch only while no Receiver is paired, dismissing it for the rest of that launch, the connection-mode defaults, step presentation and Windows `tailscale serve` command for **Same Wi-Fi** and **Anywhere (needs Tailscale)** across macOS, Windows and Linux, one computer choice shared by the install command and the Tailscale steps, and only a successful health check allowing **Done**.
 - **Proven by the `voice-for-terminal-simulator-demo` job** (pull requests, manual **Run workflow** and pushes to `main`): it starts `voice-for-terminal-server` on the runner (CPU `tiny.en`, `--no-paste`, `http://localhost:8765`), and `DictationDemoUITests` drives a Debug build that sends the bundled `sample-dictation.m4a` clip instead of the microphone and shows the returned transcript. `SetupFlowUITests` starts the app unpaired and checks the install step for all three systems, both connection choices (**Same Wi-Fi** and **Anywhere (needs Tailscale)** with its computer choice and Tailscale walkthrough, including **Copy Command** and **Share Command** on the Windows `tailscale serve` command) on the Pairing step and in the Setup Guide, the computer choice above the Tailscale steps at the largest text size, the order of the Triggers in the Setup Guide, and **Skip** to Settings; it does not scan a code or complete a Pairing. `LiveActivityUITests` taps twice at the edge of the Live Activity, checks that the app does not open and that the sample Clip is sent, and saves pictures of the Live Activity; it is skipped when the Simulator does not show one. The job records the Simulator with `xcrun simctl io recordVideo`, uploads the video as the `voice-for-terminal-simulator-demo-video` artifact and the setup screenshots as `voice-for-terminal-ui-test-screenshots`; the separate `voice-for-terminal-release-build` job checks the Release build without the Debug-only sample-clip code on PRs too.
+
+### App Store and README Pictures
+
+The `voice-for-terminal-app-store-screenshots` job makes one set of pictures for the App Store page and the README. It runs only when started by hand, and then without the other jobs of the workflow:
+
+```bash
+gh workflow run voice-for-terminal-ios.yml --ref <branch> -f app_store_screenshots=true
+```
+
+`AppStoreScreenshotTests` drives a Debug build with made-up data and no Receiver, on one Simulator for each [display size Apple asks for](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications). `ios/Scripts/app_store_screenshots.py` makes the pictures from these screens. It fails if a screen is missing or has a size Apple does not accept, or if a README picture is larger than 300 KB, but still finishes the other pictures. The `voice-for-terminal-app-store-pictures` artifact holds:
+
+- `store-large-...` and `store-medium-...`: the App Store pictures, with one line of text above each. The script draws what the Simulator cannot show: the computer with the Pairing QR code and with the Transcript, and the round widget on the Lock Screen, because no documented test call adds one. That picture shows the upper part of the Lock Screen larger, and in dark appearance.
+- `store-real-large-...` and `store-real-medium-...`: another App Store set, made only from real screens of the app.
+- `github-...`: small pictures without the line of text, to be copied to `docs/images/`, and `github-pictures.md` with their captions and alt texts for the README.
+
+The plain screens are in the `voice-for-terminal-app-store-screens` artifact.
+
+Run it again after a change to a screen it shows.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 

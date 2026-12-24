@@ -272,3 +272,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: `grep` treats such a file as binary in a UTF-8 locale, and `|| true` hid its write errors.
 - Fix: filter with `LC_ALL=C grep -a`, write back only after exit status 0 or 1, and put the file back when adding the line fails halfway.
 - Stops it: `add_start_line`, `put_back_start_file` and `remove_pair_command` in `install.sh`; the byte, full disk and partial write tests in `laptop/tests/test_install_voice_qr.py`.
+
+## The Lock Screen of the Simulator ignores the status bar time
+- Went wrong: the App Store picture of the Lock Screen showed the real time, an iOS notification and a question from iOS, although `simctl status_bar override` had set 9:41.
+- Cause: the override changes only the status bar; the large clock is the clock of the Mac. A new Simulator also gets a notification from iOS itself.
+- Fix: [#114](https://github.com/s10ege/voice-for-terminal/issues/114). The job sets the clock of the Mac shortly before 9:41 for that one test and puts it back; before that minute the test clears notifications and answers the questions whether the app may show Live Activities (**Allow** the first time, **Always Allow** the next).
+- Stops it: `test3LockScreen` in `ios/VoiceForTerminalUITests/AppStoreScreenshotTests.swift` fails unless the Lock Screen shows 9:41 and the Live Activity, without a notification or question.

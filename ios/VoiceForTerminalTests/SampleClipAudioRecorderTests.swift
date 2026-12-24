@@ -33,6 +33,37 @@ final class SampleClipAudioRecorderTests: XCTestCase {
         XCTAssertNil(clipOnly?.baseURL)
         XCTAssertNil(clipOnly?.token)
         XCTAssertNil(clipOnly?.requestTimeout)
+        XCTAssertNil(clipOnly?.transcript)
+    }
+
+    func testCannedTranscriptPairsAMadeUpReceiverAndAnswersWithoutANetwork() async throws {
+        let suiteName = "voice-for-terminal.canned-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = SettingsStore(userDefaults: defaults)
+        let config = try XCTUnwrap(DebugLaunchConfiguration(environment: [
+            "VOICE_FOR_TERMINAL_SAMPLE_CLIP_PATH": "/tmp/clip.m4a",
+            "VOICE_FOR_TERMINAL_TEST_TRANSCRIPT": " An invented sentence. ",
+        ]))
+
+        config.applySettings(to: store)
+        XCTAssertEqual(store.localReceiver?.displayAddress, "example-host.local:8766")
+        XCTAssertNil(store.resolvedBaseURL)
+
+        let transcript = try await config.makeClient().uploadAudioData(
+            Data([1]),
+            endpoints: store.receiverEndpoints,
+            token: PairedToken(value: "example-token", wasAnswered: false, rememberAnswer: {})
+        )
+        XCTAssertEqual(transcript, "An invented sentence.")
+    }
+
+    func testScannedPairingCodeComesOnlyFromTheTestEnvironment() {
+        XCTAssertNil(DebugLaunchConfiguration.scannedPairingCode(environment: [:]))
+        XCTAssertEqual(
+            DebugLaunchConfiguration.scannedPairingCode(environment: ["VOICE_FOR_TERMINAL_TEST_PAIRING_CODE": "code"]),
+            "code"
+        )
     }
 
     @MainActor

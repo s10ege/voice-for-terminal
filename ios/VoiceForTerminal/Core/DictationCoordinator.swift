@@ -66,9 +66,7 @@ final class DictationCoordinator: ObservableObject {
             debugConfig.applySettings(to: .shared)
             return DictationCoordinator(
                 settingsStore: .shared,
-                client: DictationClient(
-                    dictateTimeout: debugConfig.requestTimeout
-                ),
+                client: debugConfig.makeClient(),
                 recorder: SampleClipAudioRecorder(
                     clipURL: debugConfig.sampleClipURL,
                     autoStopDelay: debugConfig.autoStopDelay
