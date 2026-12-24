@@ -86,6 +86,13 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertTrue(ConnectionStatus.connected(.tailscale).isConnected)
     }
 
+    func testOnlyAFailedConnectionTestOffersTestAgain() {
+        XCTAssertTrue(ConnectionStatus.failed("No answer").isFailed)
+        for status in [ConnectionStatus.idle, .testing, .connected(.localNetwork)] {
+            XCTAssertFalse(status.isFailed)
+        }
+    }
+
     func testConnectionModeDefaultsToSameWiFiWithPlainTitles() {
         XCTAssertEqual(SetupConnectionMode.defaultMode, .sameWiFi)
         XCTAssertEqual(
@@ -138,8 +145,8 @@ final class SetupFlowTests: XCTestCase {
         }
 
         let windowsExposeStep = SetupConnectionMode.anywhere.steps(for: .windows)[2].text
-        XCTAssertTrue(windowsExposeStep.contains("in PowerShell"))
-        XCTAssertFalse(windowsExposeStep.localizedCaseInsensitiveContains("administrator"))
+        XCTAssertTrue(windowsExposeStep.contains("in PowerShell as administrator"))
+        XCTAssertTrue(windowsExposeStep.contains("again in a normal PowerShell window"))
 
         let macExposeStep = SetupConnectionMode.anywhere.steps(for: .macOS)[2].text
         let linuxExposeStep = SetupConnectionMode.anywhere.steps(for: .linux)[2].text

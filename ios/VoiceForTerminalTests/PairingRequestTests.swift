@@ -296,6 +296,22 @@ final class PairingRequestTests: XCTestCase {
     }
 
     @MainActor
+    func testPairingAgainWithTheSameCodeWaitsForANewAnswer() throws {
+        let store = makeStore()
+        let coordinator = DictationCoordinator(settingsStore: store, observeAudioInterruptions: false)
+        let request = try XCTUnwrap(PairingRequest.parse(
+            #"{"v":1,"url":"https://laptop.example.ts.net","token":"new-token"}"#
+        ))
+        try coordinator.applyPairing(request)
+        store.pairedToken.rememberAnswer()
+        XCTAssertTrue(store.pairedToken.wasAnswered)
+
+        try coordinator.applyPairing(request)
+
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+    }
+
+    @MainActor
     func testApplyingVersionOneClearsAPreviousLocalReceiver() throws {
         let store = makeStore()
         store.localReceiver = LocalReceiver(host: "vft-1a2b3c4d.local", port: 8766, fingerprint: Self.fingerprint)

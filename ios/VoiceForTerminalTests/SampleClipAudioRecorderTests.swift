@@ -53,7 +53,7 @@ final class SampleClipAudioRecorderTests: XCTestCase {
         let transcript = try await config.makeClient().uploadAudioData(
             Data([1]),
             endpoints: store.receiverEndpoints,
-            token: "example-token"
+            token: PairedToken(value: "example-token", wasAnswered: false, rememberAnswer: {})
         )
         XCTAssertEqual(transcript, "An invented sentence.")
     }

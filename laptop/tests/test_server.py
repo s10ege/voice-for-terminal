@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator
 from contextlib import contextmanager
+import hashlib
+import hmac
 import http.client
 import io
 import json
@@ -23,7 +26,7 @@ import pytest
 
 from voice_for_terminal import server as server_module, transcribe
 from voice_for_terminal.paste import PasteError, Paster, paste_text
-from voice_for_terminal.server import LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
+from voice_for_terminal.server import CHALLENGE_HEADER, LANGUAGE_HEADER, MAX_BODY_BYTES, VoiceForTerminalServer
 from voice_for_terminal.transcribe import AudioDecodeError, TranscriptionError, WhisperTranscriber
 
 
@@ -105,6 +108,47 @@ def test_health_requires_no_auth() -> None:
         status, payload = _request(addr, "GET", "/health")
         assert status == 200
         assert payload == {"ok": True}
+
+
+CHALLENGE = base64.b64encode(bytes(range(32))).decode()
+
+
+def _expected_answer(token: str, challenge: str, host: str) -> str:
+    message = f"voice-for-terminal paired receiver v1\n{challenge}\n{host}".encode()
+    return base64.b64encode(hmac.new(token.encode(), message, hashlib.sha256).digest()).decode()
+
+
+@pytest.mark.parametrize("host,name", [
+    ("example-host", "example-host"), ("Example-Host:8443", "example-host"), ("192.0.2.10:8766", "192.0.2.10"),
+])
+def test_health_answers_a_challenge_for_the_host_name_the_phone_asked_for(host: str, name: str) -> None:
+    with running_server(token="test-sécret") as (addr, _stub, _pasted):
+        status, payload = _request(addr, "GET", "/health", headers={CHALLENGE_HEADER: CHALLENGE, "Host": host})
+        assert (status, payload) == (200, {"ok": True, "answer": _expected_answer("test-sécret", CHALLENGE, name)})
+
+
+def test_the_answer_to_a_challenge_is_the_one_the_app_expects() -> None:
+    # The same example as in ios/VoiceForTerminalTests/ReceiverCheckTests.swift.
+    with running_server(token="example-token") as (addr, _stub, _pasted):
+        _, payload = _request(addr, "GET", "/health", headers={CHALLENGE_HEADER: CHALLENGE, "Host": "example-host"})
+        assert payload["answer"] == "u0BLmI8jokb2z5qAKIUm1qDgBrquoxZ+01AO5dfVcYQ="
+
+
+@pytest.mark.parametrize("challenge", [
+    "", base64.b64encode(bytes(15)).decode(), base64.b64encode(bytes(65)).decode(), "a" * 60_000,
+    "not base64, " + CHALLENGE,
+])
+def test_health_refuses_a_challenge_of_the_wrong_length_or_form(challenge: str) -> None:
+    with running_server() as (addr, _stub, _pasted):
+        status, payload = _request(addr, "GET", "/health", headers={CHALLENGE_HEADER: challenge})
+        assert (status, payload) == (400, {"error": f"unsupported {CHALLENGE_HEADER} value"})
+
+
+def test_health_refuses_two_challenges() -> None:
+    with running_server() as (addr, _stub, _pasted), socket.create_connection(addr, timeout=5) as conn:
+        header = f"{CHALLENGE_HEADER}: {CHALLENGE}\r\n"
+        conn.sendall(f"GET /health HTTP/1.1\r\nHost: x\r\n{header}{header}\r\n".encode())
+        assert conn.recv(4096).startswith(b"HTTP/1.1 400 ")
 
 
 def test_request_log_lines_hold_the_method_status_and_a_short_path(

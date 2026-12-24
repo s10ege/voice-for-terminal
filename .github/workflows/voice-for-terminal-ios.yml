@@ -581,7 +581,7 @@ jobs:
 
       - name: Install tools
         run: |
-          python -m pip install "pillow>=12,<14"
+          python -m pip install "pillow>=12,<14" "segno>=1.6,<2"
           brew install xcodegen
 
       - name: Generate Xcode project
@@ -639,9 +639,9 @@ jobs:
           trap restore_clock EXIT
           sudo systemsetup -setusingnetworktime off || true
 
-          SENTENCE=$(python ios/Scripts/app_store_screenshots.py --sentence)
+          PAIRING_CODE=$(python ios/Scripts/app_store_screenshots.py --pairing-code)
           take() {
-            TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_SENTENCE="$SENTENCE" \
+            TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_PAIRING_CODE="$PAIRING_CODE" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_SCREENSHOT_DIR="$RAW" \
             xcodebuild test-without-building \
               -project ios/VoiceForTerminal.xcodeproj \
@@ -673,8 +673,7 @@ jobs:
               --operatorName ""
             xcrun simctl install "$SIM_ID" "$APP"
             xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
-            take "-only-testing:${TESTS}/test1Dictation" \
-              "-only-testing:${TESTS}/test2ConnectionChoiceAndPairing" || FAILED=1
+            take "-only-testing:${TESTS}/test1MainScreen" "-only-testing:${TESTS}/test2Pairing" || FAILED=1
             # A slow Simulator can miss the minute or fail to open the app, so there is a second attempt.
             lock_screen() {
               sudo date "$(date +%m%d)0937$(date +%Y)"

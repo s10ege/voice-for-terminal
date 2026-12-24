@@ -58,10 +58,22 @@ final class PinnedSessionDelegate: NSObject, URLSessionDelegate, @unchecked Send
 /// certificate can never ride on an earlier connection, and there is no fallback to system trust or plain HTTP.
 struct PinnedURLSessionTransport: HTTPTransport {
     let expectedFingerprint: String
+    var waitsForLocalNetwork = false
+
+    /// While iOS asks for Local Network, it can refuse the connection that caused the question. Waiting for
+    /// connectivity tries again after the answer; twice the time leaves room to read the question.
+    func configuration(for request: URLRequest) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        if waitsForLocalNetwork {
+            configuration.waitsForConnectivity = true
+            configuration.timeoutIntervalForResource = 2 * request.timeoutInterval
+        }
+        return configuration
+    }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let delegate = PinnedSessionDelegate(expectedFingerprint: expectedFingerprint)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        let session = URLSession(configuration: configuration(for: request), delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let progress = UploadProgress()
         do {

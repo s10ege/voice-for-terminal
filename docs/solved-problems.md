@@ -32,6 +32,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#98](https://github.com/s10ege/voice-for-terminal/issues/98). Every paste backend reports only the tool and the reason, and raises `PasteError` with `from None`.
 - Stops it: `_failure_reason` in `laptop/voice_for_terminal/paste.py`; tests `test_failed_paste_command_names_tool_and_reason_but_not_the_transcript`, `test_failed_windows_paste_names_the_reason_but_not_the_transcript`, `test_failed_omarchy_paste_keeps_the_transcript_out_of_the_log`.
 
+## Windows reported keys as sent that never arrived
+- Went wrong: a Dictation into a window run as administrator, or into WSL in the classic console window, could count as pasted although nothing appeared.
+- Cause: `SendInput` can report success for keys that Windows drops, and a console in virtual terminal input mode hands Ctrl+V and Shift+Insert to its program.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124). Before it sends the keys, the Receiver asks Windows whether the window accepts a message from it, and reads the input mode of a classic console.
+- Stops it: `send_chord` in `laptop/voice_for_terminal/win32.py`; tests `test_real_windows_refuses_a_message_to_a_window_with_more_rights` and `test_real_console_of_another_program_tells_who_reads_the_keys`.
+
 ## Automatic GPU mode failed when the GPU ran out of memory
 - Went wrong: a Dictation failed with 503 on a computer whose GPU was too small for the model.
 - Cause: automatic mode picked the GPU and never retried elsewhere.
@@ -89,6 +95,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - What it does now: the Receiver handles at most `MAX_CONNECTIONS` connections at once, `MAX_CONNECTIONS_PER_ADDRESS` of them from one address other than this computer's own (where Tailscale connects from), and closes extra ones, closes a connection `CONNECTION_TIMEOUT` after it opened unless a Clip was accepted on it (the time starts again with the Transcript), closes any connection that has not finished the secure handshake and request headers within `REQUEST_HEADER_TIMEOUT`, gives refused or non-POST bodies a fixed `LAN_IDLE_TIMEOUT` deadline, and resets that timer on progress only for accepted Clips.
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80), [#105](https://github.com/s10ege/voice-for-terminal/issues/105).
 - Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`, `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released`, `test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released`, `test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline`, `test_one_address_leaves_connections_for_others`).
+
+## A client that reads nothing is no clock for when the Receiver closes
+- What it does now: the test for unread replies times the close in the Receiver, and expects the client to see the end only once it reads.
+- Why this way: when a client that reads nothing hears of a close is up to its system.
+- Stops it: `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released` in `laptop/tests/test_lan_server.py`.
 
 ## Size of the Receiver's log
 - What it does now: each request is one short log line with its status, method and the start of its path, messages from Tornado are plain ASCII, are cut at 200 characters and leave out header values and queries, and on Windows and macOS the log file starts over at `MAX_LOG_BYTES` while the Receiver runs, with one older part beside it.
@@ -148,15 +159,33 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `begin_update`, `undo_update`, `finish_update` and `ensure_receiver_packages` in `install.sh`; tests `test_macos_pending_update_recovers_before_installation` and the Linux and macOS environment repair tests.
 
-## Receiver health checks use the local connection
-- What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, so it connects directly to the Receiver even when proxy variables are set.
+## The installer does not wait without an end at Tailscale
+- What it does now: `install.sh` stops `tailscale serve`, and any program it started, after `TAILSCALE_SERVE_TIMEOUT` seconds and goes on to the Pairing QR code for the Wi-Fi.
+- Why this way: `tailscale serve` can wait for the user to enable Serve in a browser, and macOS has no `timeout` command, so the Receiver's Python limits it.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `start_tailscale_serve` in `install.sh`; test `test_install_goes_on_without_tailscale_when_nobody_enables_serve`.
+
+## Requests to the Receiver on this computer connect directly
+- What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, `install.ps1` passes `-NoProxy` where PowerShell has it, and `client.py`, which the demo uses, has an empty `ProxyHandler`, so all connect directly even when proxy variables are set.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
-- Stops it: `receiver_answers` in `install.sh`; test `test_real_curl_against_local_health_endpoint`, which also runs with a proxy set.
+- Stops it: `receiver_answers` in `install.sh`, `Test-Health` in `install.ps1` and `_open_directly` in `laptop/voice_for_terminal/client.py`; tests `test_real_curl_against_local_health_endpoint`, `test_requests_to_the_receiver_connect_directly_when_a_proxy_is_set` and `test_the_health_check_connects_directly_when_a_proxy_is_set`.
 
 ## The Linux and macOS installer works the same from any folder
 - What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths in the variables it knows (its own, and the usual ones of `uv`, `pip` and certificates) still count from the caller's folder, including each entry of package and certificate path lists.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `work_from_home_folder` in `install.sh`; tests `test_install_and_uninstall_work_the_same_from_any_folder`, `test_install_works_the_same_from_any_folder`, `test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in` and `test_relative_path_lists_keep_the_callers_folders`.
+
+## macOS can refuse the announcement on the local network
+- What it does now: the Receiver sends one empty mDNS packet after it registered its name. When every address refuses it, the log says so and names the setting, instead of "Announced". The installer explains the question on macOS 15 and newer.
+- Why this way: macOS asks for Local Network access for a [LaunchAgent](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and `zeroconf` logs a refused packet but does not raise the error.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_refusal` in `laptop/voice_for_terminal/discovery.py` and `explain_local_network` in `install.sh`; tests `test_the_log_says_when_the_announcement_cannot_be_sent` and `test_macos_15_and_newer_explain_the_local_network_question`.
+
+## An interrupted download of the MLX model is tried again
+- What it does now: the Receiver downloads the model before MLX loads it, and tries again every 10 seconds when the network fails. It does not wait for what waiting cannot change: an unknown model, offline mode, a wrong Hugging Face token, or a cache folder that is full or cannot be written.
+- Why this way: `hf_xet` reports a full disk only in the text of a `RuntimeError`, and `huggingface_hub` before 2.0 returns a half-downloaded model as complete. Python delivers Ctrl+C to the main thread only, so the download runs there.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_download_mlx_model` in `laptop/voice_for_terminal/transcribe.py`; tests `test_an_interrupted_mlx_download_is_tried_again`, `test_a_download_that_cannot_succeed_still_falls_back` and `test_ctrl_c_reaches_the_mlx_model_download`.
 
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
@@ -166,6 +195,41 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: confirmation failures used a Settings-only error while setup displayed connection status.
 - Fix: confirmation failures now set the connection status shared by Settings and setup; only successful health checks enable Done.
 - Stops it: both screens consume the same `ConnectionStatus`; `SetupFlowTests.testOnlyAConnectedStatusMovesTheFlowOn` covers completion gating for failures and both routes.
+
+## The first connection on the Wi-Fi failed while iOS asked for Local Network
+- Went wrong: **Save & Test** could say that the Receiver cannot be reached although the user was about to tap **Allow**.
+- Cause: iOS [can refuse a local connection at once](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) while its question is still open.
+- Fix: [#125](https://github.com/s10ege/voice-for-terminal/issues/125). The connection test uses `waitsForConnectivity` with a time limit. Uploads do not wait, so Tailscale is still tried quickly.
+- Stops it: `waitsForLocalNetwork` in `ios/VoiceForTerminal/Core/CertificatePinning.swift`; test `testOnlyTheConnectionTestWaitsWhileIOSAsksForLocalNetwork`.
+
+## The Dynamic Island never showed a result
+- Went wrong: with another app in front, **No speech detected** and **Sent** were not visible.
+- Cause: iOS [removes an ended Live Activity from the Dynamic Island at once](https://developer.apple.com/design/human-interface-guidelines/live-activities); only the Lock Screen keeps it.
+- Fix: [#125](https://github.com/s10ege/voice-for-terminal/issues/125). The result is an update first, and the activity ends about 4 seconds later while background time is left.
+- Stops it: `resultPause` in `ios/VoiceForTerminal/Core/LiveActivityManager.swift`; test `testAResultStaysInTheDynamicIslandForAFewSecondsWhileThereIsTime`.
+
+## On Linux, wl-copy can succeed although nothing can be pasted
+- What it does now: the Receiver passes `--type text/plain`, and presses no key when the desktop has no primary selection. The Transcript is then on the clipboard and the Dictation counts as not pasted.
+- Why this way: without a type, `wl-copy` guesses one from the first words ("Article", "Pipe to"), and terminals paste only text. Reading the primary selection back works even when programs have no access to it, so the Receiver looks for the device manager they need.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_primary_selection_is_off` in `laptop/voice_for_terminal/paste.py`; tests `test_paste_falls_back_to_wl_copy_both_selections_and_wtype_shift_insert` and `test_without_a_primary_selection_the_text_is_copied_and_no_key_is_pressed`.
+
+## A systemd user service does not know the variables of the shell
+- What it does now: `install.sh` writes `HF_HOME` and `HF_HUB_CACHE` into the unit, and the proxy variables into a drop-in in the runtime folder, which is gone after logout because they can hold a password. It leaves out SOCKS proxies, which the model download cannot use.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `write_service_environment` in `install.sh`; test `test_the_service_gets_the_model_folder_and_until_logout_the_proxy`.
+
+## A network adapter that comes back is a new one
+- What it does now: the Receiver announces itself again when the index of an adapter changed, also with the same address.
+- Why this way: the multicast sockets belong to the adapter that was removed.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `LanAdvertiser.sync` in `laptop/voice_for_terminal/discovery.py`; test `test_the_same_address_on_a_replugged_adapter_is_announced_from_fresh_sockets`.
+
+## Two Receivers could take the same port on Linux
+- What it does now: the Receiver takes its ports before it loads the model, first without `SO_REUSEADDR`, and with it only when that fails, as after a restart.
+- Why this way: Linux lets sockets that were bound with this option share a port until one of them listens, also when the option is cleared after the bind.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `take_port` in `laptop/voice_for_terminal/server.py`; tests `test_a_port_is_held_while_the_model_is_loading` and `test_a_port_with_connections_from_before_a_restart_is_taken_and_held`.
 
 ## The Lock Screen of the Simulator ignores the status bar time
 - Went wrong: the App Store picture of the Lock Screen showed the real time and an iOS notification, although `simctl status_bar override` had set 9:41.

@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterable
 import ipaddress
 import logging
 import socket
+import sys
 import threading
 from typing import Any
 
@@ -29,6 +30,12 @@ ADDRESS_POLL_SECONDS = 30.0
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")  # Tailscale and carrier-grade NAT
 _VIRTUAL_PREFIXES = ("docker", "br-", "veth", "virbr", "tailscale", "tun", "tap", "wg", "zt", "utun")
 
+_NOT_ANNOUNCED = "The announcement cannot be sent on the local network, so phones will not find the Receiver by name"
+_MACOS_HINT = (
+    " In System Settings > Privacy & Security > Local Network, switch on python3 or python3.12, "
+    "then restart the Receiver."
+)
+
 
 def lan_addresses(adapters: Iterable[Any]) -> list[str]:
     """IPv4 addresses of real LAN interfaces: no loopback, link-local, VPN or container ones."""
@@ -44,6 +51,25 @@ def lan_addresses(adapters: Iterable[Any]) -> list[str]:
                 continue
             found.add(str(address))
     return sorted(found)
+
+
+def _send_empty_query(address: str) -> None:
+    """Send an mDNS packet that asks nothing from the interface with this address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
+        sock.sendto(bytes(12), ("224.0.0.251", 5353))
+
+
+def _refusal(addresses: Iterable[str]) -> OSError | None:
+    """Why this computer refuses to send from every address, or None. Zeroconf does not raise that error."""
+    refusal = None
+    for address in addresses:
+        try:
+            _send_empty_query(address)
+            return None
+        except OSError as exc:
+            refusal = exc
+    return refusal
 
 
 class LanAdvertiser:
@@ -66,6 +92,7 @@ class LanAdvertiser:
         self._zeroconf: Any = None
         self._info: ServiceInfo | None = None
         self._announced: list[str] = []
+        self._announced_on: set[int | None] = set()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -81,9 +108,12 @@ class LanAdvertiser:
         )
 
     def sync(self) -> None:
-        """Announce the current LAN addresses; re-announce when they changed."""
-        addresses = lan_addresses(self._adapters())
-        if addresses == self._announced:
+        """Announce the current LAN addresses; re-announce when they or their adapters changed."""
+        adapters = list(self._adapters())
+        addresses = lan_addresses(adapters)
+        # An adapter that was unplugged and came back has a new index, and the open sockets do not reach it.
+        indexes = {adapter.index for adapter in adapters if lan_addresses([adapter])}
+        if addresses == self._announced and indexes == self._announced_on:
             return
         self._withdraw()
         if addresses:
@@ -95,15 +125,18 @@ class LanAdvertiser:
                 zeroconf.close()
                 raise
             self._zeroconf, self._info = zeroconf, info
-            logger.info(
-                "Announced %s on the local network (%s, port %d)",
-                self._identity.hostname,
-                ", ".join(addresses),
-                self._port,
-            )
+            if refusal := _refusal(addresses):
+                logger.error("%s: %s.%s", _NOT_ANNOUNCED, refusal, _MACOS_HINT if sys.platform == "darwin" else "")
+            else:
+                logger.info(
+                    "Announced %s on the local network (%s, port %d)",
+                    self._identity.hostname,
+                    ", ".join(addresses),
+                    self._port,
+                )
         else:
             logger.warning("No local network address found; not announcing the receiver")
-        self._announced = addresses
+        self._announced, self._announced_on = addresses, indexes
 
     def _withdraw(self) -> None:
         """Say goodbye and close the sockets, which zeroconf binds to the interfaces of the moment."""

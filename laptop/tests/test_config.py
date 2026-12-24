@@ -92,6 +92,21 @@ def test_invalid_toml_raises(tmp_path: Path) -> None:
         load_config(config_path=bad)
 
 
+def test_a_byte_order_mark_from_a_windows_editor_is_ignored(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('token = "example"\ninitial_prompt = "Türkçe"\n', encoding="utf-8-sig")
+    cfg = load_config(cfg_file)
+    assert (cfg.token, cfg.initial_prompt) == ("example", "Türkçe")
+
+
+@pytest.mark.parametrize("encoding", ["cp1254", "utf-16"])
+def test_another_encoding_is_named_as_the_problem(tmp_path: Path, encoding: str) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text('token = "example"\ninitial_prompt = "Türkçe"\n', encoding=encoding)
+    with pytest.raises(ConfigError, match="Failed to read config file .*Save it as UTF-8"):
+        load_config(cfg_file)
+
+
 def test_validate_for_server_requires_token_and_valid_port() -> None:
     with pytest.raises(ConfigError, match="Bearer token"):
         Config(token="").validate_for_server()

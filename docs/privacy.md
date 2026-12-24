@@ -7,25 +7,25 @@ If you install a test version through Apple's TestFlight, Apple itself collects 
 ## Audio Recordings
 
 - **Offline Mic Test:** Recordings made with the in-app Offline Mic Test stay strictly on your iPhone in temporary app storage and are deleted when discarded, when replaced by a new test clip, or, if iOS closes /voice for terminal while a clip is kept, the next time you open /voice for terminal. Nothing leaves your device.
-- **Dictation to Your Receiver:** When you scan or enter your own Receiver URL and bearer token, /voice for terminal sends your `.m4a` Clip directly over HTTPS to the Receiver you configured (your own computer, on the **Same Wi-Fi** or, if you set it up, from **Anywhere (needs Tailscale)**). The app does not send your Clips or Transcripts to the developer; TestFlight feedback is described above.
-- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, or your computer could not paste the text or heard no words, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that.
+- **Dictation to Your Receiver:** When you scan or enter your own Receiver URL and bearer token, /voice for terminal sends your `.m4a` Clip directly over HTTPS to the Receiver you configured (your own computer, on the **Same Wi-Fi** or, if you set it up, from **Anywhere (needs Tailscale)**). The app does not send your Clips or Transcripts to the developer; TestFlight feedback is described above. Before each upload, the app sends the Receiver a new random value, without your token, and the Receiver answers with a code that needs your token. Once your Receiver has given the right answer, the app sends neither the token nor a Clip without it, until you pair again.
+- **Temporary Retention on Failure:** Successful uploads delete the local `.m4a` recording immediately. If an upload fails, or your computer could not paste the text or heard no words, the recording stays in local app storage as an unsent recording. Every unsent recording is kept for up to 1 hour, across a restart of /voice for terminal, and then deleted the next time /voice for terminal runs; you can tap **Send Again** or **Discard Clip** on any of them before that. The app marks unsent recordings to be left out of iCloud and computer backups of your iPhone.
 
 ## Local Data Stored on Your Device
 
-- **Receiver Address, Language Choice, and Unsent Recording Details:** Stored locally on your iPhone in `UserDefaults`. The receiver address is your laptop's local name and port, its certificate fingerprint, and the optional Tailscale URL. Unsent recording details are, for each recording not sent yet, including one being uploaded, its file name, the language chosen when it was recorded, and when it was saved.
+- **Receiver Address, Receiver Check, Language Choice, and Unsent Recording Details:** Stored locally on your iPhone in `UserDefaults`. The receiver address is your laptop's local name and port, its certificate fingerprint, and the optional Tailscale URL. The Receiver check is one yes or no: whether the Receiver you paired has shown that it is the paired one. Unsent recording details are, for each recording not sent yet, including one being uploaded, its file name, the language chosen when it was recorded, when it was saved, and why it was not sent, never the Transcript.
 - **Bearer Token:** Stored locally in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlock`) so Lock Screen dictation can authenticate while the device is locked.
 
 ## Data Stored on Your Computer
 
 The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk.
 
-It keeps the last Transcripts, at most 1,000 completed Clips, in memory for about an hour after their last request finishes, so that **Send Again** does not paste the same text twice. A Transcript stays in memory while any request is still using it. It never writes them to disk, and they are gone when the Receiver stops or restarts. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
+It keeps the last Transcripts, at most 1,000 completed Clips, in memory for about an hour after their last request finishes, so that **Send Again** does not paste the same text twice. A Transcript stays in memory while any request is still using it. The Receiver never writes them to disk, and they are gone when it stops or restarts. On Linux, `wl-copy`, which puts the Transcript on the clipboard, uses a temporary file for it in `/tmp` that only your account can read, and deletes that file at once, or in old versions such as 2.0.0 when something else is copied. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
 
 | What | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Pairing settings: config, bearer token, certificate; also your global word list | `%USERPROFILE%\.config\voice-for-terminal` | `~/.config/voice-for-terminal` | `~/.config/voice-for-terminal` |
 | The program | `%LOCALAPPDATA%\voice-for-terminal\app` | `~/.local/share/voice-for-terminal` | `~/.local/share/voice-for-terminal` |
-| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` | `~/Library/Caches/voice-for-terminal` | the shared Hugging Face cache, normally `~/.cache/huggingface` |
+| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` | `~/Library/Caches/voice-for-terminal` | the shared Hugging Face cache, normally `~/.cache/huggingface`, or your own `HF_HOME` folder |
 | Log | `%LOCALAPPDATA%\voice-for-terminal\logs` | `~/Library/Logs/voice-for-terminal` | the systemd user journal |
 
 - **Clipboard:** each Transcript replaces what was on your computer's clipboard and stays there until you copy something else. If you use a clipboard history or clipboard sync, that program can keep or send it.
@@ -61,6 +61,7 @@ On your computer:
 - **macOS, incoming connections:** needed so your iPhone can reach the Receiver.
 - **Windows, one administrator approval (optional):** adds two firewall rules for the Receiver's own program, only on Private networks and only for devices on your local network. The Receiver itself runs without administrator rights.
 - **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges.
+- **macOS 15 and newer, Local Network:** needed so the Receiver can announce itself and your iPhone can find it. macOS asks once and names `python3` or `python3.12`.
 - **Linux and macOS, `sudo` for Tailscale (optional):** if Tailscale is signed in but needs operator permission to serve the Receiver, the installer asks first, and Enter means no. Only after a yes does it run `sudo tailscale set --operator` for your account; `sudo` may ask for your password. Your account may from then on manage Tailscale on this computer without `sudo`. Uninstalling does not change this; to take it back, run `sudo tailscale set --operator=""`.
 
 ## Third-Party Services & Tracking

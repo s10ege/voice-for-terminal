@@ -32,6 +32,7 @@ from test_install_script import (
     _drop_receiver_dependency,
     _keep_receiver_dependency_unavailable,
     _project_folder,
+    _script_that_waits_one_second_for_tailscale,
     _write_exec,
 )
 from voice_for_terminal import tls
@@ -382,6 +383,27 @@ def test_macos_older_than_13_is_refused_with_nothing_installed(tmp_path: Path, v
     assert not h.config_dir.exists()
     assert not h.plist.exists()
     assert not any(c.startswith(("uv", "curl", "launchctl bootstrap")) for c in h.calls())
+
+
+@pytest.mark.parametrize(("version", "asks"), [("14.5", False), ("15.0", True), ("26.1", True)])
+def test_macos_15_and_newer_explain_the_local_network_question(tmp_path: Path, version: str, asks: bool) -> None:
+    h = _mac(tmp_path, macos_version=version)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert ("Privacy & Security > Local Network" in res.stdout) is asks
+
+
+@pytest.mark.parametrize("has_tools", [False, True])
+def test_macos_without_developer_tools_explains_the_window_that_offers_them(tmp_path: Path, has_tools: bool) -> None:
+    h = _mac(tmp_path)
+    _write_exec(h.bin_dir / "xcode-select", f"#!/usr/bin/env bash\nexit {0 if has_tools else 2}\n")
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert ("If macOS offers to install developer tools" in res.stdout) is not has_tools
 
 
 def test_macos_13_is_accepted(tmp_path: Path) -> None:
@@ -832,6 +854,68 @@ def _source_tree(h: MacHarness) -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize("ending", ["KILL", "HUP"])
+@pytest.mark.parametrize("move", [1, 2, 3])
+def test_macos_first_install_that_stopped_while_it_moved_the_source_can_be_run_again(
+    tmp_path: Path, move: int, ending: str
+) -> None:
+    h = _mac(tmp_path)
+    count = h.state_dir / "moves"
+    count.write_text("0", encoding="utf-8")
+    real_mv = shutil.which("mv")
+    h.remove_bin("mv")
+    # The run ends right before the given move of a source entry.
+    stub = _write_exec(
+        h.bin_dir / "mv",
+        f"""#!/usr/bin/env bash
+n=$(( $(cat "{count}") + 1 ))
+echo "$n" > "{count}"
+if [[ "$n" -eq {move} ]]; then
+  kill -{ending} 0
+  sleep 5
+fi
+exec "{real_mv}" "$@"
+""",
+    )
+
+    assert h.run().returncode != 0
+    stub.unlink()
+    (h.bin_dir / "mv").symlink_to(real_mv)
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert (h.install_dir / "VERSION").is_file()
+    assert not (h.install_dir / ".previous-version").exists()
+
+
+def test_macos_first_install_stopped_while_the_source_is_copied_to_another_volume_can_be_run_again(
+    tmp_path: Path,
+) -> None:
+    h = _mac(tmp_path)
+    real_mv = shutil.which("mv")
+    h.remove_bin("mv")
+    # Between two volumes `mv` copies file by file. The run ends before pyproject.toml is there.
+    stub = _write_exec(
+        h.bin_dir / "mv",
+        f"""#!/usr/bin/env bash
+if [[ "$1" == */source/laptop ]]; then
+  mkdir "$2/laptop"
+  touch "$2/laptop/config.example.toml"
+  kill -HUP 0
+  sleep 5
+fi
+exec "{real_mv}" "$@"
+""",
+    )
+
+    assert h.run().returncode != 0
+    stub.unlink()
+    (h.bin_dir / "mv").symlink_to(real_mv)
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+
+
 def test_macos_failed_first_install_does_not_mention_an_old_version(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     h.package_step.write_text("fail", encoding="utf-8")
@@ -860,6 +944,21 @@ def test_macos_virtualenv_whose_python_is_gone_is_replaced_or_put_back(tmp_path:
     assert (res.returncode == 0) is (ending is None), res.stderr
     assert (venv / "old-environment").exists() is (ending is not None)
     assert not (h.install_dir / ".previous-version").exists()
+
+
+def test_macos_install_goes_on_without_tailscale_when_nobody_enables_serve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = _mac(tmp_path)
+    h.set_tailscale(serve_mode="enable-link-wait")
+    monkeypatch.setitem(globals(), "INSTALL_SCRIPT", _script_that_waits_one_second_for_tailscale(tmp_path))
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "Tailscale was still waiting" in res.stderr
+    assert "Pasting needs Accessibility" in res.stdout
+    assert "Receiver on this Wi-Fi:" in res.stdout
 
 
 def test_tailscale_not_signed_in_leaves_pairing_on_wifi_only(tmp_path: Path) -> None:

@@ -17,13 +17,19 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 ### Connection test fails (`Test Connection`)
 - Check that the Receiver runs on your computer: [Is the Receiver running?](#is-the-receiver-running)
 - **Same Wi-Fi** (default, nothing extra to install): confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often block device-to-device traffic, and a sleeping laptop does not answer.
-- Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
+- Open iOS **Settings -> Apps -> /voice** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
+- On a Mac with macOS 15 or newer, open **System Settings > Privacy & Security > Local Network** and make sure `python3` or `python3.12` is on. This is the Receiver, and without it your iPhone cannot find the Mac on the Wi-Fi. If you had to switch it on, restart the Receiver.
 - If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
 - **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
 - Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
+
+### "This is not your paired Receiver"
+- Your Receiver has shown before that it is the paired one, and this time that answer was missing or wrong. The app sent neither your bearer token nor the recording; it is under **Unsent Clips**.
+- Start the Receiver on your computer ([Is the Receiver running?](#is-the-receiver-running)), then tap **Send Again**. Over Tailscale, you also see this message while the Receiver is stopped.
+- If it runs, scan its Pairing QR code again. This is needed after the bearer token changed, or when you went back to an older version of the Receiver.
 
 ### The app still uses the previous computer
 - Changing the URL alone keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Wi-Fi address. Scan the new Receiver's pairing code to use **Same Wi-Fi** again.
@@ -36,7 +42,7 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 - Under **Device Permissions**, tap **Allow** for the microphone. If you denied access earlier, tap **Open Settings** and turn on **Microphone**. If a call or another app is using it, try again afterwards.
 - Open /voice for terminal once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.
-- See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Action Button (iPhone 15 Pro and newer), round Lock Screen widget, or Control Center control. The round widget works after Face ID or your passcode.
+- See **Setup Guide** inside the app (or [ios/README.md](../ios/README.md)) for adding the Lock Screen control, Action Button (iPhone 15 Pro and newer), round Lock Screen widget, or Control Center control. The round widget needs Face ID or your passcode first. If iOS does not allow its start, open the app and start there.
 
 ### Dictation stopped or a second press did nothing
 - **No speech detected** appears on the Lock Screen and under **Last Dictation** after eight seconds without speech. The app discards the Clip.
@@ -47,7 +53,7 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 - **Still sending the last Clip** also applies during **Send Again**. Wait for it to finish, then press again. No new Dictation is queued.
 
 ### Upload failed or timed out
-- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes, or until the last Unsent Clip is sent or discarded. iOS controls whether the alert lights the screen or makes a sound. Check **Last Dictation** for the reason and **Unsent Clips** for **Send Again**.
+- The app requests a Live Activity alert with sound and keeps the failure on the Lock Screen for up to 15 minutes, or until the last Unsent Clip is sent or discarded. iOS controls whether the alert lights the screen or makes a sound. Check **Last Dictation** for the reason (after iOS closed the app, it is next to the recording) and **Unsent Clips** for **Send Again**.
 - **"Not sent"** means that the Receiver did not take the recording. If the message says **Pair again in the app**, scan a new pairing code from your computer first, then tap **Send Again**. If it says **The Clip is too large**, make a shorter Dictation.
 - **"No Transcript made"** means that the Receiver got the recording but could not turn it into text. Tap **Send Again**.
 - **"No answer in time"** means that the whole recording was sent but the answer did not come in time, or iOS cancelled the upload before reporting how much was sent. This happens with a long recording, a slow computer or a locked iPhone, where iOS stops the app after about 30 seconds. The text may already be on your computer. If it is not, tap **Send Again**: if the Receiver has the finished text, it pastes it at once, into the window that is in front at that moment.
@@ -94,6 +100,7 @@ The app says "Not pasted", shows the text and keeps the recording under **Unsent
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
+- **Windows, classic console window:** WSL and some other programs read the paste keys themselves. Right-click in the window to paste, or use Windows Terminal.
 - **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux).
 
 ### A Dictation is slow, or the GPU is not used
@@ -104,7 +111,7 @@ The log line `Speech engine:` names the engine, model and device chosen at the s
 
 ### The Start-Dictation shortcut does nothing
 
-- Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime).
+- Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime). On Windows, restart the Receiver afterwards.
 - On Linux the shortcut is a keybind in your desktop's own settings. On Omarchy and Hyprland, run the install command again and answer `y` when it offers to add the keybind. If you chose Skip before, first delete the `start_dictation_shortcut` line in `config.toml`. On other desktops, or when Hyprland uses `hyprland.lua`, bind the keys to the command the installer prints.
 - On Windows and macOS another program may already use the same keys. The log then says that the shortcut is not active. Choose another one in `start_dictation_shortcut` and restart the Receiver.
 

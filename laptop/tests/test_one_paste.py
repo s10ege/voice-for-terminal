@@ -378,13 +378,13 @@ def test_a_phone_leaving_during_clipboard_preparation_gets_no_keystroke(
         return f"/fake/{name}"
 
     def run(cmd: list[str], **kwargs: object) -> None:
-        if cmd[0].endswith("pbcopy") or cmd == ["/fake/wl-copy", "--primary"]:
+        if cmd[0].endswith("pbcopy") or cmd[:2] == ["/fake/wl-copy", "--primary"]:
             pause()
         if "input" in kwargs:
             clipboard[:] = [kwargs["input"].decode("utf-8")]
         elif cmd[0].endswith(OMARCHY_PASTE_CMD):
             injected.append(cmd[-1])
-        else:
+        elif cmd[0] != "/fake/wl-paste":
             injected.append(clipboard[-1])
 
     desktop, keyboard = Mock(), Mock()

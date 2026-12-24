@@ -131,7 +131,10 @@ def load_config(config_path: str | Path | None = None) -> Config:
     raw: dict[str, object] = {}
     if path.exists():
         try:
-            raw = tomllib.loads(path.read_text(encoding="utf-8"))
+            # Some Windows editors put a byte order mark first, which TOML does not allow.
+            raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        except UnicodeDecodeError as exc:
+            raise ConfigError(f"Failed to read config file {path}: it is not UTF-8 text. Save it as UTF-8.") from exc
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Failed to read config file {path}: {exc}") from exc
     elif explicit:
