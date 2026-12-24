@@ -32,13 +32,14 @@ enum DictationLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// A recording kept because it was not sent yet: its file name, the language chosen when it was
-/// recorded, and when it was saved (an Unsent Clip is deleted one hour after that).
+/// recorded, when it was saved (an Unsent Clip is deleted one hour after that), and why the last try failed.
 struct UnsentClip: Codable, Equatable, Identifiable, Sendable {
     static let lifetime: TimeInterval = 60 * 60
 
     let fileName: String
     let language: DictationLanguage
     let savedAt: Date
+    var failure: String?
 
     var id: String { fileName }
 
@@ -264,5 +265,31 @@ final class SettingsStore: @unchecked Sendable {
             return nil
         }
         return url
+    }
+}
+
+/// The Bearer token field: what is typed replaces the saved token only after a tap on Save Token.
+struct TokenDraft {
+    var text: String
+    private(set) var savedToken: String
+
+    init(savedToken: String = "") {
+        text = savedToken
+        self.savedToken = savedToken
+    }
+
+    var isUnsaved: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) != savedToken
+    }
+
+    mutating func undo() {
+        text = savedToken
+    }
+
+    /// Returns true when the saved token changed and the same-Wi-Fi receiver was removed with it.
+    mutating func save(to store: SettingsStore) throws -> Bool {
+        let removedWiFiReceiver = try store.saveManualToken(text)
+        self = TokenDraft(savedToken: store.loadToken())
+        return removedWiFiReceiver
     }
 }

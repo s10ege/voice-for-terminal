@@ -102,7 +102,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `_LogHandler`, `_log_request` and `_shorten` in `laptop/voice_for_terminal/server.py`; tests `test_request_log_lines_hold_the_method_status_and_a_short_path`, `test_the_log_stays_small_while_the_receiver_runs`, `test_the_log_stays_small_when_launchd_opened_it`.
 
 ## A Live Activity kept timing a Dictation after the app closed
-- Went wrong: the Lock Screen could keep showing Listening or Sending after the app stopped.
+- Went wrong: the Lock Screen could keep showing Recording or Sending after the app stopped.
 - Cause: neither phase had a stale date and cleanup waited until the next Dictation.
 - Fix: [#109](https://github.com/s10ege/voice-for-terminal/issues/109). Take the list of leftover activities before scheduling cleanup so a Trigger that launches the app cannot lose its new activity. Give each running phase its own deadline.
 - Stops it: `LiveActivityManager.init` captures the list synchronously and `testStaleActivityReplacesOnlyRunningPhasesWithInterrupted` checks deadlines and the state used by both widget views.
@@ -171,3 +171,15 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: confirmation failures used a Settings-only error while setup displayed connection status.
 - Fix: confirmation failures now set the connection status shared by Settings and setup; only successful health checks enable Done.
 - Stops it: both screens consume the same `ConnectionStatus`; `SetupFlowTests.testOnlyAConnectedStatusMovesTheFlowOn` covers completion gating for failures and both routes.
+
+## The first connection on the Wi-Fi failed while iOS asked for Local Network
+- Went wrong: **Save & Test** could say that the Receiver cannot be reached although the user was about to tap **Allow**.
+- Cause: iOS [can refuse a local connection at once](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) while its question is still open.
+- Fix: [#125](https://github.com/s10ege/voice-for-terminal/issues/125). The connection test uses `waitsForConnectivity` with a time limit. Uploads do not wait, so Tailscale is still tried quickly.
+- Stops it: `waitsForLocalNetwork` in `ios/VoiceForTerminal/Core/CertificatePinning.swift`; test `testOnlyTheConnectionTestWaitsWhileIOSAsksForLocalNetwork`.
+
+## The Dynamic Island never showed a result
+- Went wrong: with another app in front, **No speech detected** and **Sent** were not visible.
+- Cause: iOS [removes an ended Live Activity from the Dynamic Island at once](https://developer.apple.com/design/human-interface-guidelines/live-activities); only the Lock Screen keeps it.
+- Fix: [#125](https://github.com/s10ege/voice-for-terminal/issues/125). The result is an update first, and the activity ends about 4 seconds later while background time is left.
+- Stops it: `resultPause` in `ios/VoiceForTerminal/Core/LiveActivityManager.swift`; test `testAResultStaysInTheDynamicIslandForAFewSecondsWhileThereIsTime`.

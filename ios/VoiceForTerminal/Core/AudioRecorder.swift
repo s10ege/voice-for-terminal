@@ -279,7 +279,7 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     }
 
     private func prepareRecordingsDirectory() throws -> URL {
-        let directory = recordingsDirectory
+        var directory = recordingsDirectory
         if !FileManager.default.fileExists(atPath: directory.path) {
             try FileManager.default.createDirectory(
                 at: directory,
@@ -287,6 +287,10 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
                 attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
             )
         }
+        // Set every time: the folder of an earlier version does not have it.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? directory.setResourceValues(values)
         return directory
     }
 }

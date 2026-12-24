@@ -124,8 +124,14 @@ enum DictationClientError: Error, Equatable, LocalizedError {
             if tailscalePaired {
                 return "Can't reach your Receiver on Wi-Fi or over Tailscale. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other, that the computer is awake, and that Tailscale is connected on both."
             }
-            return "Can't reach your Receiver. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other (guest and public networks often block this), that the computer is awake, and that Local Network access is on for /voice for terminal in iOS Settings."
+            return "Can't reach your Receiver. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other (guest and public networks often block this), that the computer is awake, and that Local Network access is on for /voice in iOS Settings."
         }
+    }
+
+    /// The reason kept with an Unsent Clip. Never put a Transcript in it.
+    static func storedReason(for error: Error) -> String {
+        if case DictationClientError.notPasted = error { return "Not pasted." }
+        return error.localizedDescription
     }
 
     /// Never put a Transcript or a system error in a Lock Screen alert.
@@ -163,6 +169,11 @@ enum DictationClientError: Error, Equatable, LocalizedError {
 }
 
 struct DictationClient: Sendable {
+    /// For the connection test in the app, where iOS may first ask for Local Network.
+    static let connectionTest = DictationClient(pinnedTransport: {
+        PinnedURLSessionTransport(expectedFingerprint: $0.fingerprint, waitsForLocalNetwork: true)
+    })
+
     static let maxBodyBytes = 25 * 1024 * 1024
     static let defaultDictateTimeout: TimeInterval = 30
     static let maxDictateTimeout: TimeInterval = 600

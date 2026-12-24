@@ -1106,6 +1106,64 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testTheReasonOfAFailedSendSurvivesARestartWithoutTheTranscript() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }
+        try await fixture.coordinator.startRecording()
+        await fixture.coordinator.stopAndUpload()
+
+        func clipAfterARestart() throws -> UnsentClip {
+            let coordinator = DictationCoordinator(
+                settingsStore: makeSettingsStore(language: .auto),
+                recorder: CoordinatorTestRecorder(fileURL: tempDir.appendingPathComponent("unused.m4a")),
+                liveActivityManager: CoordinatorTestLiveActivityManager()
+            )
+            return try XCTUnwrap(coordinator.unsentClips.first)
+        }
+        XCTAssertEqual(try clipAfterARestart().failure, DictationClientError.noAnswer.localizedDescription)
+
+        fixture.transport.setDefaultHandler { _ in
+            (Data(#"{"text":"secret words","pasted":false}"#.utf8), okResponse)
+        }
+        await fixture.coordinator.retryUnsentClip(try XCTUnwrap(fixture.coordinator.unsentClips.first))
+        XCTAssertEqual(fixture.coordinator.unsentClips.first?.failure, "Not pasted.")
+        XCTAssertEqual(try clipAfterARestart().failure, "Not pasted.")
+    }
+
+    @MainActor
+    func testSendAgainForgetsTheReasonOfTheLastTryAndKeepsTheClipListed() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        fixture.transport.setDefaultHandler { _ in throw URLError(.cannotConnectToHost) }
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        let clip = try XCTUnwrap(coordinator.unsentClips.first)
+        XCTAssertNotNil(clip.failure)
+
+        let gate = UploadGate()
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            throw DictationClientError.noAnswer
+        }
+        let retry = Task { @MainActor in await coordinator.retryUnsentClip(clip) }
+        await waitUntil { coordinator.isUploading }
+        coordinator.pruneUnsentClips()
+        XCTAssertEqual(coordinator.unsentClips.map(\.id), [clip.id])
+        // What a new start of the app finds when iOS closes it now.
+        let stored = makeSettingsStore(language: .auto).unsentClips
+        XCTAssertEqual(stored.map(\.id), [clip.id])
+        XCTAssertNil(stored.first?.failure)
+
+        gate.open()
+        await retry.value
+        XCTAssertEqual(
+            coordinator.unsentClips.first?.failure,
+            DictationClientError.noAnswer.localizedDescription
+        )
+    }
+
+    @MainActor
     func testMissingAnswerAlertKeepsThePossiblePasteWarning() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }
@@ -1145,6 +1203,29 @@ final class DictationCoordinatorTests: XCTestCase {
         coordinator.discardUnsentClip(try XCTUnwrap(coordinator.unsentClips.first))
         await waitUntil { fixture.liveActivity.dismissFailedSendsCount == 1 }
         XCTAssertTrue(coordinator.unsentClips.isEmpty)
+    }
+
+    @MainActor
+    func testSendAgainIsOfferedOnlyWhileNothingIsRecordedOrSent() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        XCTAssertTrue(coordinator.canSendAgain)
+
+        try await coordinator.startRecording()
+        XCTAssertFalse(coordinator.canSendAgain)
+
+        let gate = UploadGate()
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            throw URLError(.notConnectedToInternet)
+        }
+        let upload = Task { @MainActor in await coordinator.stopAndUpload() }
+        await waitUntil { coordinator.isUploading }
+        XCTAssertFalse(coordinator.canSendAgain)
+
+        gate.open()
+        await upload.value
+        XCTAssertTrue(coordinator.canSendAgain)
     }
 
     @MainActor
@@ -1577,6 +1658,97 @@ final class DictationCoordinatorTests: XCTestCase {
         let sent = DictationActivityAttributes.ContentState.sent(startedAt: start, preview: "hello")
         XCTAssertEqual(sent.displayed(isStale: true), sent)
         XCTAssertNil(LiveActivityManager.content(for: sent).staleDate)
+        // A new Dictation can start while the result of the last one is still in the Dynamic Island.
+        XCTAssertGreaterThan(listening.relevanceScore, LiveActivityManager.content(for: sent).relevanceScore)
+    }
+
+    @MainActor
+    func testTwoPressesAtOnceStartOneDictationAndTheNextOneSendsIt() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        let gate = UploadGate()
+        fixture.liveActivity.onStartListening = { await gate.wait() }
+        let first = Task { @MainActor in try await coordinator.toggleDictation() }
+        await waitUntil { fixture.liveActivity.startListeningCount == 1 }
+        try await coordinator.toggleDictation()
+        gate.open()
+        try await first.value
+        XCTAssertTrue(coordinator.isRecording)
+        XCTAssertEqual(fixture.liveActivity.startListeningCount, 1)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+
+        try await coordinator.toggleDictation()
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+    }
+
+    func testStopButtonShowsOnlyWhileRecording() {
+        let now = Date()
+        let recording = DictationActivityAttributes.ContentState.listening(startedAt: now)
+        XCTAssertTrue(recording.showsStopButton)
+        XCTAssertFalse(recording.displayed(isStale: true).showsStopButton)
+        for state in [
+            DictationActivityAttributes.ContentState.uploading(startedAt: now),
+            .sent(startedAt: now, preview: "hello"),
+            .failed(startedAt: now, message: "Not sent."),
+            .init(phase: .interrupted, startedAt: now, detail: nil),
+        ] {
+            XCTAssertFalse(state.showsStopButton, state.phase.rawValue)
+        }
+    }
+
+    @MainActor
+    func testStopIntentStopsAndSendsOnceAndNeverStartsADictation() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        let gate = UploadGate()
+        let response = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            return (Data(#"{"text":"hello world"}"#.utf8), response)
+        }
+
+        // Nothing is recording, as after the app was closed.
+        await StopDictationIntent().stop(coordinator)
+        XCTAssertEqual(fixture.recorder.startCount, 0)
+        XCTAssertEqual(fixture.recorder.stopCount, 0)
+        XCTAssertEqual(fixture.liveActivity.startListeningCount, 0)
+
+        try await coordinator.toggleDictation()
+        let taps = (0..<2).map { _ in
+            Task { @MainActor in await StopDictationIntent().stop(coordinator) }
+        }
+        await waitUntil { fixture.transport.requestCount == 1 }
+        XCTAssertTrue(coordinator.isUploading)
+
+        // A tap during sending changes nothing.
+        await StopDictationIntent().stop(coordinator)
+        XCTAssertTrue(coordinator.isUploading)
+        XCTAssertNil(fixture.liveActivity.uploadMessage)
+        XCTAssertNil(coordinator.dictationErrorMessage)
+
+        gate.open()
+        for tap in taps { await tap.value }
+        await StopDictationIntent().stop(coordinator)
+        XCTAssertFalse(coordinator.isRecording)
+        XCTAssertEqual(fixture.recorder.startCount, 1)
+        XCTAssertEqual(fixture.recorder.stopCount, 1)
+        XCTAssertEqual(fixture.transport.requestCount, 1)
+        XCTAssertEqual(fixture.liveActivity.finishSentCount, 1)
+    }
+
+    @MainActor
+    func testAResultStaysInTheDynamicIslandForAFewSecondsWhileThereIsTime() {
+        func pause(isInBackground: Bool = true, backgroundTime: TimeInterval) -> TimeInterval {
+            LiveActivityManager.resultPause(isInBackground: isInBackground, backgroundTime: backgroundTime)
+        }
+        XCTAssertEqual(pause(backgroundTime: 25), 4)
+        XCTAssertEqual(pause(backgroundTime: .greatestFiniteMagnitude), 4)
+        // The activity has to end before iOS stops the app.
+        XCTAssertEqual(pause(backgroundTime: 7), 2)
+        XCTAssertEqual(pause(backgroundTime: 3), 0)
+        XCTAssertEqual(pause(isInBackground: false, backgroundTime: .greatestFiniteMagnitude), 0)
     }
 
     @MainActor
@@ -1873,6 +2045,26 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
 
         controller.isIdleTimerDisabled = false
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+    }
+
+    @MainActor
+    func testScreenStaysAwakeUntilTheLastOfTwoRecordingsEnds() {
+        let original = UIApplication.shared.isIdleTimerDisabled
+        defer { UIApplication.shared.isIdleTimerDisabled = original }
+
+        let micTest = ApplicationIdleTimerController()
+        let dictation = ApplicationIdleTimerController()
+        micTest.isIdleTimerDisabled = true
+
+        // A Dictation starts during the mic test, which stops right after.
+        let savedByDictation = dictation.isIdleTimerDisabled
+        XCTAssertFalse(savedByDictation)
+        dictation.isIdleTimerDisabled = true
+        micTest.isIdleTimerDisabled = false
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+
+        dictation.isIdleTimerDisabled = savedByDictation
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 

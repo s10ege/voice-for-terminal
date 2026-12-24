@@ -111,6 +111,23 @@ final class AudioRecorderTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testRecordingsAreLeftOutOfBackups() throws {
+        // tempDir already exists, like the folder of an earlier version.
+        for directory in [tempDir!, tempDir.appendingPathComponent("new", isDirectory: true)] {
+            let recorder = AudioRecorder(
+                recordingsDirectory: directory,
+                session: RecordingTestSession(),
+                makeRecorder: { _, _ in RecordingTestCapture() }
+            )
+            _ = try recorder.startRecording { _ in }
+            recorder.cancelRecording()
+            // A new URL, because a URL keeps the values it has read.
+            let stored = URL(fileURLWithPath: directory.path, isDirectory: true)
+            XCTAssertEqual(try stored.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        }
+    }
+
     func testStartFailureMessagesDistinguishBackgroundRefusalFromBusyMicrophone() {
         let busy = "Another app or a call is using the microphone. Try again afterwards."
         let refused = "iOS did not allow the microphone from the Lock Screen. Open the app and start there."

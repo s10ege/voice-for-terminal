@@ -6,7 +6,7 @@ Dictate from a locked iPhone directly into the focused window on your computer, 
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
 **Get the iPhone app:** [join the test on TestFlight](https://testflight.apple.com/join/PXwx12KZ) now, for early testing. The App Store comes next, for the public launch. See [iPhone Setup](#iphone-setup).
 
@@ -24,7 +24,7 @@ _iOS Simulator recording of a Debug build: a UI test sends a bundled sample Clip
 
 One command installs the Receiver on your computer, starts it now and at every login, and shows the Pairing QR code. To pair, connect your iPhone to the same Wi-Fi as the computer, open /voice for terminal, tap **Next: Pair with Your Receiver**, then **Scan Pairing Code**, scan the code and tap **Save & Test**. When iOS asks to find devices on your local network, tap **Allow**. If you skipped the setup flow, **Scan Pairing Code** is on the app's main screen. See [iPhone Setup](#iphone-setup) for the app itself.
 
-For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Action Button and the Lock Screen control need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
+For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Lock Screen control, the Action Button and the round Lock Screen widget need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
 
 | Your computer | Install steps | Speech runs on | First download |
 | --- | --- | --- | --- |
@@ -63,12 +63,12 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 - Background APNs pushes cannot activate a recording `AVAudioSession` (`cannotStartRecording` / `cannotInterruptOthers`).
 - Push notifications never auto-expand into a text input box or trigger Shortcuts automatically.
-- Interactive buttons on Lock Screen Live Activities are disabled until Face ID / passcode unlock.
+- Buttons in Live Activities and Lock Screen widgets [work only after Face ID or the passcode](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities).
 
 /voice for terminal works *within* iOS's documented lock-screen capabilities instead of fighting them:
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
-2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
+2. **One-press flow with silence auto-stop:** Recording stops automatically after ~10 seconds of silence, without a tap (or on a second press or **Stop** in the Live Activity, for which iOS may ask for Face ID or the passcode; up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
 3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the Receiver's global shortcut on macOS and Windows can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local Whisper + automatic paste:** The Receiver makes the Transcript on your computer with Whisper (`large-v3-turbo` on an NVIDIA GPU or on Apple Silicon with macOS 14+, `small` on the processor) and pastes it as UTF-8 text:
    - **Windows:** `Ctrl+V`, or `Shift+Insert` for terminals that need it.
@@ -125,7 +125,7 @@ flowchart LR
 - [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
 - [`install.ps1`](install.ps1) - One-line installer, upgrader and uninstaller (`-Uninstall`, `-Uninstall -Purge`) for the Windows Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, round Lock Screen widget, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - [`docs/`](docs/) - [Support](docs/support.md), [Privacy Policy](docs/privacy.md), [problems already solved](docs/solved-problems.md) and the [Pairing payload examples](docs/pairing-payload-examples.json) that both test suites use.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -664,7 +664,7 @@ Pair your iPhone with `~/.local/share/voice-for-terminal/.venv/bin/voice-for-ter
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Then show the Pairing QR code again (`~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair`), so it includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
+Then show the Pairing QR code again (`~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair`), so it includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, tap **Save Token**, and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 
@@ -757,7 +757,7 @@ A Pairing that includes both tries Same Wi-Fi first and uses Tailscale when it c
 The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required). After install, the app works on its own: it registers `voice-for-terminal://dictate` for notification taps, scans the Receiver's Pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Pairing the iPhone by scanning the Receiver's Pairing QR code (or, for **Anywhere (needs Tailscale)** only, by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually)
-- Setting up a Trigger on the **Action Button**, **Lock Screen**, or **Control Center**
+- Setting up a Trigger on the **Lock Screen** (control or round widget), **Action Button**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so a Dictation can start without unlocking
 - For maintainers: configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
 

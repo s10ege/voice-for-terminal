@@ -170,6 +170,7 @@ struct SetupFlowView: View {
     let pairingStatus: ConnectionStatus
     let pairingError: String?
     let onScan: () -> Void
+    let onTestAgain: () -> Void
     let onSkip: () -> Void
     let onFinish: () -> Void
 
@@ -251,6 +252,11 @@ struct SetupFlowView: View {
             }
 
             ConnectionStatusLabel(status: pairingStatus, identifier: "setupFlowPairingStatus")
+
+            if pairingStatus.isFailed {
+                Button("Test Again", action: onTestAgain)
+                    .accessibilityIdentifier("setupFlowTestAgainButton")
+            }
         } footer: {
             Text("Closed the QR code? Run the install command on your computer again to show it.")
         }

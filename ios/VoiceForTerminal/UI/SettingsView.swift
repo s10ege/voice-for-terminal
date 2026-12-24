@@ -11,9 +11,10 @@ struct SettingsView: View {
     @StateObject private var micTest = OfflineMicTestController()
     @State private var baseURLText: String = ""
     @State private var localReceiverAddress: String?
-    @State private var tokenText: String = ""
+    @State private var tokenDraft = TokenDraft()
     @State private var selectedLanguage: DictationLanguage
     @State private var connectionStatus: ConnectionStatus = .idle
+    @State private var latestConnectionTest = 0
     @State private var saveError: String?
     @State private var removedWiFiReceiver = false
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
@@ -28,18 +29,18 @@ struct SettingsView: View {
         case setupGuide
     }
 
-    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token in Settings."
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice, or enter your Tailscale URL and token in Settings."
     private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token in Settings."
 
     private var isConfigured: Bool {
         (localReceiverAddress != nil || SettingsStore.normalizeBaseURL(baseURLText) != nil)
-            && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !tokenDraft.savedToken.isEmpty
     }
 
     init(
         coordinator: DictationCoordinator,
         settingsStore: SettingsStore = .shared,
-        client: DictationClient = DictationClient()
+        client: DictationClient = .connectionTest
     ) {
         self.coordinator = coordinator
         self.settingsStore = settingsStore
@@ -82,9 +83,18 @@ struct SettingsView: View {
                             pairingError = nil
                         }
 
-                    SecureField("Bearer token", text: Binding(get: { tokenText }, set: saveManualToken))
+                    SecureField("Bearer token", text: $tokenDraft.text)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+
+                    if tokenDraft.isUnsaved {
+                        Text("The change is used only after you tap Save Token.")
+                            .font(.footnote)
+                        Button("Save Token", action: saveManualToken)
+                            .accessibilityIdentifier("saveTokenButton")
+                        Button("Undo Change") { tokenDraft.undo() }
+                            .accessibilityIdentifier("undoTokenButton")
+                    }
 
                     if removedWiFiReceiver {
                         Text("Same Wi-Fi removed after the token changed - scan the pairing code to restore it.")
@@ -102,7 +112,7 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(connectionStatus == .testing)
+                    .disabled(connectionStatus == .testing || tokenDraft.isUnsaved)
                     .accessibilityIdentifier("testConnectionButton")
 
                     if let saveError {
@@ -159,7 +169,7 @@ struct SettingsView: View {
                     }
 
                     if coordinator.isRecording {
-                        Label("Listening - auto-stops after silence", systemImage: "waveform")
+                        Label("Recording - auto-stops after silence", systemImage: "waveform")
                             .font(.footnote)
                             .foregroundStyle(.red)
                             .accessibilityIdentifier("dictationStatusLabel")
@@ -230,6 +240,12 @@ struct SettingsView: View {
                             Text("Recorded \(clip.savedAt.formatted(date: .omitted, time: .shortened)), \(clip.language.displayName)")
                                 .font(.footnote)
 
+                            if let failure = clip.failure {
+                                Text(failure)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+
                             Button {
                                 Task { await coordinator.retryUnsentClip(clip) }
                             } label: {
@@ -241,7 +257,7 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .disabled(coordinator.isUploading || !settingsStore.isConfigured)
+                            .disabled(!coordinator.canSendAgain || !settingsStore.isConfigured)
 
                             Button("Discard Clip", role: .destructive) {
                                 coordinator.discardUnsentClip(clip)
@@ -290,7 +306,7 @@ struct SettingsView: View {
                                 .accessibilityIdentifier("micTestLevelBar")
 
                             HStack {
-                                Text(micTest.isSpeechLevel ? "Speech detected" : "Listening - auto-stops after silence")
+                                Text(micTest.isSpeechLevel ? "Speech detected" : "Recording - auto-stops after silence")
                                     .font(.caption)
                                     .foregroundStyle(micTest.isSpeechLevel ? .green : .secondary)
                                 Spacer()
@@ -385,6 +401,7 @@ struct SettingsView: View {
                     pairingStatus: connectionStatus,
                     pairingError: pairingError,
                     onScan: { Task { await scanPairingCode() } },
+                    onTestAgain: { Task { await testConnection() } },
                     onSkip: { setupFlowGate.dismiss() },
                     onFinish: { setupFlowGate.dismiss() }
                 )
@@ -393,7 +410,10 @@ struct SettingsView: View {
                 setupFlowGate.evaluateAtLaunch(isConfigured: settingsStore.isConfigured)
                 baseURLText = settingsStore.baseURLString
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
-                tokenText = settingsStore.loadToken()
+                // Coming back from the Setup Guide keeps a token that is typed but not saved.
+                if !tokenDraft.isUnsaved {
+                    tokenDraft = TokenDraft(savedToken: settingsStore.loadToken())
+                }
                 selectedLanguage = settingsStore.language
                 coordinator.pruneUnsentClips()
                 refreshPermissionState()
@@ -549,11 +569,10 @@ struct SettingsView: View {
         }
     }
 
-    private func saveManualToken(_ value: String) {
-        tokenText = value
+    private func saveManualToken() {
         pairingError = nil
         do {
-            if try settingsStore.saveManualToken(value) {
+            if try tokenDraft.save(to: settingsStore) {
                 localReceiverAddress = nil
                 removedWiFiReceiver = true
                 connectionStatus = .idle
@@ -570,7 +589,7 @@ struct SettingsView: View {
             removedWiFiReceiver = false
             baseURLText = request.tailscaleURL?.absoluteString ?? ""
             localReceiverAddress = request.local?.displayAddress
-            tokenText = settingsStore.loadToken()
+            tokenDraft = TokenDraft(savedToken: settingsStore.loadToken())
             saveError = nil
             await testConnection()
         } catch {
@@ -591,12 +610,15 @@ struct SettingsView: View {
             return
         }
         connectionStatus = .testing
+        // The same code can be scanned again during a test. Only the newest test shows its result.
+        latestConnectionTest += 1
+        let test = latestConnectionTest
         do {
             let path = try await client.checkHealth(endpoints: endpoints, token: settingsStore.pairedToken)
-            guard endpoints == settingsStore.receiverEndpoints else { return }
+            guard test == latestConnectionTest, endpoints == settingsStore.receiverEndpoints else { return }
             connectionStatus = .connected(path)
         } catch {
-            guard endpoints == settingsStore.receiverEndpoints else { return }
+            guard test == latestConnectionTest, endpoints == settingsStore.receiverEndpoints else { return }
             connectionStatus = .failed(error.localizedDescription)
         }
     }

@@ -111,7 +111,11 @@ final class OfflineMicTestController: ObservableObject {
         .appendingPathComponent("VoiceForTerminalMicTest", isDirectory: true)
     nonisolated static let microphonePermissionDeniedMessage = "Microphone permission is required. Enable it in iOS Settings."
 
-    @Published private(set) var isRecording: Bool = false
+    @Published private(set) var isRecording: Bool = false {
+        didSet {
+            idleTimerController.isIdleTimerDisabled = isRecording
+        }
+    }
     @Published private(set) var isPlaying: Bool = false
     @Published private(set) var normalizedLevel: Double = 0
     @Published private(set) var powerDB: Float = -160
@@ -131,6 +135,7 @@ final class OfflineMicTestController: ObservableObject {
     private let requestPermission: @MainActor () async -> Bool
     private let fileManager: FileManager
     private let clipsDirectory: URL
+    private let idleTimerController: IdleTimerControlling
     private var isStarting = false
     nonisolated(unsafe) private var interruptionObserver: NSObjectProtocol?
 
@@ -141,7 +146,8 @@ final class OfflineMicTestController: ObservableObject {
         requestPermission: (@MainActor () async -> Bool)? = nil,
         fileManager: FileManager = .default,
         clipsDirectory: URL = OfflineMicTestController.clipsDirectory,
-        observeAudioInterruptions: Bool = true
+        observeAudioInterruptions: Bool = true,
+        idleTimerController: IdleTimerControlling? = nil
     ) {
         self.silenceThresholdDB = silenceThresholdDB
         self.recorder = recorder ?? AudioRecorder(
@@ -153,6 +159,7 @@ final class OfflineMicTestController: ObservableObject {
         self.requestPermission = requestPermission ?? Self.defaultRequestPermission
         self.fileManager = fileManager
         self.clipsDirectory = clipsDirectory
+        self.idleTimerController = idleTimerController ?? ApplicationIdleTimerController()
         removeClips()
 
         if observeAudioInterruptions {
@@ -315,6 +322,7 @@ final class OfflineMicTestController: ObservableObject {
             isRecording = false
             normalizedLevel = 0
             powerDB = -160
+            statusMessage = "Mic test stopped. The recording was deleted."
         }
         stopPlayback(deactivateAudioSession: deactivateAudioSession)
     }
