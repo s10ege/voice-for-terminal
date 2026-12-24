@@ -98,4 +98,89 @@ final class DoubleTapProbeUITests: XCTestCase {
         print("CONTROL noticed \(isNoticed)")
         XCTAssertTrue(isNoticed, "The tap that opens the app was not noticed")
     }
+
+    /// Several taps at exact times, which XCTest has no public call for. False when this Xcode does not know it.
+    private func touch(_ point: CGPoint, at offsets: [TimeInterval]) -> Bool {
+        guard let pathClass = NSClassFromString("XCPointerEventPath"),
+              let recordClass = NSClassFromString("XCSynthesizedEventRecord"),
+              let record = (recordClass.alloc() as! NSObject)
+                  .perform(NSSelectorFromString("initWithName:"), with: "Taps")?.takeUnretainedValue() as? NSObject
+        else { return false }
+        typealias Start = @convention(c) (NSObject, Selector, CGPoint, TimeInterval) -> NSObject
+        typealias Lift = @convention(c) (NSObject, Selector, TimeInterval) -> Void
+        typealias Send = @convention(c) (NSObject, Selector, UnsafeMutableRawPointer?) -> Bool
+        let start = NSSelectorFromString("initForTouchAtPoint:offset:")
+        let lift = NSSelectorFromString("liftUpAtOffset:")
+        let send = NSSelectorFromString("synthesizeWithError:")
+        guard record.responds(to: send) else { return false }
+        for offset in offsets {
+            let new = pathClass.alloc() as! NSObject
+            guard new.responds(to: start), new.responds(to: lift) else { return false }
+            let path = unsafeBitCast(new.method(for: start), to: Start.self)(new, start, point, offset)
+            unsafeBitCast(path.method(for: lift), to: Lift.self)(path, lift, offset + 0.05)
+            record.perform(NSSelectorFromString("addPointerEventPath:"), with: path)
+        }
+        return unsafeBitCast(record.method(for: send), to: Send.self)(record, send, nil)
+    }
+
+    private func posts() -> Int {
+        guard let path = env["VOICE_FOR_TERMINAL_SERVER_LOG"],
+              let log = try? String(contentsOfFile: path, encoding: .utf8) else { return -1 }
+        return log.components(separatedBy: "POST /dictate").count - 1
+    }
+
+    /// 35 taps in 3.5 seconds, then up to 120 seconds for the text to arrive, and 10 more for a second one.
+    @MainActor
+    func testBurst() throws {
+        continueAfterFailure = true
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date(timeIntervalSince1970: Double(env["VOICE_FOR_TERMINAL_DEADLINE"] ?? "") ?? 0)
+        var round = 0
+        var counts = (rounds: 0, once: 0, never: 0, more: 0, opened: 0)
+        while Date() < deadline {
+            round += 1
+            let app = try startRecording(baseURL: env["VOICE_FOR_TERMINAL_BASE_URL"])
+            for _ in 0..<3 {
+                XCUIDevice.shared.press(.home)
+                if app.wait(for: .runningBackground, timeout: 10) { break }
+            }
+            pullDown(springboard)
+            let stop = springboard.buttons["Stop and send"].firstMatch
+            guard stop.waitForExistence(timeout: 20) else { print("BURST \(round) skipped: no banner"); continue }
+            let before = app.state.rawValue
+            let point = CGPoint(x: 21, y: stop.frame.midY)
+            let sentBefore = posts()
+            let began = Date()
+            let isExact = touch(point, at: (0..<35).map { Double($0) * 0.1 })
+            let took = Date().timeIntervalSince(began)
+            let didOpen = app.wait(for: .runningForeground, timeout: 5)
+            if didOpen { picture("burst-\(round)") }
+            app.activate()
+            let status = app.staticTexts["dictationStatusLabel"]
+            let result = app.staticTexts["lastDictationText"]
+            var gone = "never", posted = "never", text = "", swipes = 0
+            var last = Date().addingTimeInterval(120)
+            while Date() < last {
+                let time = String(format: "%.1f s", Date().timeIntervalSince(began))
+                if gone == "never", !status.exists { gone = time }
+                if posted == "never", posts() > sentBefore { posted = time }
+                if text.isEmpty, result.exists { text = "\(time) \(result.label)" }
+                if gone != "never", text.isEmpty, swipes < 3 { app.swipeUp(velocity: .slow); swipes += 1 }
+                if posted != "never", !text.isEmpty { break }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            last = Date().addingTimeInterval(10)
+            while Date() < last { Thread.sleep(forTimeInterval: 1) }
+            let sent = posts() - sentBefore
+            counts.rounds += 1
+            if sent == 1 { counts.once += 1 } else if sent == 0 { counts.never += 1 } else { counts.more += 1 }
+            if didOpen { counts.opened += 1 }
+            let unsent = app.buttons["Send Again"].exists
+            print("BURST \(round) exact \(isExact) taps took \(took) s, state before \(before), opened \(didOpen), status gone \(gone), POST \(posted), sent \(sent), result [\(text)], Send Again \(unsent)")
+            if sent != 1 { picture("burst-\(round)-not-once") }
+        }
+        print("COUNT burst: \(counts)")
+        XCTAssertEqual(counts.once, counts.rounds, "A Dictation was lost or sent twice")
+        XCTAssertEqual(counts.opened, 0)
+    }
 }

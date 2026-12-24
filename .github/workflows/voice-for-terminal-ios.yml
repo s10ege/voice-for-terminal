@@ -111,6 +111,8 @@ jobs:
             REPEAT=""; [ "$2" -gt 1 ] && REPEAT="-test-iterations $2"
             TEST_RUNNER_VOICE_FOR_TERMINAL_BASE_URL="http://localhost:8765" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_TOKEN="$DEMO_TOKEN" \
+            TEST_RUNNER_VOICE_FOR_TERMINAL_SERVER_LOG="$LOG" \
+            TEST_RUNNER_VOICE_FOR_TERMINAL_DEADLINE="${BURST_END:-0}" \
             xcodebuild test-without-building \
               -project ios/VoiceForTerminal.xcodeproj \
               -scheme VoiceForTerminalUITests \
@@ -121,7 +123,7 @@ jobs:
               -resultBundlePath "ios/build/$1.xcresult" \
               CODE_SIGN_STYLE=Manual \
               CODE_SIGN_IDENTITY=- > "${RUNNER_TEMP}/$1.log" 2>&1 || RESULT=1
-            grep -E "^(Home |OBSERVE|CONTROL|PICTURE|Live Activity buttons)|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$1.log" |
+            grep -E "^(Home |OBSERVE|CONTROL|BURST|COUNT|PICTURE|Live Activity buttons)|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$1.log" |
               sed "s/^/[$1] /" || tail -30 "${RUNNER_TEMP}/$1.log"
           }
           DOUBLE=LiveActivityUITests
@@ -131,7 +133,9 @@ jobs:
           NUMBER=0
           if [ "$MODE" = warm ]; then
             start_simulator
-            run control 2 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
+            BURST_END=$(( $(date +%s) + 13 * 60 ))
+            run burst 1 "$PROBE/testBurst"
+            run control 3 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
             while [ "$(date +%s)" -lt $(( DEADLINE - 120 )) ]; do
               NUMBER=$(( NUMBER + 1 ))
               run "double-$NUMBER" 3 "$DOUBLE"
@@ -153,6 +157,7 @@ jobs:
             echo "COUNT $KIND: passed $(cat "${RUNNER_TEMP}/$KIND"*.log | grep -c "Test Case.* passed (") failed $(cat "${RUNNER_TEMP}/$KIND"*.log | grep -c "Test Case.* failed (") skipped $(cat "${RUNNER_TEMP}/$KIND"*.log | grep -c "Test Case.* skipped (")"
           done
           echo "Home button did not work at once: $(cat "${RUNNER_TEMP}"/double*.log "${RUNNER_TEMP}"/single*.log | grep -c "^Home .: app state 4")"
+          grep "POST" "$LOG" | tail -80
           kill "$SERVER"
           exit "$RESULT"
 
