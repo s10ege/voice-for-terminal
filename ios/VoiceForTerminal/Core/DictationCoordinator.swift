@@ -468,6 +468,7 @@ final class DictationCoordinator: ObservableObject {
         let endpoints = settingsStore.receiverEndpoints
         guard !endpoints.isEmpty else {
             lastStatusMessage = DictationClientError.invalidBaseURL.localizedDescription
+            saveFailure(DictationClientError.invalidBaseURL, fileName: fileURL.lastPathComponent)
             pruneUnsentClips()
             if updateLiveActivity {
                 await reportSendFailure(DictationClientError.invalidBaseURL, fileURL: fileURL, startedAt: startedAt)
@@ -511,6 +512,7 @@ final class DictationCoordinator: ObservableObject {
             await liveActivityManager.finishSent(state)
         } catch {
             lastStatusMessage = (cutOff.map { "\($0). " } ?? "") + error.localizedDescription
+            saveFailure(error, fileName: fileURL.lastPathComponent)
             finishUpload()
             await reportSendFailure(error, fileURL: fileURL, startedAt: startedAt)
         }
@@ -551,6 +553,14 @@ final class DictationCoordinator: ObservableObject {
             clips.append(UnsentClip(fileName: fileURL.lastPathComponent, language: language, savedAt: now()))
             settingsStore.unsentClips = clips
         }
+    }
+
+    /// Last Dictation is gone after iOS closed the app, the reason next to the clip is not.
+    private func saveFailure(_ error: Error, fileName: String) {
+        var clips = settingsStore.unsentClips
+        guard let index = clips.firstIndex(where: { $0.fileName == fileName }) else { return }
+        clips[index].failure = DictationClientError.storedReason(for: error)
+        settingsStore.unsentClips = clips
     }
 
     private func removeUnsentClip(_ clip: UnsentClip) {

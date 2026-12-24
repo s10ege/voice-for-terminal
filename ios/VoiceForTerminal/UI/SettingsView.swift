@@ -237,6 +237,12 @@ struct SettingsView: View {
                             Text("Recorded \(clip.savedAt.formatted(date: .omitted, time: .shortened)), \(clip.language.displayName)")
                                 .font(.footnote)
 
+                            if let failure = clip.failure {
+                                Text(failure)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+
                             Button {
                                 Task { await coordinator.retryUnsentClip(clip) }
                             } label: {

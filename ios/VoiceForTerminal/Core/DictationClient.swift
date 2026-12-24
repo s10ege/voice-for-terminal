@@ -115,6 +115,12 @@ enum DictationClientError: Error, Equatable, LocalizedError {
         }
     }
 
+    /// The reason kept with an Unsent Clip. Never put a Transcript in it.
+    static func storedReason(for error: Error) -> String {
+        if case DictationClientError.notPasted = error { return "Not pasted." }
+        return error.localizedDescription
+    }
+
     /// Never put a Transcript or a system error in a Lock Screen alert.
     static func liveActivityMessage(for error: Error, kept: Bool) -> String {
         let retry = kept ? " Open the app to send again." : ""

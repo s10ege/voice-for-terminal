@@ -32,13 +32,14 @@ enum DictationLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// A recording kept because it was not sent yet: its file name, the language chosen when it was
-/// recorded, and when it was saved (an Unsent Clip is deleted one hour after that).
+/// recorded, when it was saved (an Unsent Clip is deleted one hour after that), and why the last try failed.
 struct UnsentClip: Codable, Equatable, Identifiable, Sendable {
     static let lifetime: TimeInterval = 60 * 60
 
     let fileName: String
     let language: DictationLanguage
     let savedAt: Date
+    var failure: String?
 
     var id: String { fileName }
 

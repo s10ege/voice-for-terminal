@@ -1099,6 +1099,32 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testTheReasonOfAFailedSendSurvivesARestartWithoutTheTranscript() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let okResponse = makeHTTPResponse(statusCode: 200)
+        fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }
+        try await fixture.coordinator.startRecording()
+        await fixture.coordinator.stopAndUpload()
+
+        func clipAfterARestart() throws -> UnsentClip {
+            let coordinator = DictationCoordinator(
+                settingsStore: makeSettingsStore(language: .auto),
+                recorder: CoordinatorTestRecorder(fileURL: tempDir.appendingPathComponent("unused.m4a")),
+                liveActivityManager: CoordinatorTestLiveActivityManager()
+            )
+            return try XCTUnwrap(coordinator.unsentClips.first)
+        }
+        XCTAssertEqual(try clipAfterARestart().failure, DictationClientError.noAnswer.localizedDescription)
+
+        fixture.transport.setDefaultHandler { _ in
+            (Data(#"{"text":"secret words","pasted":false}"#.utf8), okResponse)
+        }
+        await fixture.coordinator.retryUnsentClip(try XCTUnwrap(fixture.coordinator.unsentClips.first))
+        XCTAssertEqual(fixture.coordinator.unsentClips.first?.failure, "Not pasted.")
+        XCTAssertEqual(try clipAfterARestart().failure, "Not pasted.")
+    }
+
+    @MainActor
     func testMissingAnswerAlertKeepsThePossiblePasteWarning() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }
