@@ -29,16 +29,18 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(button.isEnabled, "Start Dictation should be enabled with a paired Receiver")
         XCTAssertTrue(notification.waitForNonExistence(timeout: 20), "A notification covers the app")
 
-        // The picture is taken after a Dictation and further down, because iOS leaves the field for the
-        // bearer token empty in screenshots.
-        startDictation(in: app)
-        button.tap()
-        let transcript = app.staticTexts["lastDictationText"]
-        for _ in 0..<4 where !transcript.waitForExistence(timeout: 3) || !transcript.isHittable {
-            app.swipeUp(velocity: .slow)
+        // iOS empties the token field in pictures that a test takes, but not in those of the Simulator itself.
+        // The job waits for the place of that field and then takes this picture.
+        let token = app.secureTextFields.firstMatch
+        XCTAssertTrue(token.waitForExistence(timeout: 30), "The token field did not appear")
+        let place = "\(token.frame.minY / app.frame.height) \(token.frame.maxY / app.frame.height)"
+        Thread.sleep(forTimeInterval: 1.5)
+        try Data(place.utf8).write(to: folder.appendingPathComponent("token-field.txt"))
+        let picture = folder.appendingPathComponent("main-screen.png").path
+        for _ in 0..<120 where !FileManager.default.fileExists(atPath: picture) {
+            Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTAssertTrue(transcript.label.hasPrefix("Sent:"), "Expected the Transcript, got: \(transcript.label)")
-        try save("main-screen")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: picture), "The job did not take the picture")
     }
 
     @MainActor
