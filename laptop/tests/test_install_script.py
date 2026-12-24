@@ -1309,6 +1309,32 @@ def test_tailscale_serve_enable_link_is_shown_while_tailscale_waits(tmp_path: Pa
     assert "Receiver over Tailscale (for use away from this Wi-Fi): https://test-laptop.example.ts.net" in stdout
 
 
+def test_tailscale_keeps_waiting_when_the_terminal_of_a_nohup_install_closes(tmp_path: Path) -> None:
+    h = InstallerHarness(tmp_path)
+    h.set_tailscale(serve_mode="enable-link-wait")
+
+    with subprocess.Popen(
+        ["bash", str(INSTALL_SCRIPT)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=h.env(),
+        start_new_session=True,
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN),  # what nohup does
+    ) as proc:
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            if "Waiting for Serve to be enabled" in line:
+                break
+        os.killpg(proc.pid, signal.SIGHUP)
+        h.serve_enabled_flag.touch()
+        stdout, stderr = proc.communicate(timeout=30)
+
+    assert proc.returncode == 0, stderr
+    assert "Receiver over Tailscale" in stdout
+
+
 def _script_that_waits_one_second_for_tailscale(tmp_path: Path) -> Path:
     text = INSTALL_SCRIPT.read_text(encoding="utf-8")
     return _write_exec(tmp_path / "install.sh", text.replace("TAILSCALE_SERVE_TIMEOUT=120", "TAILSCALE_SERVE_TIMEOUT=1"))

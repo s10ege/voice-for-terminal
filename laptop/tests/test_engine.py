@@ -7,6 +7,7 @@ import gc
 import io
 import logging
 import sys
+import threading
 from types import SimpleNamespace
 import wave
 
@@ -14,7 +15,7 @@ import ctranslate2
 import faster_whisper
 from faster_whisper.tokenizer import Tokenizer
 import huggingface_hub
-from huggingface_hub.errors import HFValidationError, RepositoryNotFoundError
+from huggingface_hub.errors import HFValidationError, HfHubHTTPError, LocalEntryNotFoundError, RepositoryNotFoundError
 import numpy as np
 import pytest
 
@@ -538,8 +539,25 @@ def test_an_interrupted_mlx_download_is_tried_again(
     assert caplog.text.count("could not be downloaded (connection lost)") == 2
 
 
+def test_ctrl_c_reaches_the_mlx_model_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python delivers it to the main thread only, and waits at exit for a download on another one.
+    _install_fake_mlx(monkeypatch, [])
+    threads: list[threading.Thread] = []
+
+    def download(model: str, **kwargs: object) -> str:
+        threads.append(threading.current_thread())
+        return f"/cache/{model}"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    load_transcriber(Config(), APPLE_SILICON)
+
+    assert threads == [threading.current_thread()]
+
+
 def test_an_mlx_model_on_disk_is_used_when_the_download_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe.time, "sleep", lambda seconds: pytest.fail("the download was tried again"))
 
     def download(model: str, *, local_files_only: bool = False) -> str:
         if not local_files_only:
@@ -558,8 +576,14 @@ def test_an_mlx_model_on_disk_is_used_when_the_download_check_fails(monkeypatch:
         ("not a name", HFValidationError()),
         ("medium", ConnectionError("connection lost")),
         ("", OSError(errno.ENOSPC, "No space left on device")),
+        ("", RuntimeError("IO Error: No space left on device (os error 28)")),
+        ("", PermissionError(errno.EACCES, "Permission denied", "/cache")),
+        ("", OSError(errno.EROFS, "Read-only file system", "/cache")),
+        ("", NotADirectoryError(errno.ENOTDIR, "Not a directory", "/cache")),
+        ("", HfHubHTTPError("Invalid credentials", response=SimpleNamespace(status_code=401, headers={}, request=None))),
     ],
-    ids=["missing", "invalid", "faster-whisper-name-offline", "disk-full"],
+    ids=["missing", "invalid", "faster-whisper-name-offline", "disk-full", "disk-full-in-hf-xet", "no-access",
+         "read-only", "not-a-folder", "wrong-hugging-face-token"],
 )
 def test_a_download_that_cannot_succeed_still_falls_back(
     monkeypatch: pytest.MonkeyPatch, model: str, error: Exception
@@ -576,6 +600,20 @@ def test_a_download_that_cannot_succeed_still_falls_back(
     _, choice = load_transcriber(Config(model=model), APPLE_SILICON)
 
     assert (choice.engine, choice.model) == ("faster-whisper", "medium" if model == "medium" else "small")
+
+
+def test_a_missing_mlx_model_in_offline_mode_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe.time, "sleep", lambda seconds: pytest.fail("the download was tried again"))
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_OFFLINE", True)
+
+    def download(model: str, **kwargs: object) -> str:
+        raise LocalEntryNotFoundError("outgoing traffic has been disabled")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
+
+    with pytest.raises(transcribe.TranscriptionError, match="outgoing traffic has been disabled"):
+        load_transcriber(Config(engine="mlx"), APPLE_SILICON)
 
 
 def test_mlx_silent_clip_gives_an_empty_transcript_and_pastes_nothing(

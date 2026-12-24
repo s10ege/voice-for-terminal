@@ -170,6 +170,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `_refusal` in `laptop/voice_for_terminal/discovery.py` and `explain_local_network` in `install.sh`; tests `test_the_log_says_when_the_announcement_cannot_be_sent` and `test_macos_15_and_newer_explain_the_local_network_question`.
 
+## An interrupted download of the MLX model is tried again
+- What it does now: the Receiver downloads the model before MLX loads it, and tries again every 10 seconds when the network fails. It does not wait for what waiting cannot change: an unknown model, offline mode, a wrong Hugging Face token, or a cache folder that is full or cannot be written.
+- Why this way: `hf_xet` reports a full disk only in the text of a `RuntimeError`, and `huggingface_hub` before 2.0 returns a half-downloaded model as complete. Python delivers Ctrl+C to the main thread only, so the download runs there.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_download_mlx_model` in `laptop/voice_for_terminal/transcribe.py`; tests `test_an_interrupted_mlx_download_is_tried_again`, `test_a_download_that_cannot_succeed_still_falls_back` and `test_ctrl_c_reaches_the_mlx_model_download`.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
 

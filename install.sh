@@ -689,7 +689,8 @@ def stop(signum, _frame):
 
 
 for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-    signal.signal(signum, stop)
+    if signal.getsignal(signum) != signal.SIG_IGN:  # nohup ignores SIGHUP.
+        signal.signal(signum, stop)
 try:
     sys.exit(serve.wait(timeout=float(sys.argv[2])))
 except subprocess.TimeoutExpired:
@@ -1066,12 +1067,11 @@ sync_source_archive() {
   [[ -f "$TMP_DIR/source/laptop/pyproject.toml" ]] \
     || die "$archive_url is not a /voice for terminal source archive."
 
-  mkdir -p "$install_dir"
+  # The private Python's folder comes first, because it marks the folder as an install when this run is stopped.
+  mkdir -p "$install_dir/runtime"
   mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
   move_source "$install_dir" "$install_dir/.previous-version/source"
   touch "$install_dir/.previous-version/source-is-out"
-  # First, because it marks the folder as an install when this run is stopped.
-  mv "$TMP_DIR/source/laptop" "$install_dir/"
   move_source "$TMP_DIR/source" "$install_dir"
 }
 

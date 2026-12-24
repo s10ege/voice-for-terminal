@@ -888,6 +888,34 @@ exec "{real_mv}" "$@"
     assert not (h.install_dir / ".previous-version").exists()
 
 
+def test_macos_first_install_stopped_while_the_source_is_copied_to_another_volume_can_be_run_again(
+    tmp_path: Path,
+) -> None:
+    h = _mac(tmp_path)
+    real_mv = shutil.which("mv")
+    h.remove_bin("mv")
+    # Between two volumes `mv` copies file by file. The run ends before pyproject.toml is there.
+    stub = _write_exec(
+        h.bin_dir / "mv",
+        f"""#!/usr/bin/env bash
+if [[ "$1" == */source/laptop ]]; then
+  mkdir "$2/laptop"
+  touch "$2/laptop/config.example.toml"
+  kill -HUP 0
+  sleep 5
+fi
+exec "{real_mv}" "$@"
+""",
+    )
+
+    assert h.run().returncode != 0
+    stub.unlink()
+    (h.bin_dir / "mv").symlink_to(real_mv)
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+
+
 def test_macos_failed_first_install_does_not_mention_an_old_version(tmp_path: Path) -> None:
     h = _mac(tmp_path)
     h.package_step.write_text("fail", encoding="utf-8")
