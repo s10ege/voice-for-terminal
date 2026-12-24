@@ -495,7 +495,7 @@ print(json.dumps({
         }
         Write-Info "Start-Dictation shortcut: $chosen (saved in $ConfigFile)."
         if (-not $NtfyTopicUrl) {
-            Write-Warn "The shortcut does nothing until ntfy_topic_url is set to your ntfy topic URL in $ConfigFile."
+            Write-Warn "The shortcut does nothing until you set ntfy_topic_url to your ntfy topic URL in $ConfigFile and restart the Receiver."
         }
     }
 
@@ -647,6 +647,27 @@ except PairError:
         }
     }
 
+    function Test-Ise {
+        $Host.Name -eq 'Windows PowerShell ISE Host'
+    }
+
+    function Show-PairingCode {
+        # ISE reads what a program prints in the code page of its hidden console, but the QR code is UTF-8.
+        $encoding = $null
+        if (Test-Ise) {
+            $encoding = [Console]::OutputEncoding
+            [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+        }
+        try {
+            Invoke-Program 'Could not show the Pairing QR code. Check the error above.' $PairExe @('--config', $ConfigFile)
+        }
+        finally {
+            if ($encoding) {
+                [Console]::OutputEncoding = $encoding
+            }
+        }
+    }
+
     function Install-Receiver {
         Assert-Platform
         Assert-OwnTask
@@ -715,7 +736,7 @@ except PairError:
         }
 
         Write-Host ''
-        Invoke-Program 'Could not show the Pairing QR code. Check the error above.' $PairExe @('--config', $ConfigFile)
+        Show-PairingCode
 
         Write-Host ''
         Write-Host '/voice for terminal is ready. The Receiver starts by itself when you sign in to Windows.'

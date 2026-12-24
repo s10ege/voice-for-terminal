@@ -19,13 +19,13 @@ If you install a test version through Apple's TestFlight, Apple itself collects 
 
 The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk.
 
-It keeps the last Transcripts, at most 1,000 completed Clips, in memory for about an hour after their last request finishes, so that **Send Again** does not paste the same text twice. A Transcript stays in memory while any request is still using it. It never writes them to disk, and they are gone when the Receiver stops or restarts. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
+It keeps the last Transcripts, at most 1,000 completed Clips, in memory for about an hour after their last request finishes, so that **Send Again** does not paste the same text twice. A Transcript stays in memory while any request is still using it. The Receiver never writes them to disk, and they are gone when it stops or restarts. On Linux, `wl-copy`, which puts the Transcript on the clipboard, uses a temporary file for it in `/tmp` that only your account can read, and deletes that file at once, or in old versions such as 2.0.0 when something else is copied. While the computer sleeps, the hour may stand still. It keeps no other history of Transcripts.
 
 | What | Windows | macOS | Linux |
 | --- | --- | --- | --- |
 | Pairing settings: config, bearer token, certificate; also your global word list | `%USERPROFILE%\.config\voice-for-terminal` | `~/.config/voice-for-terminal` | `~/.config/voice-for-terminal` |
 | The program | `%LOCALAPPDATA%\voice-for-terminal\app` | `~/.local/share/voice-for-terminal` | `~/.local/share/voice-for-terminal` |
-| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` | `~/Library/Caches/voice-for-terminal` | the shared Hugging Face cache, normally `~/.cache/huggingface` |
+| Speech models | `%LOCALAPPDATA%\voice-for-terminal\cache` | `~/Library/Caches/voice-for-terminal` | the shared Hugging Face cache, normally `~/.cache/huggingface`, or your own `HF_HOME` folder |
 | Log | `%LOCALAPPDATA%\voice-for-terminal\logs` | `~/Library/Logs/voice-for-terminal` | the systemd user journal |
 
 - **Clipboard:** each Transcript replaces what was on your computer's clipboard and stays there until you copy something else. If you use a clipboard history or clipboard sync, that program can keep or send it.

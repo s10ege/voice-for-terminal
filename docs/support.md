@@ -99,6 +99,7 @@ The app says "Not pasted", shows the text and keeps the recording under **Unsent
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
+- **Windows, classic console window:** WSL and some other programs read the paste keys themselves. Right-click in the window to paste, or use Windows Terminal.
 - **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux).
 
 ### A Dictation is slow, or the GPU is not used
@@ -109,7 +110,7 @@ The log line `Speech engine:` names the engine, model and device chosen at the s
 
 ### The Start-Dictation shortcut does nothing
 
-- Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime).
+- Set `ntfy_topic_url` in `config.toml` first; see [Optional Laptop Nudge Trigger](../README.md#5-optional-laptop-nudge-trigger-ntfy-chime). On Windows, restart the Receiver afterwards.
 - On Linux the shortcut is a keybind in your desktop's own settings. On Omarchy and Hyprland, run the install command again and answer `y` when it offers to add the keybind. If you chose Skip before, first delete the `start_dictation_shortcut` line in `config.toml`. On other desktops, or when Hyprland uses `hyprland.lua`, bind the keys to the command the installer prints.
 - On Windows and macOS another program may already use the same keys. The log then says that the shortcut is not active. Choose another one in `start_dictation_shortcut` and restart the Receiver.
 

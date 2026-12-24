@@ -23,7 +23,6 @@ from tornado.http1connection import HTTP1ServerConnection
 from tornado.httpserver import HTTPServer
 from tornado.ioloop import PeriodicCallback
 from tornado.iostream import IOStream
-from tornado.netutil import bind_sockets
 from tornado.web import Application, RequestHandler, stream_request_body
 
 from voice_for_terminal.config import Config, ConfigError, load_config
@@ -206,6 +205,28 @@ class RecentClips:
             del self._clips[key]
 
 
+def take_port(address: tuple[str, int]) -> socket.socket:
+    """Take the port before the model is loaded. It refuses connections until a server listens on it."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setblocking(False)
+        try:
+            # Without SO_REUSEADDR first: Linux lets sockets bound with it share a port until one of them listens.
+            sock.bind(address)
+        except OSError:
+            # On Windows this option permits two owners of a port.
+            if os.name == "nt":
+                raise
+            # Connections from before a restart can still use the port, and only this option allows that.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(address)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 class VoiceForTerminalServer:
     """Receiver state and lifecycle; Tornado owns connections and HTTP."""
 
@@ -225,6 +246,7 @@ class VoiceForTerminalServer:
         body_idle_timeout: float | None = None,
         connection_timeout: float = CONNECTION_TIMEOUT,
         recent_clips: RecentClips | None = None,
+        port: socket.socket | None = None,
     ) -> None:
         self.token = token
         self.word_lists = word_lists
@@ -239,8 +261,11 @@ class VoiceForTerminalServer:
         self.connection_timeout = connection_timeout
         self.recent_clips = RecentClips() if recent_clips is None else recent_clips
         self._deadlines: dict[IOStream, asyncio.TimerHandle] = {}
-        # Tornado avoids SO_REUSEADDR on Windows, where it permits two owners of a port.
-        self._sockets = bind_sockets(server_address[1], server_address[0], family=socket.AF_INET)
+        port = take_port(server_address) if port is None else port
+        if os.name != "nt":
+            port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        port.listen(128)
+        self._sockets = [port]
         self.server_address = self._sockets[0].getsockname()
         self._lock = threading.Lock()
         self._loop = asyncio.new_event_loop()
@@ -502,6 +527,7 @@ def create_server(
     transcriber: Transcriber | None = None,
     paster: Paster = paste_text,
     word_lists: WordLists | None = None,
+    port: socket.socket | None = None,
 ) -> VoiceForTerminalServer:
     """Create a configured VoiceForTerminalServer ready to serve requests."""
     config.validate_for_server()
@@ -515,6 +541,7 @@ def create_server(
         paste_enabled=config.paste_enabled,
         paster=paster,
         word_lists=word_lists,
+        port=port,
     )
 
 
@@ -526,6 +553,7 @@ def create_lan_server(
     paster: Paster = paste_text,
     word_lists: WordLists | None = None,
     recent_clips: RecentClips | None = None,
+    port: socket.socket | None = None,
 ) -> VoiceForTerminalServer:
     """Create the HTTPS receiver that phones on the same network connect to."""
     return VoiceForTerminalServer(
@@ -537,6 +565,7 @@ def create_lan_server(
         ssl_context=server_ssl_context(identity),
         word_lists=word_lists,
         recent_clips=recent_clips,
+        port=port,
     )
 
 
@@ -588,11 +617,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_paste:
             config.paste_enabled = False
         word_lists = WordLists(config.dictionary_path, config.initial_prompt)
-        server = create_server(config, word_lists=word_lists)
+        config.validate_for_server()
+        port, lan_port = take_port((config.host, config.port)), take_port((LAN_BIND_HOST, config.lan_port))
+        server = create_server(config, word_lists=word_lists, port=port)
         identity = ensure_identity(config.tls_dir)
         lan_server = create_lan_server(
             config, identity, transcriber=server.transcriber, paster=server.paster, word_lists=word_lists,
-            recent_clips=server.recent_clips,
+            recent_clips=server.recent_clips, port=lan_port,
         )
     except (ConfigError, TranscriptionError) as exc:
         logger.error("Startup failed: %s", exc)
