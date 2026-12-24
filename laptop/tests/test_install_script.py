@@ -660,6 +660,8 @@ exit 7
         env = {
             "HOME": str(self.home),
             "USER": "testuser",
+            # bash fills in the login shell of the real user when this is not set.
+            "SHELL": "/bin/sh",
             "PATH": str(self.bin_dir),
             "WAYLAND_DISPLAY": "wayland-1",
             "XDG_SESSION_TYPE": "wayland",

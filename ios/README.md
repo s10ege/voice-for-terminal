@@ -14,7 +14,7 @@ Then continue with [First-Time App & Lock Screen Configuration](#first-time-app-
 
 - **iPhone running iOS 18.0 or later** (Action Button supported on iPhone 15 Pro and newer; Lock Screen and Control Center controls work on all iOS 18+ iPhones).
 - **Same Wi-Fi** (default, nothing extra to install): your iPhone and laptop are on the same Wi-Fi. The app finds the laptop by name, so a changed IP address needs no new pairing, and it trusts only the laptop certificate from the pairing code. iOS asks once for **Local Network** access; allow it.
-- **Anywhere (needs Tailscale)**, only to dictate away from that Wi-Fi or on a network that blocks device-to-device traffic (guest and public Wi-Fi often do). Install Tailscale on your iPhone and computer, sign in to the same Tailscale account on both, enable **MagicDNS** and **HTTPS Certificates** in the Tailscale admin console, and run the Receiver install command again (on Windows, first do the administrator step in [Receiver Setup (Windows)](../README.md#receiver-setup-windows)) so the new Pairing QR code includes the Tailscale URL (`https://<computer>.<tailnet>.ts.net`).
+- **Anywhere (needs Tailscale)**, only to dictate away from that Wi-Fi or on a network that blocks device-to-device traffic (guest and public Wi-Fi often do). Install Tailscale on your iPhone and computer, sign in to the same Tailscale account on both, enable **MagicDNS** and **HTTPS Certificates** in the Tailscale admin console, and run the Receiver install command again (on Windows, do the administrator step in [Receiver Setup (Windows)](../README.md#receiver-setup-windows) and type `voice-qr` instead) so the new Pairing QR code includes the Tailscale URL (`https://<computer>.<tailnet>.ts.net`).
 - **Apple Account:** a free one is enough to install from TestFlight or the App Store. A paid Apple Developer Program membership is required only to distribute your own build.
 - *(Optional, only if building locally on macOS)* Xcode 26+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
@@ -65,7 +65,7 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 
 ## Pairing QR Code
 
-The laptop's `voice-for-terminal-pair` command shows a QR code whose text is plain JSON, not a URL, so no other app can register to receive the token. The payload fields (version 2, and version 1 still accepted) are defined in the main README's [Pairing Payload](../README.md#pairing-payload) section. A version 1 `url` follows the same rules as manual entry: `https://` only (plain `http://` only for `localhost`), with no user name, password, query or fragment. The optional version 2 `ts` URL must be `https://`. Unknown extra keys are ignored.
+The laptop's `voice-qr` command shows a QR code whose text is plain JSON, not a URL, so no other app can register to receive the token. The payload fields (version 2, and version 1 still accepted) are defined in the main README's [Pairing Payload](../README.md#pairing-payload) section. A version 1 `url` follows the same rules as manual entry: `https://` only (plain `http://` only for `localhost`), with no user name, password, query or fragment. The optional version 2 `ts` URL must be `https://`. Unknown extra keys are ignored.
 
 Anything else shows `That QR code is not a /voice for terminal pairing code.` and saves nothing.
 
@@ -182,7 +182,7 @@ Every upload gets its own build number: the archive time in seconds since 1970 (
 
 1. Open **/voice for terminal** once on your iPhone:
    - While no Receiver is paired, the app opens a two-step setup flow at launch: step 1 shows the one-line install command for macOS, Windows or Linux with **Copy Command** and **Share Command**, step 2 lets you choose **Same Wi-Fi** (default, nothing extra to install) or **Anywhere (needs Tailscale)** (with a macOS, Windows or Linux choice, the same one as on step 1, above a numbered Tailscale walkthrough, including **Copy Command** and **Share Command** on the Windows `tailscale serve` command) and scans the Pairing QR code. **Skip** goes straight to Settings and the Offline Mic Test. The same choices and steps are under **Setup & Help** -> **Setup Guide**.
-   - Connect your iPhone to the same Wi-Fi as your laptop. The installer shows the [pairing QR code](#pairing-qr-code) when it finishes. To show it again, run the install command on your laptop again.
+   - Connect your iPhone to the same Wi-Fi as your laptop. The installer shows the [pairing QR code](#pairing-qr-code) when it finishes. To show it again, type `voice-qr` on your laptop.
    - Tap **Scan Pairing Code**, allow camera access, and point the camera at the code. Check the server host, then tap **Save & Test**, allow **Local Network** access when iOS asks, and verify it reports `Connected over Wi-Fi (/health ok)`. The test waits up to 20 seconds for your answer (8 seconds if Tailscale is paired too, then it tries Tailscale). If it fails, tap **Test Again**.
    - If you cannot scan and use **Anywhere (needs Tailscale)**, enter your Tailscale URL (`https://<laptop>.<tailnet>.ts.net`) and bearer token manually, tap **Save Token**, then tap **Test Connection**. The token is saved in Keychain with `kSecAttrAccessibleAfterFirstUnlock`.
    - Choose **Language** under **Dictation**: leave **Auto** (default) for mixed Turkish and English using the laptop's default setting, or choose **Turkish** / **English** for faster single-language dictation.
@@ -236,8 +236,8 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
 
 **The iOS Simulator cannot prove lock-screen behavior.** After installing your first TestFlight build on a real iPhone, run these manual checks:
 
-1. **Settings & health check:** With the iPhone on the same Wi-Fi as the laptop, scan the `voice-for-terminal-pair` QR code and tap **Save & Test**. Confirm iOS shows the **Local Network** prompt (allow it), the app shows `Connected over Wi-Fi (/health ok)`, and grant Microphone permission.
-   - **Pinning:** Pair, then run `voice-for-terminal-pair` on a second laptop that has its own certificate (or delete `~/.config/voice-for-terminal/tls/` and restart the service so a new certificate is made) and confirm the app now reports that the device on this Wi-Fi is not the laptop you paired, instead of connecting.
+1. **Settings & health check:** With the iPhone on the same Wi-Fi as the laptop, scan the `voice-qr` QR code and tap **Save & Test**. Confirm iOS shows the **Local Network** prompt (allow it), the app shows `Connected over Wi-Fi (/health ok)`, and grant Microphone permission.
+   - **Pinning:** Pair, then run `voice-qr` on a second laptop that has its own certificate (or delete `~/.config/voice-for-terminal/tls/` and restart the service so a new certificate is made) and confirm the app now reports that the device on this Wi-Fi is not the laptop you paired, instead of connecting.
    - **IP change:** Disconnect and reconnect the laptop (or restart the router) so it gets another IP address, then dictate again without re-pairing, including from the Lock Screen control and the Action Button.
    - **Blocked network:** On a guest or client-isolated Wi-Fi, confirm the app names the likely causes (same Wi-Fi, a network that blocks devices, laptop asleep) instead of a raw network error.
    - **Local Network denied:** Turn off Local Network for the app in iOS Settings and confirm the same clear error appears.

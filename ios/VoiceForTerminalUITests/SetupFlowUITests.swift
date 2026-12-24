@@ -85,6 +85,9 @@ final class SetupFlowUITests: XCTestCase {
         let scanButton = app.buttons["setupFlowScanButton"]
         scrollUntilVisible(scanButton, in: app)
         XCTAssertTrue(scanButton.exists, "Scan Pairing Code button did not appear")
+        let pairingCodeHint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'voice-qr'")).firstMatch
+        scrollUntilVisible(pairingCodeHint, in: app)
+        XCTAssertTrue(pairingCodeHint.isHittable, "The pairing step does not name the voice-qr command")
         scrollUpUntilVisible(sameWiFiButton, in: app)
         attachScreenshot("2-setup-step2-same-wifi")
 
@@ -146,6 +149,8 @@ final class SetupFlowUITests: XCTestCase {
             app.buttons["scanPairingCodeButton"].waitForExistence(timeout: 5),
             "Skip did not reach Settings"
         )
+        scrollUntilVisible(pairingCodeHint, in: app)
+        XCTAssertTrue(pairingCodeHint.isHittable, "Settings does not name the voice-qr command")
     }
 
     @MainActor
