@@ -39,24 +39,25 @@ final class LiveActivityUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let stopButton = springboard.buttons["Stop and send"].firstMatch
-        let activityTitle = springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Recording")).firstMatch
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03))
         top.press(forDuration: 1.5)
-        _ = activityTitle.waitForExistence(timeout: 5)
+        // The compact island has no button, so this waits for the expanded one.
+        _ = stopButton.waitForExistence(timeout: 5)
         attachScreenshot("live-activity-dynamic-island")
-        XCUIDevice.shared.press(.home)
 
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
-            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
-        let isShown = activityTitle.waitForExistence(timeout: 15)
+        // Only the banner says this. The compact island is also labelled "Recording".
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Auto-stops after ~10s")).firstMatch
+        var isShown = false
+        for _ in 0..<3 where !isShown {
+            XCUIDevice.shared.press(.home)
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
+                .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
+            isShown = banner.waitForExistence(timeout: 10)
+        }
         attachScreenshot("live-activity-lock-screen")
-        try XCTSkipUnless(isShown, "This Simulator does not show the Live Activity in Notification Center")
-        // The title can be there before the button is. The screen's elements go into the log if it never appears.
-        XCTAssertTrue(
-            stopButton.waitForExistence(timeout: 15),
-            "The Live Activity has no Stop button:\n\(springboard.debugDescription)"
-        )
+        try XCTSkipUnless(isShown, "Notification Center did not show the Live Activity after three swipes")
+        XCTAssertTrue(stopButton.exists, "The Live Activity has no Stop button")
         XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
         stopButton.tap()
 

@@ -18,6 +18,9 @@ struct DictationLiveActivity: Widget {
                     Label(title(for: state.phase), systemImage: iconName(for: state.phase))
                         .font(.headline)
                         .foregroundStyle(tint(for: state.phase))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if state.phase == .listening {
@@ -25,6 +28,13 @@ struct DictationLiveActivity: Widget {
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.trailing)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            // A timer takes all the width it is offered and leaves the title too little.
+                            .frame(width: 56, alignment: .trailing)
+                            // Keeps the last digit clear of the island's rounded edge.
+                            .padding(.trailing, 4)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
