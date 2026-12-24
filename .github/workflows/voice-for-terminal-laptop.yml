@@ -134,8 +134,8 @@ jobs:
           fi
           cmp laptop/pyproject.toml "$install_dir/laptop/pyproject.toml"
           launchctl kickstart -k "$agent"
-          agent_is_running
           wait_for_health
+          agent_is_running
           echo "Update recovery and fresh Receiver health passed"
 
           HOME="$install_home" /bin/bash install.sh </dev/null

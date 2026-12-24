@@ -32,6 +32,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#98](https://github.com/s10ege/voice-for-terminal/issues/98). Every paste backend reports only the tool and the reason, and raises `PasteError` with `from None`.
 - Stops it: `_failure_reason` in `laptop/voice_for_terminal/paste.py`; tests `test_failed_paste_command_names_tool_and_reason_but_not_the_transcript`, `test_failed_windows_paste_names_the_reason_but_not_the_transcript`, `test_failed_omarchy_paste_keeps_the_transcript_out_of_the_log`.
 
+## Windows reported keys as sent that never arrived
+- Went wrong: a Dictation into a window run as administrator, or into WSL in the classic console window, could count as pasted although nothing appeared.
+- Cause: `SendInput` can report success for keys that Windows drops, and a console in virtual terminal input mode hands Ctrl+V and Shift+Insert to its program.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124). Before it sends the keys, the Receiver asks Windows whether the window accepts a message from it, and reads the input mode of a classic console.
+- Stops it: `send_chord` in `laptop/voice_for_terminal/win32.py`; tests `test_real_windows_refuses_a_message_to_a_window_with_more_rights` and `test_real_console_of_another_program_tells_who_reads_the_keys`.
+
 ## Automatic GPU mode failed when the GPU ran out of memory
 - Went wrong: a Dictation failed with 503 on a computer whose GPU was too small for the model.
 - Cause: automatic mode picked the GPU and never retried elsewhere.
