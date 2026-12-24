@@ -52,7 +52,11 @@ final class LiveActivityUITests: XCTestCase {
         let isShown = activityTitle.waitForExistence(timeout: 15)
         attachScreenshot("live-activity-lock-screen")
         try XCTSkipUnless(isShown, "This Simulator does not show the Live Activity in Notification Center")
-        XCTAssertTrue(stopButton.exists, "The Live Activity has no Stop button")
+        // The title can be there before the button is. The screen's elements go into the log if it never appears.
+        XCTAssertTrue(
+            stopButton.waitForExistence(timeout: 15),
+            "The Live Activity has no Stop button:\n\(springboard.debugDescription)"
+        )
         XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
         stopButton.tap()
 
