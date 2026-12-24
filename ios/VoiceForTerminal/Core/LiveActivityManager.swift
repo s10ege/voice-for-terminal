@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import UIKit
 
 @MainActor
 protocol LiveActivityManaging: AnyObject {
@@ -44,13 +45,20 @@ final class LiveActivityManager: LiveActivityManaging {
         default:
             staleDate = nil
         }
-        return ActivityContent(state: state, staleDate: staleDate)
+        // While an earlier result is still shown, the running Dictation has the main place in the Dynamic Island.
+        return ActivityContent(state: state, staleDate: staleDate, relevanceScore: staleDate == nil ? 0 : 1)
     }
 
     /// A call can last a while and an alert can be missed, so those results stay longer.
     static func visibleTime(for phase: DictationActivityAttributes.Phase, alert: Bool = false) -> TimeInterval {
         if alert || phase == .interrupted { return 15 * 60 }
         return phase == .sent ? 4 : 15
+    }
+
+    /// iOS removes an ended activity from the Dynamic Island at once, so a result stays a few seconds before
+    /// the end. In front, the app shows the result itself. The last 5 seconds in the background are for the end.
+    static func resultPause(isInBackground: Bool, backgroundTime: TimeInterval) -> TimeInterval {
+        isInBackground ? max(0, min(4, backgroundTime - 5)) : 0
     }
 
     var areActivitiesEnabled: Bool {
@@ -91,10 +99,7 @@ final class LiveActivityManager: LiveActivityManaging {
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
         if state.phase == .interrupted { interruptedActivity = activity }
-        await activity.end(
-            content,
-            dismissalPolicy: .after(Date().addingTimeInterval(Self.visibleTime(for: state.phase)))
-        )
+        await finish(activity, with: content, visibleTime: Self.visibleTime(for: state.phase))
     }
 
     func finishFailed(startedAt: Date, message: String, alert: Bool) async {
@@ -107,16 +112,49 @@ final class LiveActivityManager: LiveActivityManaging {
         let content = Self.content(for: state)
         // Drop the reference first: a new dictation may start while this end is pending.
         currentActivity = nil
-        if alert {
-            failedSends.append(activity)
-            await activity.update(content, alertConfiguration: AlertConfiguration(
-                title: "Dictation failed", body: "\(message)", sound: .default
-            ))
-        }
-        await activity.end(
-            content,
-            dismissalPolicy: .after(Date().addingTimeInterval(Self.visibleTime(for: state.phase, alert: alert)))
+        if alert { failedSends.append(activity) }
+        await finish(
+            activity,
+            with: content,
+            visibleTime: Self.visibleTime(for: state.phase, alert: alert),
+            alertMessage: alert ? message : nil
         )
+    }
+
+    /// Shows the result, then ends the activity. The pause does not add to the time on the Lock Screen.
+    private func finish(
+        _ activity: Activity<DictationActivityAttributes>,
+        with content: ActivityContent<DictationActivityAttributes.ContentState>,
+        visibleTime: TimeInterval,
+        alertMessage: String? = nil
+    ) async {
+        let dismissalDate = Date().addingTimeInterval(visibleTime)
+        await Self.showResult {
+            if let alertMessage {
+                await activity.update(content, alertConfiguration: AlertConfiguration(
+                    title: "Dictation failed", body: "\(alertMessage)", sound: .default
+                ))
+            } else {
+                await activity.update(content)
+            }
+        } pause: {
+            Self.resultPause(
+                isInBackground: UIApplication.shared.applicationState == .background,
+                backgroundTime: UIApplication.shared.backgroundTimeRemaining
+            )
+        } end: {
+            await activity.end(content, dismissalPolicy: .after(dismissalDate))
+        }
+    }
+
+    static func showResult(
+        update: @MainActor () async -> Void,
+        pause: @MainActor () -> TimeInterval,
+        end: @MainActor () async -> Void
+    ) async {
+        await update()
+        try? await Task.sleep(nanoseconds: UInt64(pause() * 1_000_000_000))
+        await end()
     }
 
     func dismissFailedSends() async {

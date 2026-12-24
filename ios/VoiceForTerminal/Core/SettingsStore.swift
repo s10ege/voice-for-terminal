@@ -32,13 +32,14 @@ enum DictationLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// A recording kept because it was not sent yet: its file name, the language chosen when it was
-/// recorded, and when it was saved (an Unsent Clip is deleted one hour after that).
+/// recorded, when it was saved (an Unsent Clip is deleted one hour after that), and why the last try failed.
 struct UnsentClip: Codable, Equatable, Identifiable, Sendable {
     static let lifetime: TimeInterval = 60 * 60
 
     let fileName: String
     let language: DictationLanguage
     let savedAt: Date
+    var failure: String?
 
     var id: String { fileName }
 
@@ -47,15 +48,16 @@ struct UnsentClip: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Persists the Tailscale base URL, the paired same-Wi-Fi receiver, language choice, and
-/// the Unsent Clips (file name, language, save time) in UserDefaults and the bearer token in Keychain
-/// (accessible after first unlock).
+/// Persists the Tailscale base URL, the paired same-Wi-Fi receiver, whether the Receiver of this Pairing
+/// has shown that it is the paired one, language choice, and the Unsent Clips (file name, language, save
+/// time) in UserDefaults and the bearer token in Keychain (accessible after first unlock).
 final class SettingsStore: @unchecked Sendable {
     private enum Keys {
         static let baseURL = "voice-for-terminal.baseURL"
         static let localHost = "voice-for-terminal.localHost"
         static let localPort = "voice-for-terminal.localPort"
         static let localFingerprint = "voice-for-terminal.localFingerprint"
+        static let receiverAnswered = "voice-for-terminal.receiverAnswered"
         static let unsentClips = "voice-for-terminal.unsentClips"
         static let pendingRecordingFileName = "voice-for-terminal.pendingRecordingFileName"
         static let language = "voice-for-terminal.language"
@@ -204,8 +206,23 @@ final class SettingsStore: @unchecked Sendable {
         (try? tokenStore.loadToken()) ?? ""
     }
 
+    /// The token, and what the app remembers about the Receiver of this Pairing.
+    var pairedToken: PairedToken {
+        let token = loadToken()
+        return PairedToken(
+            value: token,
+            wasAnswered: !token.isEmpty && userDefaults.bool(forKey: Keys.receiverAnswered)
+        ) { [self] in
+            // A new Pairing can be saved while the answer is on its way.
+            guard loadToken() == token else { return }
+            userDefaults.set(true, forKey: Keys.receiverAnswered)
+        }
+    }
+
+    /// A saved token is a new Pairing: its Receiver has not answered yet.
     func saveToken(_ token: String) throws {
         try tokenStore.saveToken(token)
+        userDefaults.removeObject(forKey: Keys.receiverAnswered)
     }
 
     /// A scanned code supplies its own route. A manual edit must invalidate the old one.
@@ -213,7 +230,7 @@ final class SettingsStore: @unchecked Sendable {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let previous = try tokenStore.loadToken() ?? ""
         guard previous != trimmed else { return false }
-        try tokenStore.saveToken(trimmed)
+        try saveToken(trimmed)
         guard localReceiver != nil else { return false }
         localReceiver = nil
         return true
@@ -248,5 +265,31 @@ final class SettingsStore: @unchecked Sendable {
             return nil
         }
         return url
+    }
+}
+
+/// The Bearer token field: what is typed replaces the saved token only after a tap on Save Token.
+struct TokenDraft {
+    var text: String
+    private(set) var savedToken: String
+
+    init(savedToken: String = "") {
+        text = savedToken
+        self.savedToken = savedToken
+    }
+
+    var isUnsaved: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) != savedToken
+    }
+
+    mutating func undo() {
+        text = savedToken
+    }
+
+    /// Returns true when the saved token changed and the same-Wi-Fi receiver was removed with it.
+    mutating func save(to store: SettingsStore) throws -> Bool {
+        let removedWiFiReceiver = try store.saveManualToken(text)
+        self = TokenDraft(savedToken: store.loadToken())
+        return removedWiFiReceiver
     }
 }

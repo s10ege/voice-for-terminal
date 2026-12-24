@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 from concurrent.futures import Future
 import contextlib
 import hmac
@@ -50,6 +51,10 @@ MAX_CONNECTIONS_PER_ADDRESS = 16
 LAN_BIND_HOST = "0.0.0.0"
 LANGUAGE_HEADER = "X-Voice-For-Terminal-Language"
 LANGUAGE_HEADER_VALUES = frozenset({"tr", "en"})
+CHALLENGE_HEADER = "X-Voice-For-Terminal-Challenge"
+# 16 to 64 bytes in Base64.
+CHALLENGE = re.compile(r"[A-Za-z0-9+/]{22,86}={0,2}")
+ANSWER_LABEL = "voice-for-terminal paired receiver v1"
 CLIP_HEADER = "X-Voice-For-Terminal-Clip"
 CLIP_ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
 RECENT_CLIP_LIFETIME = 60 * 60.0
@@ -403,11 +408,23 @@ class VoiceForTerminalHandler(RequestHandler):
 
     def get(self) -> None:
         self._cancel_idle_timer()
-        if self.request.path == "/health":
-            self.write({"ok": True})
-        else:
+        challenge = self.request.headers.get(CHALLENGE_HEADER)
+        if self.request.path != "/health":
             self.set_status(404)
             self.write({"error": "not found"})
+        elif challenge is None:
+            self.write({"ok": True})
+        elif CHALLENGE.fullmatch(challenge):
+            self.write({"ok": True, "answer": self._answer(challenge)})
+        else:
+            self.set_status(400)
+            self.write({"error": f"unsupported {CHALLENGE_HEADER} value"})
+
+    def _answer(self, challenge: str) -> str:
+        """Show the phone that this Receiver has the token of the Pairing, for the host name the phone asked for."""
+        message = f"{ANSWER_LABEL}\n{challenge}\n{self.request.host_name}"
+        digest = hmac.digest(self.receiver.token.encode("utf-8"), message.encode("utf-8"), "sha256")
+        return base64.b64encode(digest).decode("ascii")
 
     async def post(self) -> None:
         self._cancel_idle_timer()

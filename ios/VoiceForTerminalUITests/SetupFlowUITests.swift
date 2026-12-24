@@ -136,9 +136,9 @@ final class SetupFlowUITests: XCTestCase {
         let shareTailscaleCommand = app.buttons["shareTailscaleCommandButton"]
         scrollUntilVisible(shareTailscaleCommand, in: app)
         XCTAssertTrue(shareTailscaleCommand.isHittable, "Tailscale Share button is missing")
-        XCTAssertFalse(
-            tailscaleStep3.label.localizedCaseInsensitiveContains("administrator"),
-            "Windows proxy target does not require administrator, got: \(tailscaleStep3.label)"
+        XCTAssertTrue(
+            tailscaleStep3.label.contains("as administrator"),
+            "Windows Tailscale step should ask for PowerShell as administrator, got: \(tailscaleStep3.label)"
         )
         attachScreenshot("5-setup-step2-anywhere-windows-copy-share")
         shareTailscaleCommand.tap()
@@ -222,6 +222,40 @@ final class SetupFlowUITests: XCTestCase {
         sameWiFiButton.tap()
         XCTAssertFalse(app.staticTexts["tailscaleCommandText"].exists, "Same Wi-Fi should hide the Tailscale command")
         XCTAssertTrue(tailscaleSystems.waitForNonExistence(timeout: 5), "Same Wi-Fi should hide the computer choice")
+    }
+
+    @MainActor
+    func testSetupGuideListsTheTriggersEasiestFirst() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["VOICE_FOR_TERMINAL_TEST_UNPAIRED"] = "1"
+        app.launch()
+
+        XCTAssertTrue(app.buttons["setupFlowSkipButton"].waitForExistence(timeout: 15))
+        app.buttons["setupFlowSkipButton"].tap()
+        let link = app.descendants(matching: .any)["setupGuideLink"]
+        scrollUntilVisible(link, in: app)
+        link.tap()
+        XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 5))
+
+        // Scrolling only down finds each one only when it is below the one before.
+        let sections = ["guideLockScreenControl", "guideActionButton", "guideLockScreenWidget", "guideControlCenter", "guideStopText"]
+        var previous: XCUIElement?
+        for identifier in sections {
+            let section = app.staticTexts[identifier]
+            scrollUntilVisible(section, in: app)
+            XCTAssertTrue(section.exists, "\(identifier) not found")
+            if let previous, previous.exists {
+                XCTAssertLessThan(previous.frame.minY, section.frame.minY, identifier)
+            }
+            previous = section
+            if identifier == "guideLockScreenWidget" {
+                let footer = app.staticTexts["guideWidgetFooter"]
+                scrollUntilVisible(footer, in: app)
+                XCTAssertTrue(footer.label.contains("open the app and start there"), "The widget footer should not promise a start")
+            }
+        }
+        XCTAssertTrue(app.staticTexts["guideStopText"].label.contains("Face ID or your passcode"))
+        attachScreenshot("9-setup-guide-triggers")
     }
 
     @MainActor

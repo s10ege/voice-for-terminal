@@ -12,6 +12,10 @@ _Avoid_: Recording, session, request
 The audio of one **Dictation**.
 _Avoid_: Recording, audio file, upload
 
+**Recording**:
+The phase of a **Dictation** in which the phone listens, before it sends the **Clip**.
+_Avoid_: Listening
+
 **Transcript**:
 The text made from a **Clip**, which is pasted where the cursor is. If it is a saved snippet's trigger phrase, the snippet's text is pasted instead.
 _Avoid_: Transcription, result, output
@@ -25,5 +29,5 @@ Linking a phone to a **Receiver** by scanning the QR code the **Receiver** shows
 _Avoid_: Setup, connecting, login
 
 **Trigger**:
-What starts a **Dictation**: the Action Button, a Lock Screen control, the in-app button, or a nudge sent from the computer.
+What starts a **Dictation**: the Action Button, a Lock Screen control or widget, the in-app button, or a nudge sent from the computer.
 _Avoid_: Shortcut, hotkey, activation

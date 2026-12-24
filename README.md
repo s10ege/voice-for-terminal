@@ -6,7 +6,7 @@ Dictate from a locked iPhone directly into the focused window on your computer, 
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app, speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode; if iOS does not allow that start, start in the app), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
 
 **Get the iPhone app:** [join the test on TestFlight](https://testflight.apple.com/join/PXwx12KZ) now, for early testing. The App Store comes next, for the public launch. See [iPhone Setup](#iphone-setup).
 
@@ -26,7 +26,7 @@ One command installs the Receiver on your computer, starts it now and at every l
 
 **To show the Pairing QR code again**, type `voice-qr` in a new terminal on your computer, on any of the three systems. Phones that are already paired keep working. When the command's folder is not on your PATH, the installer asks before it adds it: one marked line in your shell's start file on Linux and macOS (for Bash in two files), one entry for your account on Windows. After a no, or with no one to ask, it prints what to run instead. If the command is not found, run the install command again.
 
-For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Action Button and the Lock Screen control need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
+For your first Dictation, click into your terminal, tap **Start Dictation** in the app, speak, then pause for about 10 seconds. The Lock Screen control, the Action Button and the round Lock Screen widget need a one-time setup, described in the app's **Setup Guide**. If the installer stops with "Timed out" or "was not ready", the speech model is probably still downloading; see [Support](docs/support.md#the-installer-stops-with-timed-out-or-was-not-ready-after-300-seconds).
 
 | Your computer | Install steps | Speech runs on | First download |
 | --- | --- | --- | --- |
@@ -65,12 +65,12 @@ The natural first idea for phone-to-laptop dictation is a laptop-side Trigger: "
 
 - Background APNs pushes cannot activate a recording `AVAudioSession` (`cannotStartRecording` / `cannotInterruptOthers`).
 - Push notifications never auto-expand into a text input box or trigger Shortcuts automatically.
-- Interactive buttons on Lock Screen Live Activities are disabled until Face ID / passcode unlock.
+- Buttons in Live Activities and Lock Screen widgets [work only after Face ID or the passcode](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities).
 
 /voice for terminal works *within* iOS's documented lock-screen capabilities instead of fighting them:
 
 1. **Phone-initiated, zero-unlock capture:** iOS 18's `AudioRecordingIntent` + `LiveActivityIntent` with `authenticationPolicy = .alwaysAllowed` lets the physical **Action Button** or a bottom-corner **Lock Screen `ControlWidget`** start a Dictation in the background while the iPhone remains locked and no app UI opens.
-2. **One-press flow with silence auto-stop:** Listening stops automatically after ~10 seconds of silence (or on a second press, up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
+2. **One-press flow with silence auto-stop:** Recording stops automatically after ~10 seconds of silence, without a tap (or on a second press or **Stop** in the Live Activity, for which iOS may ask for Face ID or the passcode; up to 5 minutes), and the app sends a small 16 kHz mono AAC (`.m4a`) Clip to the Receiver over HTTPS (your Wi-Fi first, Tailscale if configured) and updates/dismisses the Lock Screen Live Activity.
 3. **Optional laptop nudge Trigger:** If you still want to start from the laptop, a Hyprland keybind or the Receiver's global shortcut on macOS and Windows can send a high-priority `ntfy` chime ("Speak now") to your iPhone. The notification never starts the microphone itself; by default (`ntfy_click_url = "voice-for-terminal://dictate"`), tapping it opens the /voice for terminal app and starts a Dictation immediately.
 4. **Local Whisper + automatic paste:** The Receiver makes the Transcript on your computer with Whisper (`large-v3-turbo` on an NVIDIA GPU or on Apple Silicon with macOS 14+, `small` on the processor) and pastes it as UTF-8 text:
    - **Windows:** `Ctrl+V`, or `Shift+Insert` for terminals that need it.
@@ -127,7 +127,7 @@ flowchart LR
 - [`install.sh`](install.sh) - One-line installer, upgrader and uninstaller (`--uninstall`, `--uninstall --purge`) for the Linux and macOS Receiver.
 - [`install.ps1`](install.ps1) - One-line installer, upgrader and uninstaller (`-Uninstall`, `-Uninstall -Purge`) for the Windows Receiver.
 - [`laptop/`](laptop/) - The Python Receiver (HTTP endpoints, the Wi-Fi HTTPS listener with its self-signed certificate and mDNS announcement, a firewall helper, local MLX Whisper and `faster-whisper` engines, Wayland, macOS and Windows paste helpers), `ntfy` nudge Trigger script, terminal QR Pairing helper (`voice-for-terminal-pair`), laptop-microphone demo client, Turkish accuracy benchmark (`benchmarks/` holds its run summaries), systemd user unit, and unit tests.
-- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
+- [`ios/`](ios/) - SwiftUI iPhone app (`AudioRecordingIntent`, `AppShortcutsProvider`, `voice-for-terminal://dictate` deep link, in-app Pairing QR scanner, Lock Screen `ControlWidget`, round Lock Screen widget, Live Activity, silence detection). See [`ios/README.md`](ios/README.md) for the iOS half.
 - [`docs/`](docs/) - [Support](docs/support.md), [Privacy Policy](docs/privacy.md), [problems already solved](docs/solved-problems.md) and the [Pairing payload examples](docs/pairing-payload-examples.json) that both test suites use.
 - `.github/workflows/` - CI workflows (including macOS runner builds for the iOS app).
 
@@ -135,7 +135,7 @@ flowchart LR
 
 | Endpoint | Auth | Request | Response |
 | --- | --- | --- | --- |
-| `GET /health` | None | Empty | `200 {"ok": true}` |
+| `GET /health` | None | Empty. Optional header `X-Voice-For-Terminal-Challenge: <value>` asks the Receiver to show that it is the paired one, see [Paired Receiver check](#paired-receiver-check) | `200 {"ok": true}`, with the header `200 {"ok": true, "answer": "<answer>"}`, or `400` when the value is not 22 to 86 Base64 characters (16 to 64 bytes), with or without padding |
 | `POST /dictate` | `Authorization: Bearer <token>` | The Clip as a raw `audio/mp4` body (AAC `.m4a`, any sample rate or channel count, resampled to 16 kHz mono by the Receiver; max 25 MB and 30 minutes; the app itself stops recording at 5 minutes). The Receiver reads MP4/M4A, WAV and MP3 files and no other format. Optional header `X-Voice-For-Terminal-Language: tr` or `X-Voice-For-Terminal-Language: en` overrides config `language` for that Dictation; omit it to use the Receiver's config default. Optional header `X-Voice-For-Terminal-Clip: <id>` names the Clip, see [One Clip, one paste](#one-clip-one-paste) | `200 {"text": "<Transcript>", "pasted": true}`, or the snippet text when the Transcript is a saved trigger phrase. `pasted` is `false` when the text was not pasted, and is left out when `paste_enabled` is off |
 
 Error status codes on `POST /dictate`:
@@ -150,6 +150,12 @@ Error status codes on `POST /dictate`:
 - **The same Clip is pasted at most once.** The app sends the Clip's file name as its id in `X-Voice-For-Terminal-Clip`, and the same id again with **Send Again**, over either listener. The Receiver keeps the Transcripts of the last 1,000 completed ids for one hour after their last request finishes, in memory only, and keeps any that a request is still using. For an id it knows, it does not make the Transcript again: it waits for one that is still being made, pastes one that was not pasted yet, and only returns the text of one that was. One exception: if a paste tool pastes but then reports an error or takes longer than 5 seconds, the Receiver counts that as not pasted.
 - **Failed and empty Transcripts are not kept**, and neither is anything from a client without an id: its text is dropped if it leaves before the paste.
 - **After a Receiver restart** the memory is empty, so **Send Again** makes the Transcript again and pastes it, also if it was pasted before the restart.
+
+#### Paired Receiver check
+
+The app sends 32 new random bytes in Base64 with `GET /health`, without the token. The answer is the Base64 HMAC-SHA256 with the token as key over these three lines, joined by a line feed: `voice-for-terminal paired receiver v1`, the value as it was sent, and the host name the phone asked for, in lower case and without the port. It is therefore good for one value, one host name and this purpose only, and needs no clock and no memory in the Receiver, so any number of phones can ask.
+
+The app asks before every upload, also with **Send Again**, and during **Test Connection**, on both routes. It sends the token and the Clip only after that, on the same route. Once a Receiver has given the right answer, the app expects it until the next Pairing: without it, the app sends nothing, keeps the Clip as an Unsent Clip and says so. A Receiver that has never answered in this Pairing, for example an older version, works without it.
 
 #### Listeners
 
@@ -181,7 +187,7 @@ Example (all values are made up):
 
 Version 1 (`{"v":1,"url":"https://<laptop>.<tailnet>.ts.net","token":"..."}`, Tailscale only) is still accepted by the app. Anything else, including a missing or malformed field, is rejected as a whole. The laptop tests and the iOS tests both run against the same examples in [`docs/pairing-payload-examples.json`](docs/pairing-payload-examples.json).
 
-How the app connects: it tries the same-Wi-Fi address first and rejects any certificate other than the paired one, with no fallback to plain HTTP or to system trust. If it cannot reach the laptop that way and a `ts` URL was paired, it uses Tailscale. It moves on only when the laptop cannot be reached. A laptop that answers with an error (for example `401`) is never retried elsewhere.
+How the app connects: it tries the same-Wi-Fi address first and rejects any certificate other than the paired one, with no fallback to plain HTTP or to system trust. If it cannot reach the laptop that way and a `ts` URL was paired, it uses Tailscale. It moves on only when the laptop cannot be reached. A laptop that answers with an error (for example `401`) is never retried elsewhere. The app does not follow redirects. Before it sends the token, it does the [Paired Receiver check](#paired-receiver-check).
 
 ---
 
@@ -670,7 +676,7 @@ Pair your iPhone with `~/.local/share/voice-for-terminal/.venv/bin/voice-for-ter
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Then show the Pairing QR code again (`~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair`), so it includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
+Then show the Pairing QR code again (`~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair`), so it includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, tap **Save Token**, and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 
@@ -763,7 +769,7 @@ A Pairing that includes both tries Same Wi-Fi first and uses Tailscale when it c
 The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runners (no local Mac required). After install, the app works on its own: it registers `voice-for-terminal://dictate` for notification taps, scans the Receiver's Pairing QR code from inside the app (**Scan Pairing Code**), and registers an App Shortcut (**Start Dictation**) that appears automatically in Siri, Spotlight, and the Action Button picker. See [`ios/README.md`](ios/README.md) for:
 
 - Pairing the iPhone by scanning the Receiver's Pairing QR code (or, for **Anywhere (needs Tailscale)** only, by entering `https://<laptop>.<tailnet>.ts.net` and your bearer token manually)
-- Setting up a Trigger on the **Action Button**, **Lock Screen**, or **Control Center**
+- Setting up a Trigger on the **Lock Screen** (control or round widget), **Action Button**, or **Control Center**
 - Recommended iOS Lock Screen privacy toggles so a Dictation can start without unlocking
 - For maintainers: configuring the Apple Developer / TestFlight signing secrets in GitHub Actions
 
@@ -774,6 +780,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 - **Clips go straight from your phone to your Receiver:** Clips travel over your Wi-Fi in HTTPS to a certificate that only your laptop holds (the app pins its fingerprint from the Pairing QR code and rejects any other), or, with **Anywhere (needs Tailscale)**, over WireGuard-encrypted Tailscale HTTPS. They are decoded strictly in memory (`io.BytesIO`) without writing temporary files to disk. No relay server of the project is involved.
 - **Transcripts are made locally:** Whisper runs locally on your laptop GPU/CPU with zero cloud STT APIs. The Receiver keeps the last Transcripts in memory for about an hour, so that **Send Again** does not paste twice, and never writes them to disk. On Linux, `wl-copy` uses a [temporary file](docs/privacy.md#data-stored-on-your-computer).
 - **Defense in depth:** Even on your own Wi-Fi or tailnet, `POST /dictate` requires a constant-time verified `Authorization: Bearer <token>` header and rejects payloads over 25 MB. The plain HTTP listener only binds to loopback. The Wi-Fi listener is HTTPS only, and the installer opens the firewall only for private address ranges (Linux) or your local subnet on Private networks (Windows), each only after you agree. On macOS it changes no firewall setting.
+- **The Receiver shows that it is the paired one:** before the app sends its token or a Clip, it asks the Receiver for an answer that needs the token of the Pairing. See [Paired Receiver check](#paired-receiver-check).
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a fixed title and `"Speak now"` text plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and not the Receiver's bearer token. An `ntfy_token`, if you set one, goes only to your `ntfy` server. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml`, and the certificate key lives in `~/.config/voice-for-terminal/tls/` (on Windows, `%USERPROFILE%\.config\voice-for-terminal`). On Linux and macOS both files are `chmod 600`.

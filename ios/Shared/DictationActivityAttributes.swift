@@ -19,6 +19,11 @@ struct DictationActivityAttributes: ActivityAttributes, Sendable {
             phase == .sent
         }
 
+        /// Read it from the `displayed` state, so an outdated activity has no button.
+        var showsStopButton: Bool {
+            phase == .listening
+        }
+
         func displayed(isStale: Bool) -> ContentState {
             guard isStale, phase == .listening || phase == .uploading else { return self }
             return ContentState(phase: .interrupted, startedAt: startedAt, detail: nil)
