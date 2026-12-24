@@ -133,9 +133,9 @@ final class SetupFlowUITests: XCTestCase {
         let shareTailscaleCommand = app.buttons["shareTailscaleCommandButton"]
         scrollUntilVisible(shareTailscaleCommand, in: app)
         XCTAssertTrue(shareTailscaleCommand.isHittable, "Tailscale Share button is missing")
-        XCTAssertFalse(
-            tailscaleStep3.label.localizedCaseInsensitiveContains("administrator"),
-            "Windows proxy target does not require administrator, got: \(tailscaleStep3.label)"
+        XCTAssertTrue(
+            tailscaleStep3.label.contains("as administrator"),
+            "Windows Tailscale step should ask for PowerShell as administrator, got: \(tailscaleStep3.label)"
         )
         attachScreenshot("5-setup-step2-anywhere-windows-copy-share")
         shareTailscaleCommand.tap()

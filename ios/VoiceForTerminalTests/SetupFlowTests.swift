@@ -145,8 +145,8 @@ final class SetupFlowTests: XCTestCase {
         }
 
         let windowsExposeStep = SetupConnectionMode.anywhere.steps(for: .windows)[2].text
-        XCTAssertTrue(windowsExposeStep.contains("in PowerShell"))
-        XCTAssertFalse(windowsExposeStep.localizedCaseInsensitiveContains("administrator"))
+        XCTAssertTrue(windowsExposeStep.contains("in PowerShell as administrator"))
+        XCTAssertTrue(windowsExposeStep.contains("again in a normal PowerShell window"))
 
         let macExposeStep = SetupConnectionMode.anywhere.steps(for: .macOS)[2].text
         let linuxExposeStep = SetupConnectionMode.anywhere.steps(for: .linux)[2].text
