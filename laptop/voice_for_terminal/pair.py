@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import io
 import json
 import shutil
@@ -120,6 +121,18 @@ def render_terminal_qr(payload: str) -> str:
     return buf.getvalue()
 
 
+def receiver_is_running(host: str, port: int) -> bool:
+    """Whether the Receiver on this computer answers. http.client never asks a proxy for it."""
+    conn = http.client.HTTPConnection(host, port, timeout=2)
+    try:
+        conn.request("GET", "/health")
+        return conn.getresponse().status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="voice-for-terminal-pair",
@@ -197,7 +210,14 @@ def main(
         print(f"Bearer token: {config.token}", file=out)
     else:
         print(
-            "Bearer token: (hidden; run 'voice-for-terminal-pair --show-token' to show it)",
+            "Bearer token: (hidden; add --show-token to show it)",
+            file=out,
+        )
+    if not receiver_is_running(config.host, config.port):
+        print(
+            "\nThe Receiver is not running, so your iPhone cannot connect yet. If this computer has just "
+            "started, wait a minute. Otherwise run the install command again: it starts the Receiver and "
+            "keeps your pairing. You find it at https://github.com/s10ege/voice-for-terminal",
             file=out,
         )
     return 0

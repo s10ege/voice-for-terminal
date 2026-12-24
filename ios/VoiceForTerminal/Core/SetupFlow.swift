@@ -38,6 +38,11 @@ enum ComputerSystem: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Shown wherever the app asks for the pairing code. The installer puts voice-qr on every computer system.
+enum PairingCodeHint {
+    static let showAgain = "To show the code again, type voice-qr on your computer."
+}
+
 /// One numbered instruction shown in the setup flow and Setup Guide.
 struct SetupStepItem: Equatable, Identifiable, Sendable {
     let number: Int
@@ -153,7 +158,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
                 exposeStep = "Run the Receiver install command on your computer again. It sets up Tailscale Serve (tailscale serve --bg) and shows a new Pairing QR code with your Tailscale URL."
             case .windows:
                 exposeCommand = "tailscale serve --bg http://127.0.0.1:8765"
-                exposeStep = "Run this in PowerShell as administrator, then run the Receiver install command again in a normal PowerShell window to show the Pairing QR code with your Tailscale URL."
+                exposeStep = "Run this in PowerShell as administrator, then type voice-qr in a new, normal PowerShell window to show the Pairing QR code with your Tailscale URL."
             }
 
             return [

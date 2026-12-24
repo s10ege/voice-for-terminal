@@ -231,8 +231,26 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `take_port` in `laptop/voice_for_terminal/server.py`; tests `test_a_port_is_held_while_the_model_is_loading` and `test_a_port_with_connections_from_before_a_restart_is_taken_and_held`.
 
+## Bash terminals could miss voice-qr after installation
+- Went wrong: accepting the PATH change covered only login terminals on macOS or non-login terminals on Linux.
+- Cause: one startup file cannot cover both Bash modes unless the user's files source each other.
+- Fix: add the marked PATH line to `.bashrc` and the first existing Bash login file, defaulting to `.bash_profile`; report any missing lines and remove them all on uninstall.
+- Stops it: `laptop/tests/test_install_voice_qr.py` runs both Bash modes with independent startup files, existing login-file precedence, partial setup, reruns and uninstall.
+
+## A .cmd file does not start from PowerShell in every folder
+- Went wrong: `voice-qr.cmd` worked in cmd, but not in PowerShell when the account name held something like `%TEMP%`.
+- Cause: Windows starts a `.cmd` file from PowerShell with `cmd /c` and its full path, and cmd expands variables in that path before the file runs. Nothing inside the file can prevent it.
+- Fix: `voice-qr.exe`, a copy of the pairing program that `uv` made. It holds the full path of its Python, so it works from another folder.
+- Stops it: `Install-PairCommand` in `install.ps1`; test `test_voice_qr_runs_in_powershell_and_cmd_whatever_the_account_name`.
+
+## Editing a start file could lose the user's own lines
+- Went wrong: the uninstall could drop lines with Latin-1 or NUL bytes from a shell start file, or write back a copy that a full disk had cut short.
+- Cause: `grep` treats such a file as binary in a UTF-8 locale, and `|| true` hid its write errors.
+- Fix: filter with `LC_ALL=C grep -a`, write back only after exit status 0 or 1, and put the file back when adding the line fails halfway.
+- Stops it: `add_start_line`, `put_back_start_file` and `remove_pair_command` in `install.sh`; the byte, full disk and partial write tests in `laptop/tests/test_install_voice_qr.py`.
+
 ## The Lock Screen of the Simulator ignores the status bar time
-- Went wrong: the App Store picture of the Lock Screen showed the real time and an iOS notification, although `simctl status_bar override` had set 9:41.
+- Went wrong: the App Store picture of the Lock Screen showed the real time, an iOS notification and a question from iOS, although `simctl status_bar override` had set 9:41.
 - Cause: the override changes only the status bar; the large clock is the clock of the Mac. A new Simulator also gets a notification from iOS itself.
-- Fix: [#114](https://github.com/s10ege/voice-for-terminal/issues/114). The job sets the clock of the Mac shortly before 9:41 for that one test and puts it back; the test clears notifications first.
-- Stops it: `test3LockScreen` in `ios/VoiceForTerminalUITests/AppStoreScreenshotTests.swift` fails unless the Lock Screen shows 9:41, the Live Activity and no notification.
+- Fix: [#114](https://github.com/s10ege/voice-for-terminal/issues/114). The job sets the clock of the Mac shortly before 9:41 for that one test and puts it back; before that minute the test clears notifications and answers the question whether the app may show Live Activities.
+- Stops it: `test3LockScreen` in `ios/VoiceForTerminalUITests/AppStoreScreenshotTests.swift` fails unless the Lock Screen shows 9:41 and the Live Activity, without a notification or question.

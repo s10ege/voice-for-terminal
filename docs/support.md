@@ -20,11 +20,11 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 - Open iOS **Settings -> Apps -> /voice** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
 - On a Mac with macOS 15 or newer, open **System Settings > Privacy & Security > Local Network** and make sure `python3` or `python3.12` is on. This is the Receiver, and without it your iPhone cannot find the Mac on the Wi-Fi. If you had to switch it on, restart the Receiver.
-- If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
+- If the app says the device on this Wi-Fi is not the laptop you paired, type `voice-qr` in a terminal on your computer and scan the Pairing QR code it shows.
 - **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
-- Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
+- Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to type `voice-qr` in a terminal on your computer and scan the Pairing QR code it shows.
 
 ### "This is not your paired Receiver"
 - Your Receiver has shown before that it is the paired one, and this time that answer was missing or wrong. The app sent neither your bearer token nor the recording; it is under **Unsent Clips**.
@@ -68,6 +68,8 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 
 The Receiver works on Windows 10/11, macOS 13+ and Wayland Linux. The commands to stop, start and check it, read its log and show the Pairing QR code again are in the README, for [Windows](../README.md#receiver-commands-on-windows), [macOS](../README.md#receiver-commands-on-macos) and [Linux](../README.md#receiver-commands-on-linux).
 
+To show the Pairing QR code again, type `voice-qr` in a new terminal on your computer. It changes nothing, so phones that are already paired keep working. If the command is not found, run the install command again and answer `y` when it offers to add the command's folder to your PATH.
+
 If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code. On Linux and macOS, that includes making the Receiver's Python environment anew when it is damaged. If an update there stops before it is complete, for example without internet, the installer puts the version from before back.
 
 ### Is the Receiver running?
@@ -76,7 +78,7 @@ Open this address in a browser on the computer itself: `http://127.0.0.1:8765/he
 
 ### The installer stops with "Timed out" or "was not ready after 300 seconds"
 
-The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then run the install command again to see the Pairing QR code.
+The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then type `voice-qr` in a new terminal to see the Pairing QR code. If the command is not found, run the install command again.
 
 ### An upgrade on Windows was interrupted
 
@@ -91,14 +93,14 @@ Only one account on a PC can have the Receiver, so the installer changed nothing
 - **Windows:** Windows Defender Firewall blocks your iPhone until an administrator approves the Receiver once. Run the install command again and answer `y`, then approve the one Windows prompt. The two rules cover only the Receiver's own program, on Private networks, for devices on your local network. Also set your Wi-Fi to **Private network** in Windows.
   - Do not click **Allow** in Windows' own firewall prompt without an administrator account: Windows then creates a rule that blocks the Receiver. Running the install command again and answering `y` removes that rule, with the same approval.
   - If you cannot get administrator approval for the rules, the installer still finishes, but **Same Wi-Fi** does not work yet. **Anywhere (needs Tailscale)** needs no firewall rule, but setting it up on Windows needs PowerShell as administrator once; see [Receiver Setup (Windows)](../README.md#receiver-setup-windows). Without any administrator approval, your iPhone cannot reach the computer.
-- **macOS:** if macOS asks whether Python may accept incoming connections, choose **Allow**. If you chose **Deny**, open **System Settings > Network > Firewall > Options** and allow incoming connections for the Receiver's Python.
+- **macOS:** if macOS asks whether `python3` or `python3.12` may accept incoming connections, choose **Allow**: this is /voice for terminal, a private copy that only it uses. If you chose **Deny**, open **System Settings > Network > Firewall > Options** and allow incoming connections for the Receiver's Python.
 - **Linux:** run the install command again. With `ufw` it asks before it opens TCP port 8766 for your local network; with `firewalld` it prints the commands for that port, and you run them. If your iPhone still does not find the computer with `firewalld`, also allow the name lookup: `sudo firewall-cmd --permanent --add-service=mdns`, then `sudo firewall-cmd --reload`. With another firewall, allow TCP port 8766 and UDP port 5353 (mDNS, the name lookup) from your local network yourself.
 
 ### The Transcript arrives but nothing is pasted
 
 The app says "Not pasted", shows the text and keeps the recording under **Unsent Clips**. If you paste the text by hand, tap **Discard Clip** or leave it; it is deleted after an hour. The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
 
-- **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
+- **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. macOS calls it `python3` or `python3.12`. This is /voice for terminal: a private copy that only it uses. Switch it on once. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
 - **Windows, classic console window:** WSL and some other programs read the paste keys themselves. Right-click in the window to paste, or use Windows Terminal.
 - **Linux:** the Receiver needs a Wayland session and `omarchy-clipboard-paste-text`, or `wl-copy` with `wtype`. GNOME and KDE Plasma do not accept key presses from `wtype`, so paste by hand there. On Hyprland without Omarchy, the Receiver may not know your desktop session; see [Pasting on Linux](../README.md#pasting-on-linux).
@@ -107,7 +109,7 @@ The app says "Not pasted", shows the text and keeps the recording under **Unsent
 
 The log line `Speech engine:` names the engine, model and device chosen at the start. A later line with `CUDA failed` means the Receiver switched to the processor. With `device = "auto"`, Windows and Linux use an NVIDIA GPU if there is one, else the processor. If the GPU runs out of memory, the Receiver switches to the processor until it restarts. On Windows it also does that for any other CUDA failure; on Linux another CUDA failure is reported as an error. If you added an NVIDIA GPU or driver after installing, run the install command again. See [Graphics Card or Processor](../README.md#graphics-card-or-processor).
 
-/voice for terminal is a personal project. Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary; the first run on a real Intel Mac, and on macOS 13, is still pending.
+/voice for terminal is a personal project. Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary. It has been tried by hand on a Windows computer and on an Intel Mac with macOS 13.
 
 ### The Start-Dictation shortcut does nothing
 

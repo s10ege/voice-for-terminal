@@ -85,6 +85,9 @@ final class SetupFlowUITests: XCTestCase {
         let scanButton = app.buttons["setupFlowScanButton"]
         scrollUntilVisible(scanButton, in: app)
         XCTAssertTrue(scanButton.exists, "Scan Pairing Code button did not appear")
+        let pairingCodeHint = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'voice-qr'")).firstMatch
+        scrollUntilVisible(pairingCodeHint, in: app)
+        XCTAssertTrue(pairingCodeHint.isHittable, "The pairing step does not name the voice-qr command")
         scrollUpUntilVisible(sameWiFiButton, in: app)
         attachScreenshot("2-setup-step2-same-wifi")
 
@@ -146,6 +149,8 @@ final class SetupFlowUITests: XCTestCase {
             app.buttons["scanPairingCodeButton"].waitForExistence(timeout: 5),
             "Skip did not reach Settings"
         )
+        scrollUntilVisible(pairingCodeHint, in: app)
+        XCTAssertTrue(pairingCodeHint.isHittable, "Settings does not name the voice-qr command")
     }
 
     @MainActor
@@ -162,7 +167,13 @@ final class SetupFlowUITests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 5), "Setup Guide link not found")
         link.tap()
 
+        let anywhereText = app.staticTexts["dictateAnywhereText"]
+        XCTAssertTrue(anywhereText.waitForExistence(timeout: 5), "Setup Guide should say where the words land")
+        XCTAssertTrue(anywhereText.label.contains("where your cursor is"))
         XCTAssertTrue(app.staticTexts["installCommandText"].waitForExistence(timeout: 5))
+        let macPermissionNote = app.staticTexts["macPermissionNote"]
+        scrollUntilVisible(macPermissionNote, in: app)
+        XCTAssertTrue(macPermissionNote.label.contains("python3 or python3.12"), "Setup Guide should name the macOS permission entry")
         let sameWiFiButton = app.buttons["connectionModeSameWiFiButton"]
         scrollUntilVisible(sameWiFiButton, in: app)
         XCTAssertTrue(sameWiFiButton.isSelected, "Setup Guide should preselect Same Wi-Fi")
