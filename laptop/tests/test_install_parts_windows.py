@@ -312,6 +312,30 @@ def test_the_exit_code_of_a_program_decides_whether_it_failed(
     assert ("it failed" in result.stdout) == (exit_code != 0)
 
 
+# --- The Pairing QR code in PowerShell ISE ------------------------------------------------------
+
+
+@pytest.mark.parametrize(("ise", "expected"), [("$true", "2588"), ("$false", "0393")])
+def test_powershell_ise_shows_the_blocks_of_the_pairing_code(installer: Installer, ise: str, expected: str) -> None:
+    """ISE reads what a program prints in an old code page; a console shows it without reading it."""
+    program = installer.folder / "pair.py"
+    program.write_text("print(chr(0x2588))", encoding="ascii")
+    installer.replace(
+        f"function Test-Ise {{ {ise} }}\n$PairExe = {quote(sys.executable)}\n$ConfigFile = {quote(program)}\n"
+        "function Install-Receiver { Show-PairingCode }"
+    )
+    text = installer.script.read_text(encoding="ascii")
+    installer.script.write_text(text.replace("@('--config', $ConfigFile)", "@($ConfigFile)"), encoding="ascii")
+
+    result = installer.run(
+        "[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); "
+        f"$code = \"$(& {quote(installer.script)})\"; "
+        "Write-Host ('first {0:x4}, code page {1}' -f [int]$code[0], [Console]::OutputEncoding.CodePage)"
+    )
+
+    assert f"first {expected}, code page 437" in result.stdout
+
+
 # --- Interrupted and failed upgrades ------------------------------------------------------------
 
 
