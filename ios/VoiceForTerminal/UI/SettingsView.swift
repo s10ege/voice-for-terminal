@@ -575,8 +575,10 @@ struct SettingsView: View {
             if try tokenDraft.save(to: settingsStore) {
                 localReceiverAddress = nil
                 removedWiFiReceiver = true
-                connectionStatus = .idle
             }
+            // The result of a test, also of one that still runs, belongs to the token from before.
+            connectionStatus = .idle
+            latestConnectionTest += 1
             saveError = nil
         } catch {
             saveError = error.localizedDescription

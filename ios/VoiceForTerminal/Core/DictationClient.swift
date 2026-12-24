@@ -83,6 +83,7 @@ enum DictationClientError: Error, Equatable, LocalizedError {
     case notPasted(text: String)
     case certificateMismatch
     case notPairedReceiver
+    case wrongToken
     case localNetworkUnreachable(tailscalePaired: Bool)
 
     var errorDescription: String? {
@@ -120,6 +121,8 @@ enum DictationClientError: Error, Equatable, LocalizedError {
             return "The device answering on this Wi-Fi is not the Receiver you paired with. Scan a new pairing code from your computer."
         case .notPairedReceiver:
             return "This is not your paired Receiver. Nothing was sent. Start the Receiver on your computer, or pair again."
+        case .wrongToken:
+            return "The bearer token does not fit this Receiver. Scan its pairing code again, or enter its token."
         case .localNetworkUnreachable(let tailscalePaired):
             if tailscalePaired {
                 return "Can't reach your Receiver on Wi-Fi or over Tailscale. Check that your iPhone is on the same Wi-Fi as the computer, that the Wi-Fi allows devices to reach each other, that the computer is awake, and that Tailscale is connected on both."
@@ -345,10 +348,10 @@ struct DictationClient: Sendable {
         }
     }
 
-    /// Checks that a receiver answers `/health`, trying the same-Wi-Fi address first and Tailscale
-    /// second. Returns the path that worked.
+    /// Checks that a receiver answers `/health` and has the same token, trying the same-Wi-Fi address first
+    /// and Tailscale second. Returns the path that worked.
     func checkHealth(endpoints: ReceiverEndpoints, token: PairedToken) async throws -> ReceiverPath {
-        try await perform(on: endpoints, token: token) { $0.path }
+        try await perform(on: endpoints, token: token, isConnectionTest: true) { $0.path }
     }
 
     func uploadAudioData(
@@ -422,6 +425,7 @@ struct DictationClient: Sendable {
     private func perform<Output>(
         on endpoints: ReceiverEndpoints,
         token: PairedToken,
+        isConnectionTest: Bool = false,
         _ attempt: (Route) async throws -> Output
     ) async throws -> Output {
         let routes = routes(for: endpoints)
@@ -434,6 +438,7 @@ struct DictationClient: Sendable {
                 try await checkReceiver(
                     on: route,
                     token: token,
+                    isConnectionTest: isConnectionTest,
                     timeoutInterval: healthTimeout(for: route, endpoints: endpoints)
                 )
             } catch let error as DictationClientError where error.isConnectionFailure {
@@ -467,7 +472,13 @@ struct DictationClient: Sendable {
 
     /// Checks `/health` without sending the token, and that the Receiver there is the paired one. A Receiver
     /// that has never given a right answer in this Pairing may be older than the check and passes without one.
-    private func checkReceiver(on route: Route, token: PairedToken, timeoutInterval: TimeInterval) async throws {
+    /// The connection test also reports a wrong answer.
+    private func checkReceiver(
+        on route: Route,
+        token: PairedToken,
+        isConnectionTest: Bool,
+        timeoutInterval: TimeInterval
+    ) async throws {
         let challenge = ReceiverChallenge()
         let request = Self.makeHealthRequest(
             baseURL: route.baseURL,
@@ -476,11 +487,13 @@ struct DictationClient: Sendable {
         )
         let (data, response) = try await send(request, using: route.transport)
         let health = Result { try Self.mapHealthResponse(data: data, response: response) }
-        if case .success(let answer) = health,
-           challenge.isAnswered(by: answer, from: route.baseURL, token: token.value) {
+        let answer = try? health.get()
+        if challenge.isAnswered(by: answer, from: route.baseURL, token: token.value) {
             await token.rememberAnswer()
         } else if token.wasAnswered {
             throw DictationClientError.notPairedReceiver
+        } else if isConnectionTest, answer != nil {
+            throw DictationClientError.wrongToken
         }
         _ = try health.get()
     }
