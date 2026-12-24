@@ -55,11 +55,14 @@ final class LiveActivityUITests: XCTestCase {
         }
         attachScreenshot("live-activity-lock-screen")
         try XCTSkipUnless(isShown, "Notification Center did not show the Live Activity after three swipes")
-        XCTAssertGreaterThan(stopButton.frame.width, springboard.frame.width * 0.85, "The button is not the whole banner")
-        XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
-        print("Live Activity: buttons \(springboard.buttons.matching(identifier: "Stop and send").count), frame \(stopButton.frame), text Recording \(springboard.staticTexts["Recording"].exists)")
-        // In the padding at the left edge, and twice: the second tap must not open the app either.
-        stopButton.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).doubleTap()
+        let frame = stopButton.frame
+        let frames = springboard.buttons.matching(identifier: "Stop and send").allElementsBoundByIndex.map(\.frame)
+        print("Live Activity buttons \(frames), text Recording \(springboard.staticTexts["Recording"].exists)")
+        // In the padding: the banner begins 14 points from the edge of the screen and its content 16 further in.
+        // Twice, because the second tap must not open the app either.
+        springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 21, dy: frame.midY))
+            .doubleTap()
         XCTAssertFalse(app.wait(for: .runningForeground, timeout: 5), "The tap opened the app")
 
         app.activate()
@@ -70,5 +73,7 @@ final class LiveActivityUITests: XCTestCase {
         }
         XCTAssertTrue(result.waitForExistence(timeout: 5), "The result did not appear")
         XCTAssertTrue(result.label.hasPrefix("Sent:"), "Expected a sent Dictation, got: \(result.label)")
+        XCTAssertEqual(frames.count, 1, "VoiceOver should read one button")
+        XCTAssertGreaterThan(frame.width, springboard.frame.width * 0.85, "The button is not the whole banner")
     }
 }

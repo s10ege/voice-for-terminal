@@ -145,27 +145,31 @@ private struct TapArea<Content: View>: View {
 
     var body: some View {
         switch tap {
+        // In a Live Activity a button does not make one element of its label, so the label does it itself.
         case .stop where isMain:
-            button(StopDictationIntent())
-                .accessibilityLabel("Stop and send")
+            button(StopDictationIntent()) {
+                area.accessibilityElement(children: .ignore).accessibilityLabel("Stop and send")
+            }
         case .stop:
-            button(StopDictationIntent())
+            button(StopDictationIntent()) { area }
                 .accessibilityRemoveTraits(.isButton)
         case .dismiss where isMain:
-            button(DismissSentDictationIntent())
+            button(DismissSentDictationIntent()) { area.accessibilityElement(children: .combine) }
         case .dismiss, .nothing:
-            button(DismissSentDictationIntent())
+            button(DismissSentDictationIntent()) { area.accessibilityElement(children: .combine) }
                 .accessibilityRemoveTraits(.isButton)
         case .openApp:
             content
         }
     }
 
-    private func button(_ intent: some AppIntent) -> some View {
-        Button(intent: intent) {
-            content.contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    private var area: some View {
+        content.contentShape(Rectangle())
+    }
+
+    private func button(_ intent: some AppIntent, @ViewBuilder label: () -> some View) -> some View {
+        Button(intent: intent, label: label)
+            .buttonStyle(.plain)
     }
 }
 
