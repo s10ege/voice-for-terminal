@@ -33,14 +33,10 @@ final class LiveActivityUITests: XCTestCase {
     /// Notification Center covers it, and then it would look as if the tap had opened it.
     @MainActor
     private func leave(_ app: XCUIApplication) -> Bool {
-        for press in 1...3 {
-            let began = Date()
+        for _ in 1...3 {
             XCUIDevice.shared.press(.home)
-            while app.state == .runningForeground, Date().timeIntervalSince(began) < 10 {
-                Thread.sleep(forTimeInterval: 0.2)
-            }
-            print("Home \(press): app state \(app.state.rawValue) after \(Date().timeIntervalSince(began)) s")
-            if app.state != .runningForeground { return true }
+            // Not a loop with a pause of its own: XCTest hears of a new state only while it waits itself.
+            if app.wait(for: .runningBackground, timeout: 10) || app.state != .runningForeground { return true }
         }
         return false
     }
@@ -66,7 +62,11 @@ final class LiveActivityUITests: XCTestCase {
         XCTAssertTrue(dictateButton.waitForExistence(timeout: 15), "Start Dictation button did not appear")
         dictateButton.tap()
         let status = app.staticTexts["dictationStatusLabel"]
-        XCTAssertTrue(status.waitForExistence(timeout: 15), "Dictation did not start")
+        let error = app.staticTexts["dictationErrorLabel"]
+        XCTAssertTrue(
+            status.waitForExistence(timeout: 15),
+            "Dictation did not start: button \(dictateButton.label), on \(dictateButton.isEnabled), \(error.exists ? error.label : "no error")"
+        )
         XCTAssertTrue(status.label.contains("Recording"), "Expected Recording, got: \(status.label)")
 
         XCTAssertTrue(leave(app), "The app stays in front after the Home button")

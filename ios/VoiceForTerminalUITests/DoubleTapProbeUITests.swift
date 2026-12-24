@@ -40,21 +40,6 @@ final class DoubleTapProbeUITests: XCTestCase {
     }
 
     @MainActor
-    private func watch(_ app: XCUIApplication, _ name: String, seconds: TimeInterval) {
-        let began = Date()
-        var last = ""
-        while Date().timeIntervalSince(began) < seconds {
-            let now = "\(app.state.rawValue)"
-            if now != last {
-                print(String(format: "OBSERVE %@: %.1f s app state %@", name, Date().timeIntervalSince(began), now))
-                last = now
-            }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        if app.state == .runningForeground { picture(name) }
-    }
-
-    @MainActor
     private func pullDown(_ springboard: XCUIApplication) {
         springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
             .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
@@ -69,16 +54,27 @@ final class DoubleTapProbeUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         print("OBSERVE home returned: app state \(app.state.rawValue)")
         pullDown(springboard)
-        watch(app, "covered", seconds: 12)
+        _ = springboard.buttons["Stop and send"].waitForExistence(timeout: 10)
+        print("OBSERVE covered: app state \(app.state.rawValue)")
+        if app.state == .runningForeground {
+            picture("covered")
+            print("OBSERVE behind within 10 s: \(app.wait(for: .runningBackground, timeout: 10))")
+            picture("covered-10-s")
+        }
         print("OBSERVE end \(Date().timeIntervalSince1970) banner \(springboard.buttons["Stop and send"].exists)")
         XCUIDevice.shared.press(.home)
-        watch(app, "second-home", seconds: 5)
+        print("OBSERVE second home: behind \(app.wait(for: .runningBackground, timeout: 10))")
     }
 
     /// The Failed banner has no button, so a tap opens the app. The same question must notice it.
     @MainActor
     func testControlATapThatOpensTheAppIsNoticed() throws {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let look = XCUIApplication()
+        look.launch()
+        XCTAssertTrue(look.buttons["dictateButton"].waitForExistence(timeout: 30))
+        for _ in 0..<4 where !look.staticTexts["Allowed"].exists && !look.buttons["Allow"].exists { look.swipeUp(velocity: .slow) }
+        print("CONTROL microphone allowed \(look.staticTexts["Allowed"].exists), button Allow \(look.buttons["Allow"].exists)")
         let app = try startRecording(baseURL: "http://localhost:1")
         for _ in 0..<3 {
             XCUIDevice.shared.press(.home)

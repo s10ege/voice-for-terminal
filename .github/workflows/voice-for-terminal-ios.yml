@@ -105,6 +105,7 @@ jobs:
             xcrun simctl bootstatus "$SIM_ID" -b > /dev/null
             sleep 8
             xcrun simctl install "$SIM_ID" "$APP"
+            xcrun simctl privacy "$SIM_ID" grant microphone com.example.voice-for-terminal
           }
           # run <name> <iterations> <class or class/test>
           run() {
@@ -133,14 +134,13 @@ jobs:
           NUMBER=0
           if [ "$MODE" = warm ]; then
             start_simulator
-            BURST_END=$(( $(date +%s) + 13 * 60 ))
-            run burst 1 "$PROBE/testBurst"
-            run control 3 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
-            while [ "$(date +%s)" -lt $(( DEADLINE - 120 )) ]; do
+            run control 1 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
+            while [ "$(date +%s)" -lt $(( DEADLINE - 200 )) ]; do
               NUMBER=$(( NUMBER + 1 ))
               run "double-$NUMBER" 3 "$DOUBLE"
               run "single-$NUMBER" 3 "$SINGLE"
             done
+            run control-last 1 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
           else
             while [ "$(date +%s)" -lt $(( DEADLINE - 120 )) ]; do
               NUMBER=$(( NUMBER + 1 ))
