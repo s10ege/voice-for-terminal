@@ -266,3 +266,6 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: the override changes only the status bar; the large clock is the clock of the Mac. A new Simulator also gets a notification from iOS itself.
 - Fix: [#114](https://github.com/s10ege/voice-for-terminal/issues/114). The job sets the clock of the Mac shortly before 9:41 for that one test and puts it back; the test clears notifications first.
 - Stops it: `test3LockScreen` in `ios/VoiceForTerminalUITests/AppStoreScreenshotTests.swift` fails unless the Lock Screen shows 9:41, the Live Activity and no notification.
+
+- Fix: [#114](https://github.com/s10ege/voice-for-terminal/issues/114). The job sets the clock of the Mac shortly before 9:41 for that one test and puts it back; before that minute the test clears notifications and answers the questions whether the app may show Live Activities (**Allow** the first time, **Always Allow** the next).
+- Stops it: `test3LockScreen` in `ios/VoiceForTerminalUITests/AppStoreScreenshotTests.swift` fails unless the Lock Screen shows 9:41 and the Live Activity, without a notification or question.

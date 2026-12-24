@@ -28,8 +28,9 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 60), "Start Dictation button did not appear")
         XCTAssertTrue(button.isEnabled, "Start Dictation should be enabled with a paired Receiver")
         XCTAssertTrue(notification.waitForNonExistence(timeout: 20), "A notification covers the app")
-        try save("main-screen")
 
+        // The picture is taken after a Dictation and further down, because iOS leaves the field for the
+        // bearer token empty in screenshots.
         startDictation(in: app)
         button.tap()
         let transcript = app.staticTexts["lastDictationText"]
@@ -37,7 +38,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             app.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(transcript.label.hasPrefix("Sent:"), "Expected the Transcript, got: \(transcript.label)")
-        try save("transcript")
+        try save("main-screen")
     }
 
     @MainActor
@@ -51,6 +52,7 @@ final class AppStoreScreenshotTests: XCTestCase {
 
         let next = app.buttons["setupFlowNextButton"]
         XCTAssertTrue(next.waitForExistence(timeout: 60), "The setup flow did not open")
+        try save("install")
         next.tap()
         XCTAssertTrue(app.buttons["connectionModeSameWiFiButton"].waitForExistence(timeout: 30))
         try save("connection-choice")
@@ -73,20 +75,22 @@ final class AppStoreScreenshotTests: XCTestCase {
         let recording = springboard.staticTexts["Recording"]
         let app = try launchPaired()
 
-        // The first Live Activity is slow, and iOS asks once below it whether the app may show them.
-        // Both, and notifications, are out of the way before the minute that counts.
-        startDictation(in: app)
-        lockAndWake()
-        XCTAssertTrue(recording.waitForExistence(timeout: 60), "The Lock Screen does not show the Live Activity")
-        let allow = springboard.buttons["Allow"]
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
-        clearNotifications()
-        unlock(app)
-        app.buttons["dictateButton"].tap()
-        XCTAssertTrue(
-            app.staticTexts["dictationStatusLabel"].waitForNonExistence(timeout: 30),
-            "The Dictation did not end"
-        )
+        // The first Live Activity is slow, and iOS asks below the first one whether the app may show them, and
+        // below the next one whether it may go on. Short Dictations before the minute that counts take care of it.
+        for _ in 0..<4 {
+            startDictation(in: app)
+            lockAndWake()
+            XCTAssertTrue(recording.waitForExistence(timeout: 60), "The Lock Screen does not show the Live Activity")
+            let wasAsked = answerLiveActivityQuestion(timeout: 5)
+            clearNotifications()
+            unlock(app)
+            app.buttons["dictateButton"].tap()
+            XCTAssertTrue(
+                app.staticTexts["dictationStatusLabel"].waitForNonExistence(timeout: 30),
+                "The Dictation did not end"
+            )
+            if !wasAsked { break }
+        }
 
         try waitUntilNineFortyOne()
         lockAndWake()
@@ -104,6 +108,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         startDictation(in: app)
         lockAndWake()
         let isShown = recording.waitForExistence(timeout: 15)
+        _ = answerLiveActivityQuestion(timeout: 1)
         try save("lock-screen-recording")
         let showsTime = clock.exists
 
@@ -111,7 +116,11 @@ final class AppStoreScreenshotTests: XCTestCase {
         XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
         XCTAssertTrue(showsTime, "The Lock Screen clock does not show 9:41")
         XCTAssertTrue(springboard.buttons["Stop and send"].exists, "The Live Activity has no Stop button")
-        XCTAssertFalse(allow.exists, "iOS still asks whether to allow Live Activities")
+        XCTAssertFalse(allowButton.exists, "iOS still asks whether to allow Live Activities")
+        XCTAssertFalse(
+            springboard.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'allow Live Activities'")).firstMatch.exists,
+            "iOS still asks whether to allow Live Activities"
+        )
         XCTAssertFalse(notification.exists, "A notification is on the Lock Screen")
     }
 
@@ -171,6 +180,21 @@ final class AppStoreScreenshotTests: XCTestCase {
             Thread.sleep(forTimeInterval: 3)
         }
         app.activate()
+    }
+
+    /// The first time iOS offers Allow, the next time Always Allow.
+    @MainActor
+    private var allowButton: XCUIElement {
+        springboard.buttons.matching(NSPredicate(format: "label IN {'Allow', 'Always Allow'}")).firstMatch
+    }
+
+    /// Returns whether iOS asked.
+    @MainActor
+    private func answerLiveActivityQuestion(timeout: TimeInterval) -> Bool {
+        guard allowButton.waitForExistence(timeout: timeout) else { return false }
+        allowButton.tap()
+        XCTAssertTrue(allowButton.waitForNonExistence(timeout: 10), "The question about Live Activities stays")
+        return true
     }
 
     /// iOS itself sends one on a new Simulator. Its label starts with the app and how long ago it came.

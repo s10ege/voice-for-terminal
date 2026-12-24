@@ -38,20 +38,20 @@ LINES = {
     "lock-screen-widget": "Start from the Lock Screen",
     "lock-screen-recording": "Tap Stop, and it is sent",
     "computer": "In a mail, a document, a terminal",
-    "transcript": "See the Transcript here too",
     "connection-choice": "Same Wi-Fi or Anywhere",
     "pairing-question": "Pair once with a QR code",
+    "install": "One line installs the Receiver",
 }
 SETS = {
     # pairing, lock-screen-widget and computer are partly or completely drawn.
     "store": ("main-screen", "pairing", "lock-screen-widget", "lock-screen-recording", "computer"),
-    "store-real": ("main-screen", "lock-screen-recording", "transcript", "connection-choice", "pairing-question"),
+    "store-real": ("main-screen", "lock-screen-recording", "connection-choice", "pairing-question", "install"),
 }
 # Caption and alt text in the README.
 README = {
     "main-screen": (
         "Main screen",
-        "Main screen of the iPhone app with a paired Receiver and the Start Dictation button",
+        "Main screen of the iPhone app after a Dictation, with the Transcript under Last Dictation",
     ),
     "pairing": (
         "Pairing",
