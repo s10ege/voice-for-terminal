@@ -149,6 +149,7 @@ private struct TapArea<Content: View>: View {
         case .stop where isMain:
             button(StopDictationIntent()) {
                 area.accessibilityElement(children: .ignore).accessibilityLabel("Stop and send")
+                    .accessibilityValue("Recording")
             }
         case .stop:
             button(StopDictationIntent()) { area }
