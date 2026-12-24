@@ -656,6 +656,7 @@ def test_the_path_of_the_account_changes_by_exactly_one_folder(
             assert winreg.QueryValueEx(key, "Path") == (before or "", getattr(winreg, kind or "REG_EXPAND_SZ"))
 
             # The line it prints after a no does the same, also when it is run twice.
+            add_pair_program(installer)  # The uninstall removed it.
             installer.replace(fakes + answer_with("n"))
             result = installer.run()
             (line,) = (line for line in result.stdout.splitlines() if "SetValue('Path'" in line)
