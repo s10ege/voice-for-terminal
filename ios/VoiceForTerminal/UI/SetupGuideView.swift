@@ -42,7 +42,8 @@ struct SetupGuideView: View {
             } header: {
                 Label("Trigger: Round Lock Screen Widget", systemImage: "circle.circle")
             } footer: {
-                Text("Needs Face ID or your passcode first.")
+                Text("Needs Face ID or your passcode first. If iOS does not allow the start, open the app and start there.")
+                    .accessibilityIdentifier("guideWidgetFooter")
             }
 
             Section {

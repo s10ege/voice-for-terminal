@@ -199,7 +199,7 @@ Every upload gets its own build number: the archive time in seconds since 1970 (
    - Tap **Done**.
 4. **Assign to the Action Button (iPhone 15 Pro and newer):**
    - Open iOS **Settings** -> **Action Button** -> swipe to **Controls** -> tap **Choose a Control** -> search for **/voice for terminal** -> select **Dictate**.
-5. *(Optional)* **Add the round widget:** Customize the Lock Screen as in step 3, tap the row under the clock, choose **/voice for terminal** and add **Dictate**. It works after Face ID or the passcode.
+5. *(Optional)* **Add the round widget:** Customize the Lock Screen as in step 3, tap the row under the clock, choose **/voice for terminal** and add **Dictate**. A tap needs Face ID or the passcode first. If iOS does not allow the start, open the app and start there.
 6. *(Optional)* Add **Dictate** to Control Center via the `+` button in Control Center. **Start Dictation** is also registered automatically as an App Shortcut for Siri, Spotlight, and the Action Button picker right after install, and tapping a laptop `ntfy` notification (its `ntfy_click_url` defaults to `"voice-for-terminal://dictate"`) opens /voice for terminal straight into recording. The one-time iOS placement steps are available inside the app under **Setup Guide**, alongside links to the [Privacy Policy](../docs/privacy.md) and [Support](../docs/support.md).
 
 ## Local Development (macOS)
