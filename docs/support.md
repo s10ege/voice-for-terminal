@@ -2,6 +2,10 @@
 
 /voice for terminal is an open-source iOS client for dictating to your own self-hosted /voice for terminal laptop receiver. It also includes an in-app **Offline Mic Test** that works without any server.
 
+## Getting the App
+
+See [Get the App](../README.md#get-the-app) for the install link, instructions and launch status.
+
 ## Testing Without a Server
 
 1. Open **/voice for terminal** on your iPhone. If the setup flow opens, tap **Skip**.
@@ -12,7 +16,7 @@
 
 ### Connection test fails (`Test Connection`)
 - Check that the Receiver runs on your computer: [Is the Receiver running?](#is-the-receiver-running)
-- Confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often stop devices from reaching each other, and a sleeping laptop does not answer.
+- **Same Wi-Fi** (default, nothing extra to install): confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often block device-to-device traffic, and a sleeping laptop does not answer.
 - Open iOS **Settings -> Apps -> /voice for terminal** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
 - If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
@@ -32,6 +36,8 @@
 ### Dictation does not start while locked
 - Unlock your iPhone once after a restart. The app can then read your Pairing while locked.
 - Check **Dictation** in the app for the reason. A short message also appears on the Lock Screen when iOS allows it. If you have not paired yet, tap **Scan Pairing Code**.
+- `iOS did not allow the microphone from the Lock Screen. Open the app and start there.` means iOS refused a start from outside the app (`cannotInterruptOthers` or `cannotStartRecording`). Open the app to start a Dictation. `Another app or a call is using the microphone. Try again afterwards.` is used for `insufficientPriority` and `isBusy` only.
+- A failed microphone start also shows a small `Code: ...` under **Dictation**, for example `Code: AVAudioSession 560557684`, readable with VoiceOver. Include it when reporting the problem. It appears only inside the app, clears on the next start or a different error, and is never shown on the Lock Screen. There is no automatic second start.
 - Under **Device Permissions**, tap **Allow** for the microphone. If you denied access earlier, tap **Open Settings** and turn on **Microphone**. If a call or another app is using it, try again afterwards.
 - Open /voice for terminal once and ensure **Microphone** shows `Allowed` and **Live Activities** shows `Enabled`.
 - Open iOS **Settings -> Face ID & Passcode -> Allow Access When Locked** and enable **Control Center**, **Lock Screen Widgets**, and **Live Activities**.

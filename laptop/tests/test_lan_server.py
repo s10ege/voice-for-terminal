@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import contextlib
 from contextlib import contextmanager
 import http.client
 import json
@@ -17,6 +18,7 @@ import time
 
 import pytest
 from test_server import CHALLENGE, _expected_answer, wait_for_health
+from tornado.iostream import IOStream
 
 from voice_for_terminal import server as server_module, tls
 from voice_for_terminal.config import Config
@@ -384,19 +386,48 @@ def test_a_slow_upload_that_keeps_sending_is_not_cut_off(identity: tls.TlsIdenti
     assert b"merhaba Claude Code" in response
 
 
+def _time_first_close(server: VoiceForTerminalServer) -> list[float]:
+    """Receive the seconds from accepting the first connection to the Receiver closing it."""
+    seconds: list[float] = []
+    start_deadline = server.start_deadline
+
+    def start(stream: IOStream) -> None:
+        server.start_deadline = start_deadline  # Only the first connection is timed.
+        accepted, close = time.monotonic(), stream.close
+
+        def timed_close(*args: object, **kwargs: object) -> None:
+            if not stream.closed():
+                seconds.append(time.monotonic() - accepted)
+            close(*args, **kwargs)
+
+        stream.close = timed_close
+        start_deadline(stream)
+
+    server.start_deadline = start
+    return seconds
+
+
 @pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])
 def test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released(
     identity: tls.TlsIdentity, secure: bool,
 ) -> None:
     with capped_lan_server(identity, max_connections=1, secure=secure, connection_timeout=1) as server:
+        closed_after = _time_first_close(server)
         with _socket(identity, server, secure) as conn:
             conn.settimeout(3)
-            deadline = time.monotonic() + 8
-            with pytest.raises(OSError) as closed:
-                while time.monotonic() < deadline:
+            # Send until the Receiver closes, or until the unread replies leave no room for more.
+            with pytest.raises(OSError):
+                while True:
                     conn.sendall(b"GET /health HTTP/1.1\r\nHost: x\r\n\r\n" * 200)
-            assert not isinstance(closed.value, TimeoutError)
+            # Nothing is read yet, and the only slot has to come free.
             _wait_for_health(server, identity if secure else None)
+            # Timed in the Receiver: when a peer that reads nothing hears of the close is up to its system.
+            assert closed_after and closed_after[0] < 3, closed_after
+            # Once the client reads, the end has to reach it.
+            conn.settimeout(30)
+            with contextlib.suppress(ssl.SSLError, ConnectionError):
+                while conn.recv(65536):
+                    pass
 
 
 @pytest.mark.parametrize("secure", [False, True], ids=["http", "https"])

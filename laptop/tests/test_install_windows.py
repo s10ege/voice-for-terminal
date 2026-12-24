@@ -464,8 +464,9 @@ class Machine:
 
 
 def healthy() -> bool:
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # Never ask a proxy for this computer.
     try:
-        with urllib.request.urlopen(HEALTH_URL, timeout=2) as response:
+        with direct.open(HEALTH_URL, timeout=2) as response:
             return json.load(response) == {"ok": True}
     except (OSError, ValueError):
         return False

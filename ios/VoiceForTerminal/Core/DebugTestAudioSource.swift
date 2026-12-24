@@ -89,6 +89,7 @@ final class SampleClipAudioRecorder: AudioRecording {
     }
 
     func startRecording(
+        origin: RecordingOrigin = .app,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
         guard fileManager.fileExists(atPath: clipURL.path) else {
