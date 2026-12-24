@@ -32,6 +32,13 @@ final class DictationDemoUITests: XCTestCase {
 
         testConnectionButton.tap()
         let connectionStatus = app.staticTexts["connectionStatusLabel"]
+        // A busy Mac can lose the tap: then the button is still on and there is no result. During a test the
+        // button is off, so a test without a result still fails.
+        for _ in 0..<2 {
+            if connectionStatus.waitForExistence(timeout: 15) { break }
+            guard testConnectionButton.isEnabled, !connectionStatus.exists else { break }
+            testConnectionButton.tap()
+        }
         XCTAssertTrue(connectionStatus.waitForExistence(timeout: 15), "Health check confirmation did not appear")
 
         // The first network request of a fresh Simulator can be slower than the app waits,

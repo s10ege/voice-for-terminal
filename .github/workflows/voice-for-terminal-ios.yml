@@ -3,6 +3,10 @@ name: voice-for-terminal iOS
 # Temporary on this branch (#146): repeats one test on one Mac.
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        type: string
+        default: fresh
 
 jobs:
   repeat-the-tap:
@@ -32,7 +36,12 @@ jobs:
 
       - name: Generate Xcode project
         working-directory: ios
-        run: xcodegen generate
+        run: |
+          # The same test with one tap, only here.
+          sed -e 's/class LiveActivityUITests/class LiveActivitySingleTapUITests/' -e 's/\.doubleTap()/.tap()/' \
+            VoiceForTerminalUITests/LiveActivityUITests.swift > VoiceForTerminalUITests/LiveActivitySingleTapUITests.swift
+          grep -c "edge.tap()" VoiceForTerminalUITests/LiveActivitySingleTapUITests.swift
+          xcodegen generate
 
       - name: Select iOS Simulator
         id: sim
@@ -75,6 +84,7 @@ jobs:
       - name: Repeat
         env:
           SIM_ID: ${{ steps.sim.outputs.udid }}
+          MODE: ${{ inputs.mode }}
           DEMO_TOKEN: voice-for-terminal-simulator-demo-token
         run: |
           set -euo pipefail
@@ -86,25 +96,8 @@ jobs:
           for _ in $(seq 1 180); do curl -sf http://localhost:8765/health > /dev/null && break; sleep 1; done
           curl -sf -X POST http://localhost:8765/dictate -H "Authorization: Bearer ${DEMO_TOKEN}" \
             -H "Content-Type: audio/mp4" --data-binary @ios/VoiceForTerminalUITests/Resources/sample-dictation.m4a
-          cat > "${RUNNER_TEMP}/ios_log.py" <<'PYTHON'
-          import datetime, re, subprocess, sys
-          text = open(sys.argv[1], errors="replace").read()
-          rounds = re.findall(r"^ROUND (\d+) kind (\w+) \((.*?)\) opened (\w+) .*? began ([\d.]+) tapped ([\d.]+)", text, re.M)
-          chosen = [r for r in rounds if r[3] == "true"][:3] + [r for r in rounds if r[3] == "false"][:int(sys.argv[3])]
-          for number, kind, way, did_open, began, tapped in chosen:
-              stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
-              out = subprocess.run(["xcrun", "simctl", "spawn", sys.argv[2], "log", "show", "--style", "compact", "--info",
-                  "--start", stamp(float(began)), "--end", stamp(float(tapped) + 3), "--predicate",
-                  'process IN {"SpringBoard", "chronod", "VoiceForTerminal", "liveactivitiesd", "linkd", "BackgroundShortcutRunner"} '
-                  'AND NOT subsystem BEGINSWITH "com.apple.dt.xctest" AND NOT subsystem == "com.apple.network" AND NOT subsystem == "com.apple.CFNetwork"'],
-                  capture_output=True, text=True).stdout.splitlines()
-              kept = [line[:300] for line in out if line.startswith("20") and not re.search(r"keep-alive|EventDispatch|expiration timer", line)]
-              print(f"--- round {number}, {kind} {way}, opened {did_open}: {len(kept)} of {len(out)} lines")
-              print("\n".join(kept[:600]), flush=True)
-          PYTHON
           APP=ios/build/DerivedData/Build/Products/Debug-iphonesimulator/VoiceForTerminal.app
           RESULT=0
-          # start_simulator, then: rounds <name> <kinds> <most rounds> <end> <lines of iOS for rounds that went well>
           start_simulator() {
             xcrun simctl shutdown "$SIM_ID" > /dev/null 2>&1 || true
             xcrun simctl erase "$SIM_ID"
@@ -113,36 +106,52 @@ jobs:
             sleep 8
             xcrun simctl install "$SIM_ID" "$APP"
           }
-          rounds() {
+          # run <name> <iterations> <class or class/test>
+          run() {
             TEST_RUNNER_VOICE_FOR_TERMINAL_BASE_URL="http://localhost:8765" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_TOKEN="$DEMO_TOKEN" \
-            TEST_RUNNER_VOICE_FOR_TERMINAL_SERVER_LOG="$LOG" \
-            TEST_RUNNER_VOICE_FOR_TERMINAL_KINDS="$2" \
-            TEST_RUNNER_VOICE_FOR_TERMINAL_ROUNDS="$3" \
-            TEST_RUNNER_VOICE_FOR_TERMINAL_DEADLINE="$4" \
             xcodebuild test-without-building \
               -project ios/VoiceForTerminal.xcodeproj \
               -scheme VoiceForTerminalUITests \
-              -only-testing:VoiceForTerminalUITests/DoubleTapProbeUITests \
+              -only-testing:"VoiceForTerminalUITests/$3" \
+              -test-iterations "$2" \
               -destination "platform=iOS Simulator,id=${SIM_ID}" \
               -derivedDataPath ios/build/DerivedData \
               -resultBundlePath "ios/build/$1.xcresult" \
               CODE_SIGN_STYLE=Manual \
               CODE_SIGN_IDENTITY=- > "${RUNNER_TEMP}/$1.log" 2>&1 || RESULT=1
-            grep -E "^(ROUND|PICTURE)|error:" "${RUNNER_TEMP}/$1.log" | sed "s/^/[$1] /" || tail -30 "${RUNNER_TEMP}/$1.log"
-            python3 "${RUNNER_TEMP}/ios_log.py" "${RUNNER_TEMP}/$1.log" "$SIM_ID" "$5"
+            grep -E "^(Home |OBSERVE|CONTROL|PICTURE|Live Activity buttons)|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$1.log" |
+              sed "s/^/[$1] /" || tail -30 "${RUNNER_TEMP}/$1.log"
           }
+          DOUBLE=LiveActivityUITests
+          SINGLE=LiveActivitySingleTapUITests
+          PROBE=DoubleTapProbeUITests
           set +e
-          START=$(date +%s)
-          start_simulator
-          rounds changes burst,gap 1000 $(( START + 13 * 60 )) 2
           NUMBER=0
-          while [ "$(date +%s)" -lt $(( DEADLINE - 60 )) ]; do
-            NUMBER=$(( NUMBER + 1 ))
-            KIND=double; [ $(( NUMBER % 3 )) -eq 0 ] && KIND=single
+          if [ "$MODE" = warm ]; then
             start_simulator
-            rounds "fresh-$NUMBER" "$KIND" 1 "$DEADLINE" $(( NUMBER == 1 ? 1 : 0 ))
+            run control 2 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
+            while [ "$(date +%s)" -lt $(( DEADLINE - 120 )) ]; do
+              NUMBER=$(( NUMBER + 1 ))
+              run "double-$NUMBER" 3 "$DOUBLE"
+              run "single-$NUMBER" 3 "$SINGLE"
+            done
+          else
+            while [ "$(date +%s)" -lt $(( DEADLINE - 120 )) ]; do
+              NUMBER=$(( NUMBER + 1 ))
+              start_simulator
+              case $(( NUMBER % 3 )) in
+                1) run "watch-$NUMBER" 1 "$PROBE/testObserveTheHomeButton"; run "double-$NUMBER" 1 "$DOUBLE" ;;
+                2) run "double-$NUMBER" 1 "$DOUBLE"; run "single-$NUMBER" 1 "$SINGLE" ;;
+                0) run "single-$NUMBER" 1 "$SINGLE"; run "double-$NUMBER" 1 "$DOUBLE" ;;
+              esac
+            done
+            run control 1 "$PROBE/testControlATapThatOpensTheAppIsNoticed"
+          fi
+          for KIND in double single control; do
+            echo "COUNT $KIND: passed $(cat "${RUNNER_TEMP}/$KIND"*.log | grep -c "Test Case.* passed (") failed $(cat "${RUNNER_TEMP}/$KIND"*.log | grep -c "Test Case.* failed (") skipped $(cat "${RUNNER_TEMP}/$KIND"*.log | grep -c "Test Case.* skipped (")"
           done
+          echo "Home button did not work at once: $(cat "${RUNNER_TEMP}"/double*.log "${RUNNER_TEMP}"/single*.log | grep -c "^Home .: app state 4")"
           kill "$SERVER"
           exit "$RESULT"
 
