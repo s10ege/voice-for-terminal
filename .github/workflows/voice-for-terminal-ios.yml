@@ -146,6 +146,17 @@ jobs:
             exit 1
           }
 
+      - name: Check the SDK and the oldest iOS version
+        run: |
+          PLIST="${RUNNER_TEMP}/release-build/Build/Products/Release-iphoneos/VoiceForTerminal.app/Info.plist"
+          SDK=$(plutil -extract DTSDKName raw "$PLIST")
+          OLDEST=$(plutil -extract MinimumOSVersion raw "$PLIST")
+          echo "Built with ${SDK}, runs on iOS ${OLDEST} and later"
+          if [[ "$SDK" != iphoneos27* || "$OLDEST" != "18.0" ]]; then
+            echo "Expected an iOS 27 SDK and iOS 18.0 as the oldest version" >&2
+            exit 1
+          fi
+
   # Signs manually with the imported Apple Distribution certificate and one App Store
   # provisioning profile per target. Automatic signing archives with a development
   # profile, which Apple cannot create for a team without a registered device; an App
@@ -544,6 +555,24 @@ jobs:
               echo "::warning::Could not export the UI test screenshots"
               exit 1
             }
+
+      - name: Print small pictures
+        if: always()
+        run: |
+          cd ios/build/screenshots
+          python3 - <<'PYTHON'
+          import base64, json, subprocess
+          for test in json.load(open("manifest.json")):
+              for a in test["attachments"]:
+                  name = a["suggestedHumanReadableName"]
+                  if not a["exportedFileName"].endswith(".png"):
+                      continue
+                  subprocess.run(["sips", "-Z", "1100", "-s", "format", "jpeg", "-s", "formatOptions", "60",
+                                  a["exportedFileName"], "--out", "/tmp/s.jpg"], check=True, capture_output=True)
+                  data = base64.b64encode(open("/tmp/s.jpg", "rb").read()).decode()
+                  for i in range(0, len(data), 4000):
+                      print("PIC", name.split("_")[0], data[i:i + 4000])
+          PYTHON
 
       - name: Upload UI test screenshots
         if: always()
