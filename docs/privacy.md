@@ -59,8 +59,8 @@ On your iPhone:
 
 On your computer:
 
-- **macOS, Accessibility:** needed to press `Cmd+V` for you and to read the focused window's title. The permission belongs to the Receiver's own private Python.
-- **macOS, incoming connections:** needed so your iPhone can reach the Receiver.
+- **macOS, Accessibility:** needed to press `Cmd+V` for you and to read the focused window's title. macOS calls the Receiver `python3` or `python3.12`. This is /voice for terminal: a private copy that only it uses. Switch it on once.
+- **macOS, incoming connections:** needed so your iPhone can reach the Receiver. macOS names `python3` or `python3.12` here too.
 - **Windows, one administrator approval (optional):** adds two firewall rules for the Receiver's own program, only on Private networks and only for devices on your local network. The Receiver itself runs without administrator rights.
 - **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges.
 - **macOS 15 and newer, Local Network:** needed so the Receiver can announce itself and your iPhone can find it. macOS asks once and names `python3` or `python3.12`.
