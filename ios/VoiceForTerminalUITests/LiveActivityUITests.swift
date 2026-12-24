@@ -60,6 +60,8 @@ final class LiveActivityUITests: XCTestCase {
 
         let dictateButton = app.buttons["dictateButton"]
         XCTAssertTrue(dictateButton.waitForExistence(timeout: 15), "Start Dictation button did not appear")
+        // The first request of a new Simulator can time out. It is made here, so the Clip has to arrive.
+        connectToReceiver(in: app)
         dictateButton.tap()
         let status = app.staticTexts["dictationStatusLabel"]
         let error = app.staticTexts["dictationErrorLabel"]
