@@ -92,6 +92,18 @@ final class PinnedTransportTests: XCTestCase {
         }
     }
 
+    func testOnlyTheConnectionTestWaitsWhileIOSAsksForLocalNetwork() {
+        var request = URLRequest(url: URL(string: "https://example-host.local:8766/health")!)
+        request.timeoutInterval = 10
+        let test = PinnedURLSessionTransport(expectedFingerprint: "", waitsForLocalNetwork: true)
+        XCTAssertTrue(test.configuration(for: request).waitsForConnectivity)
+        // A Receiver that cannot be reached still ends the test.
+        XCTAssertEqual(test.configuration(for: request).timeoutIntervalForResource, 20)
+
+        let upload = PinnedURLSessionTransport(expectedFingerprint: "")
+        XCTAssertFalse(upload.configuration(for: request).waitsForConnectivity)
+    }
+
     func testNoAnswerFromThePairedReceiverIsNotReportedAsUnreachable() async throws {
         let receiver = try TLSReceiver(answer: nil)
         do {

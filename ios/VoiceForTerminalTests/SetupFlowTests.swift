@@ -86,6 +86,13 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertTrue(ConnectionStatus.connected(.tailscale).isConnected)
     }
 
+    func testOnlyAFailedConnectionTestOffersTestAgain() {
+        XCTAssertTrue(ConnectionStatus.failed("No answer").isFailed)
+        for status in [ConnectionStatus.idle, .testing, .connected(.localNetwork)] {
+            XCTAssertFalse(status.isFailed)
+        }
+    }
+
     func testConnectionModeDefaultsToSameWiFiWithPlainTitles() {
         XCTAssertEqual(SetupConnectionMode.defaultMode, .sameWiFi)
         XCTAssertEqual(

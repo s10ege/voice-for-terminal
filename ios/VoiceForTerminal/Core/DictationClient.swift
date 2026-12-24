@@ -148,6 +148,11 @@ enum DictationClientError: Error, Equatable, LocalizedError {
 }
 
 struct DictationClient: Sendable {
+    /// For the connection test in the app, where iOS may first ask for Local Network.
+    static let connectionTest = DictationClient(pinnedTransport: {
+        PinnedURLSessionTransport(expectedFingerprint: $0.fingerprint, waitsForLocalNetwork: true)
+    })
+
     static let maxBodyBytes = 25 * 1024 * 1024
     static let defaultDictateTimeout: TimeInterval = 30
     static let maxDictateTimeout: TimeInterval = 600

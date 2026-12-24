@@ -235,4 +235,9 @@ enum ConnectionStatus: Equatable {
         if case .connected = self { return true }
         return false
     }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
 }

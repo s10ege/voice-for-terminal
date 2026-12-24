@@ -39,7 +39,7 @@ struct SettingsView: View {
     init(
         coordinator: DictationCoordinator,
         settingsStore: SettingsStore = .shared,
-        client: DictationClient = DictationClient()
+        client: DictationClient = .connectionTest
     ) {
         self.coordinator = coordinator
         self.settingsStore = settingsStore
@@ -385,6 +385,7 @@ struct SettingsView: View {
                     pairingStatus: connectionStatus,
                     pairingError: pairingError,
                     onScan: { Task { await scanPairingCode() } },
+                    onTestAgain: { Task { await testConnection() } },
                     onSkip: { setupFlowGate.dismiss() },
                     onFinish: { setupFlowGate.dismiss() }
                 )
