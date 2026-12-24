@@ -6,7 +6,23 @@ struct SetupGuideView: View {
 
     var body: some View {
         List {
+            Section {
+                Text("Your words land where your cursor is, in a terminal, browser, chat, e-mail or document. On GNOME and KDE Plasma, and in a Windows window that runs as administrator, paste them by hand.")
+                    .accessibilityIdentifier("dictateAnywhereText")
+            }
+
             InstallCommandSection(system: $computerSystem)
+
+            if computerSystem == .macOS {
+                Section {
+                    Text("Pasting needs Accessibility. macOS calls the Receiver python3 or python3.12. This is /voice for terminal: a private copy that only it uses. Switch it on once.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("macPermissionNote")
+                } header: {
+                    Label("Mac permission", systemImage: "lock.shield")
+                }
+            }
 
             ConnectionModeSection(selection: $connectionMode)
 

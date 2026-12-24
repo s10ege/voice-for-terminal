@@ -1,12 +1,12 @@
 # /voice for terminal
 
-Say and read in your terminal
+Dictate wherever you type
 
-Dictate from a locked iPhone directly into the focused window on your computer, using local Whisper. Your iPhone connects over the **Same Wi-Fi** (default, nothing extra to install) or from **Anywhere (needs Tailscale)**.
+Dictate from a locked iPhone, using local Whisper. The words land where your cursor is, in a terminal, browser, chat, e-mail or document. On GNOME and KDE Plasma you [paste them by hand](#pasting-on-linux), and also in a Windows window that runs as administrator. Your iPhone connects over the **Same Wi-Fi** (default, nothing extra to install) or from **Anywhere (needs Tailscale)**.
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode; if iOS does not allow that start, start in the app), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text directly into your terminal (e.g. Claude Code) without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode; if iOS does not allow that start, start in the app), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text where your cursor is, without pressing Enter.
 
 **Get the iPhone app:** [join the test on TestFlight](https://testflight.apple.com/join/PXwx12KZ) now, for early testing. The App Store comes next, for the public launch. See [iPhone Setup](#iphone-setup).
 
@@ -35,7 +35,7 @@ For your first Dictation, click into your terminal, tap **Start Dictation** in t
 | Linux (Wayland) with an NVIDIA GPU | [Linux](#receiver-setup-linux--wayland--hyprland) | the graphics card, `large-v3-turbo` model | about 1.3 GB of CUDA libraries and a 1.6 GB model, plus Python packages |
 | Linux (Wayland) without one | [Linux](#receiver-setup-linux--wayland--hyprland) | the processor, `small` model | a 0.5 GB model, plus Python packages |
 
-**/voice for terminal is a personal project.** Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary; the first run on a real Intel Mac, and on macOS 13, is still pending. Apple Silicon Macs (MLX engine) are verified on GitHub's Apple Silicon CI runners and have not been tested on a desk Mac.
+**/voice for terminal is a personal project.** Older and Intel Macs are tested only on the maintainer's own hardware, and speed there may vary. It has been tried by hand on a Windows computer and on an Intel Mac with macOS 13. Apple Silicon Macs (MLX engine) are verified on GitHub's Apple Silicon CI runners and have not been tested on a desk Mac.
 
 The same on all three systems:
 
@@ -258,7 +258,7 @@ Needs macOS 13 Ventura or newer. Run this in Terminal on the Mac itself (not ove
 curl -fsSL https://raw.githubusercontent.com/s10ege/voice-for-terminal/main/install.sh | bash
 ```
 
-You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source, so Intel Macs and macOS 13 may get older versions of some packages. If there is no complete set for your Mac, it stops with one clear line. A complete set exists for both (checked with uv's resolver in December 2026), but the install is not confirmed yet on a real Intel Mac or on macOS 13.
+You do not need Python, git or Xcode tools: the installer uses only ready-made packages and never builds one from source, so Intel Macs and macOS 13 may get older versions of some packages. If there is no complete set for your Mac, it stops with one clear line. A complete set exists for both (checked with uv's resolver in December 2026). Install, Pairing and Dictation work on an Intel Mac with macOS 13.
 
 The installer:
 
@@ -313,7 +313,7 @@ Both also remove the LaunchAgent. [Uninstall](#uninstall) lists what each one ke
 
 ### Pasting on macOS
 
-The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It turns control characters, line breaks included, into spaces and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand. If that Python is not in the list, click `+`, press `Cmd+Shift+G`, paste the full path the installer printed (the log names it too), and choose **Open**. After you switch it on, the next Dictation should paste; if not, restart the Receiver.
+The Receiver copies each Transcript to the clipboard and sends `Cmd+V`, pressing whichever key types `v` on your current keyboard layout (Turkish F and Dvorak included). It turns control characters, line breaks included, into spaces and never presses Enter. Sending the keystroke needs Accessibility access for the Receiver's Python in **System Settings > Privacy & Security > Accessibility**. macOS calls it `python3` or `python3.12`. This is /voice for terminal: a private copy that only it uses. Switch it on once. The same name appears if macOS asks about incoming connections: choose **Allow**. The Receiver asks macOS for access the first time a paste is blocked. While access is missing, it logs which Python entry to switch on and leaves the Transcript on the clipboard for you to paste by hand. If that Python is not in the list, click `+`, press `Cmd+Shift+G`, paste the full path the installer printed (the log names it too), and choose **Open**. After you switch it on, the next Dictation should paste; if not, restart the Receiver.
 
 ### Speech engine on macOS
 
@@ -321,7 +321,7 @@ On Apple Silicon with macOS 14 or newer, the Receiver uses MLX Whisper with the 
 
 Intel Macs and Apple Silicon Macs with macOS 13 use `faster-whisper` on the processor with the smaller multilingual `small` model, a download of about 0.5 GB. Mixed Turkish and English may be less accurate on the smaller model. Both engines accept `tr` and `en` for a single Dictation. For mixed speech, leave `language = ""` and omit the language header.
 
-A run on a real Intel Mac is still pending. The installer prints the expected seconds per Dictation. To measure again, or to compare the `base` model from a repository checkout, use native Python 3.12:
+This README has no speed figures for a real Intel Mac. The installer prints the expected seconds per Dictation. To measure again, or to compare the `base` model from a repository checkout, use native Python 3.12:
 
 ```bash
 python3.12 -m venv laptop/.venv
