@@ -1670,16 +1670,38 @@ shell_start_files() {
   esac
 }
 
+put_back_start_file() {
+  local file="$1"
+
+  # Written in place, so a symlinked file stays a symlink.
+  if ! cat "$TMP_CONFIG" >"$file"; then
+    warn "Could not write $file. Its content is kept in $TMP_CONFIG."
+    TMP_CONFIG=""
+    return 1
+  fi
+}
+
 # Adds a line to a start file, on a line of its own when the file does not end with a newline.
 add_start_line() {
   local file="$1"
   local line="$2"
+  local status=1
 
   mkdir -p "$(dirname "$file")" || return 1
-  if [[ -s "$file" && -n "$(tail -c 1 "$file")" ]]; then
-    line=$'\n'"$line"
+  TMP_CONFIG="$(mktemp)" || return 1
+  if [[ ! -e "$file" ]] || cat "$file" >"$TMP_CONFIG"; then
+    if [[ -s "$file" && -n "$(tail -c 1 "$file" | LC_ALL=C tr '\0' x)" ]]; then
+      line=$'\n'"$line"
+    fi
+    if printf '%s\n' "$line" >>"$file"; then
+      status=0
+    elif [[ -e "$file" ]]; then
+      put_back_start_file "$file" || true
+    fi
   fi
-  printf '%s\n' "$line" >>"$file"
+  rm -f "$TMP_CONFIG"
+  TMP_CONFIG=""
+  return "$status"
 }
 
 # Puts voice-qr, a link to the pairing program, into ~/.local/bin and offers to add that folder
@@ -1769,7 +1791,7 @@ install_pair_command() {
 remove_pair_command() {
   local pair_bin="$1"
   local link="$HOME/.local/bin/voice-qr"
-  local file
+  local file status
 
   if [[ -L "$link" && "$(readlink "$link")" == "$pair_bin" ]]; then
     rm -f "$link"
@@ -1784,13 +1806,19 @@ remove_pair_command() {
     elif [[ ! -w "$file" ]]; then
       warn "$file is not writable. Edit it to remove the line that ends with: $PATH_MARK"
     else
-      TMP_CONFIG="$(mktemp)"
-      grep -vF -- "$PATH_MARK" "$file" >"$TMP_CONFIG" || true
-      # Written in place, so a symlinked file stays a symlink.
-      cat "$TMP_CONFIG" >"$file"
+      status=0
+      if TMP_CONFIG="$(mktemp)"; then
+        LC_ALL=C grep -a -vF -- "$PATH_MARK" "$file" >"$TMP_CONFIG" || status=$?
+      else
+        status=2
+      fi
+      if [[ "$status" -gt 1 ]]; then
+        warn "Could not change $file. Edit it to remove the line that ends with: $PATH_MARK"
+      elif put_back_start_file "$file"; then
+        info "Removed the voice-qr line from $file."
+      fi
       rm -f "$TMP_CONFIG"
       TMP_CONFIG=""
-      info "Removed the voice-qr line from $file."
     fi
   done
 }

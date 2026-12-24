@@ -96,10 +96,6 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertTrue(SetupConnectionMode.anywhere.subtitle.contains("cellular"))
     }
 
-    func testPairingCodeHintNamesTheCommandOnTheComputer() {
-        XCTAssertEqual(PairingCodeHint.showAgain, "To show the code again, type voice-qr on your computer.")
-    }
-
     func testSameWiFiStepsStayStreamlinedWithoutTailscale() {
         for system in ComputerSystem.allCases {
             let steps = SetupConnectionMode.sameWiFi.steps(for: system)

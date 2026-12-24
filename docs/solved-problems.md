@@ -224,3 +224,9 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Cause: one startup file cannot cover both Bash modes unless the user's files source each other.
 - Fix: add the marked PATH line to `.bashrc` and the first existing Bash login file, defaulting to `.bash_profile`; report any missing lines and remove them all on uninstall.
 - Stops it: `laptop/tests/test_install_voice_qr.py` runs both Bash modes with independent startup files, existing login-file precedence, partial setup, reruns and uninstall.
+
+## Editing a start file could lose the user's own lines
+- Went wrong: the uninstall could drop lines with Latin-1 or NUL bytes from a shell start file, or write back a copy that a full disk had cut short.
+- Cause: `grep` treats such a file as binary in a UTF-8 locale, and `|| true` hid its write errors.
+- Fix: filter with `LC_ALL=C grep -a`, write back only after exit status 0 or 1, and put the file back when adding the line fails halfway.
+- Stops it: `add_start_line`, `put_back_start_file` and `remove_pair_command` in `install.sh`; the byte, full disk and partial write tests in `laptop/tests/test_install_voice_qr.py`.

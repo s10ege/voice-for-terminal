@@ -316,3 +316,79 @@ def test_uninstall_removes_voice_qr_and_only_its_own_line(tmp_path: Path, flavor
     assert neighbour.exists()
     assert _start_file(h).is_symlink()
     assert real_file.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize("flavor", FLAVORS)
+@pytest.mark.parametrize("locale", ["C.UTF-8", "en_US.UTF-8"])
+@pytest.mark.parametrize(
+    "original",
+    [b"# T\xfcrk\xe7e\nexport MINE=1\n", b"export MINE=1\n# a\0b\nexport OTHER=1\n", b"export MINE=1\n# end\0"],
+    ids=["latin-1", "nul", "nul at the end"],
+)
+def test_install_and_uninstall_keep_the_bytes_of_a_start_file(
+    tmp_path: Path, flavor: str, locale: str, original: bytes
+) -> None:
+    h = _harness(tmp_path, flavor)
+    plain_env = h.env
+    h.env = lambda extra=None: {**plain_env(extra), "LC_ALL": locale}  # type: ignore[method-assign]
+    _start_file(h).write_bytes(original)
+    assert _run_with_terminal(h, "\ny\n").returncode == 0
+    added = _start_file(h).read_bytes()
+    assert added.startswith(original) and MARK.encode() in added
+
+    res = _uninstall(h)
+
+    assert res.returncode == 0, res.stderr
+    assert _start_file(h).read_bytes() == original + (b"" if original.endswith(b"\n") else b"\n")
+
+
+@pytest.mark.parametrize("flavor", FLAVORS)
+@pytest.mark.parametrize(
+    "mktemp",
+    [
+        pytest.param(
+            'ln -s /dev/full "$HOME/full.$$" && echo "$HOME/full.$$"',
+            marks=pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full"),
+        ),
+        "exit 1",
+    ],
+    ids=["full disk", "no temporary file"],
+)
+def test_uninstall_leaves_a_start_file_it_cannot_filter(tmp_path: Path, flavor: str, mktemp: str) -> None:
+    h = _harness(tmp_path, flavor)
+    files = [h.home / ".bashrc", h.home / ".bash_profile"]
+    for file in files:
+        file.write_text("export MINE=1\n", encoding="utf-8")
+    assert _run_with_terminal(h, "\ny\n").returncode == 0
+    before = [file.read_bytes() for file in files]
+    h.remove_bin("mktemp")
+    _write_exec(h.bin_dir / "mktemp", f"#!/bin/sh\n{mktemp}\n")
+
+    res = _uninstall(h)
+
+    assert res.returncode == 0, res.stderr
+    assert [file.read_bytes() for file in files] == before
+    for file in files:
+        (warning,) = (line for line in res.stderr.splitlines() if "WARNING" in line and str(file) in line)
+        assert MARK in warning
+        assert f"Removed the voice-qr line from {file}" not in res.stdout
+
+
+@pytest.mark.parametrize("flavor", FLAVORS)
+def test_a_start_file_line_that_is_only_partly_written_is_taken_back(tmp_path: Path, flavor: str) -> None:
+    """A file size limit cuts the write short, as a full disk does."""
+    h = _harness(tmp_path, flavor)
+    limit = 8 * 1024 * 1024
+    original = (b"# " + b"x" * 61 + b"\n") * (limit // 64 - 1) + b"# " + b"x" * 41 + b"\n"
+    assert limit - 32 < len(original) < limit
+    _start_file(h).write_bytes(original)
+    bash = (h.bin_dir / "bash").resolve()
+    h.remove_bin("bash")
+    _write_exec(h.bin_dir / "bash", f"#!{bash}\ntrap '' XFSZ\nulimit -f {limit // 1024}\nexec {bash} \"$@\"\n")
+
+    res = _run_with_terminal(h, "\ny\n")
+
+    assert res.returncode == 0, res.stderr
+    assert _start_file(h).read_bytes() == original
+    assert _summary(res) == _long_command(h)
+    assert MARK in res.stdout
