@@ -32,7 +32,16 @@ final class DictationDemoUITests: XCTestCase {
 
         testConnectionButton.tap()
         let connectionStatus = app.staticTexts["connectionStatusLabel"]
-        XCTAssertTrue(connectionStatus.waitForExistence(timeout: 10), "Health check confirmation did not appear")
+        XCTAssertTrue(connectionStatus.waitForExistence(timeout: 15), "Health check confirmation did not appear")
+
+        // The first network request of a fresh Simulator can be slower than the app waits,
+        // so a time-out gets at most two more taps. Any other message fails at once.
+        for _ in 0..<2 where connectionStatus.label == "Cannot reach Receiver: The request timed out." {
+            testConnectionButton.tap()
+            // The app removes the old result while it tests. The new one may be there already.
+            _ = connectionStatus.waitForNonExistence(timeout: 2)
+            XCTAssertTrue(connectionStatus.waitForExistence(timeout: 15), "No new health check result appeared")
+        }
         XCTAssertTrue(
             connectionStatus.label.contains("Connected"),
             "Expected connected status, got: \(connectionStatus.label)"
