@@ -152,6 +152,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `work_from_home_folder` in `install.sh`; tests `test_install_and_uninstall_work_the_same_from_any_folder`, `test_install_works_the_same_from_any_folder`, `test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in` and `test_relative_path_lists_keep_the_callers_folders`.
 
+## macOS can refuse the announcement on the local network
+- What it does now: the Receiver sends one empty mDNS packet after it registered its name. When every address refuses it, the log says so and names the setting, instead of "Announced". The installer explains the question on macOS 15 and newer.
+- Why this way: macOS asks for Local Network access for a [LaunchAgent](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and `zeroconf` logs a refused packet but does not raise the error.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_refusal` in `laptop/voice_for_terminal/discovery.py` and `explain_local_network` in `install.sh`; tests `test_the_log_says_when_the_announcement_cannot_be_sent` and `test_macos_15_and_newer_explain_the_local_network_question`.
+
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.
 

@@ -384,6 +384,16 @@ def test_macos_older_than_13_is_refused_with_nothing_installed(tmp_path: Path, v
     assert not any(c.startswith(("uv", "curl", "launchctl bootstrap")) for c in h.calls())
 
 
+@pytest.mark.parametrize(("version", "asks"), [("14.5", False), ("15.0", True), ("26.1", True)])
+def test_macos_15_and_newer_explain_the_local_network_question(tmp_path: Path, version: str, asks: bool) -> None:
+    h = _mac(tmp_path, macos_version=version)
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert ("Privacy & Security > Local Network" in res.stdout) is asks
+
+
 def test_macos_13_is_accepted(tmp_path: Path) -> None:
     h = _mac(tmp_path, macos_version="13.7", machine="x86_64")
 

@@ -1157,6 +1157,12 @@ explain_incoming_connections() {
   info "Choose Allow: without it the Receiver cannot hear your iPhone. If you chose Deny, open System Settings > Network > Firewall > Options and allow incoming connections for the Python listed there."
 }
 
+# From macOS 15 on, a LaunchAgent may announce itself on the local network only after a yes.
+explain_local_network() {
+  info "When the Receiver starts, macOS may ask whether python3 or python3.12 may find devices on your local network. Choose Allow: without it your iPhone cannot find this Mac on the Wi-Fi."
+  info "If you chose Don't Allow, switch it on in System Settings > Privacy & Security > Local Network, then restart the Receiver: launchctl kickstart -k gui/$(id -u)/$LAUNCH_LABEL"
+}
+
 # Succeeds once launchd no longer knows the LaunchAgent, including when it was never loaded.
 # launchd unloads in the background and gives a process up to 20 seconds to exit.
 stop_launch_agent() {
@@ -1584,6 +1590,9 @@ run_install_macos() {
   fi
 
   explain_incoming_connections
+  if [[ "$MACOS_MAJOR" -ge 15 ]]; then
+    explain_local_network
+  fi
   install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url" "$config_file"
 
   use_tailscale_app_cli
