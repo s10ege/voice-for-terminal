@@ -630,12 +630,12 @@ jobs:
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=-
 
-      # Only the main screen is taken again. All other screens stay those of this run.
+      # Only the dark Lock Screen is taken now. All other screens stay those of this run.
       - name: Get the other screens
         uses: actions/download-artifact@v4
         with:
           name: voice-for-terminal-app-store-screens
-          run-id: 51617495737
+          run-id: 51640359612
           github-token: ${{ github.token }}
           path: ios/build/app-store/raw
 
@@ -695,21 +695,15 @@ jobs:
             xcrun simctl install "$SIM_ID" "$APP"
             xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
             # A slow Simulator can fail to open the app or miss the minute, so each test has a second attempt.
-            main_screen() {
-              rm -f "$RAW/token-field.txt" "$RAW/main-screen.png"
-              (
-                until [ -f "$RAW/token-field.txt" ]; do sleep 0.5; done
-                xcrun simctl io "$SIM_ID" screenshot --mask=ignored "$RAW/capture.png"
-                mv "$RAW/capture.png" "$RAW/main-screen.png"
-              ) &
-              CAPTURE=$!
-              STATUS=0
-              take "-only-testing:${TESTS}/test1MainScreen" || STATUS=1
-              kill "$CAPTURE" 2>/dev/null || true
-              return "$STATUS"
+            lock_screen() {
+              sudo date "$(date +%m%d)$2$(date +%Y)"
+              take "-only-testing:${TESTS}/$1"
             }
-            main_screen || main_screen || FAILED=1
-            take "-only-testing:${TESTS}/test4LowerMainScreen" || take "-only-testing:${TESTS}/test4LowerMainScreen" || FAILED=1
+            # The round widget shows best on a dark wallpaper. All other pictures stay light.
+            xcrun simctl ui "$SIM_ID" appearance dark
+            lock_screen test3DarkLockScreen 0937 || lock_screen test3DarkLockScreen 0937 || FAILED=1
+            xcrun simctl ui "$SIM_ID" appearance light
+            restore_clock
             xcrun simctl shutdown "$SIM_ID"
           done
           exit "$FAILED"

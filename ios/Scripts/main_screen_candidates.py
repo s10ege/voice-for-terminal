@@ -34,3 +34,41 @@ for display, sizes in pictures.SIZES.items():
         if used:
             image.save(out / f"{name}.png", optimize=True)
         print(name, "USES THE PART" if used else "keeps the top of the page")
+
+# The round widget: a drawn dark background only when the real wallpaper is too bright behind it.
+import time
+
+from PIL import ImageStat
+
+for display, sizes in pictures.SIZES.items():
+    folder = raw / display
+    size = max(sizes)
+    width, height = size
+    symbol = Image.open(folder / "microphone.png").convert("RGBA")
+    bottom = float((folder / "clock-bottom.txt").read_text())
+
+    shade = Image.linear_gradient("L").resize(size)
+    drawn = Image.composite(Image.new("RGB", size, (7, 9, 20)), Image.new("RGB", size, (24, 34, 72)), shade)
+    draw = ImageDraw.Draw(drawn)
+    date = time.strftime("%A, %B ") + str(int(time.strftime("%d")))
+    draw.text((width / 2, height * 0.094), date, font=fonts.load(fonts.text, width * 0.05, "Semibold"), fill="white", anchor="mm")
+    clock = fonts.load(fonts.text, width * 0.265, "Semibold")
+    draw.text((width / 2, height * (bottom - 0.08)), "9:41", font=clock, fill="white", anchor="mm")
+
+    real = pictures.load_screen(folder, "lock-screen", sizes)
+    row = (round(width * 0.3), round(height * bottom - width * 0.05), round(width * 0.7), round(height * bottom + width * 0.12))
+    brightness = ImageStat.Stat(real.convert("L").crop(row)).mean[0]
+    whole = ImageStat.Stat(real.convert("L")).mean[0]
+    spread = ImageStat.Stat(real.convert("L").crop(row)).stddev[0]
+    use_drawn = brightness >= 100
+    print(f"{display} widget: brightness {brightness:.0f} behind the widget, spread {spread:.0f}, whole screen {whole:.0f}:", "DRAWN BACKGROUND" if use_drawn else "real Lock Screen")
+
+    screen = pictures.widget_screen(drawn, bottom, symbol)
+    picture = pictures.app_store_picture(screen, pictures.LINES["lock-screen-widget"], fonts)
+    results = {f"store-{display}-3-lock-screen-widget": picture}
+    if display == "large":
+        results["github-3-lock-screen-widget"] = pictures.readme_picture(screen)
+    for name, image in results.items():
+        image.save(out / f"candidate-drawn-{name}.png", optimize=True)
+        if use_drawn:
+            image.save(out / f"{name}.png", optimize=True)
