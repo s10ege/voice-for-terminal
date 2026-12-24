@@ -1314,11 +1314,15 @@ def _script_that_waits_one_second_for_tailscale(tmp_path: Path) -> Path:
     return _write_exec(tmp_path / "install.sh", text.replace("TAILSCALE_SERVE_TIMEOUT=120", "TAILSCALE_SERVE_TIMEOUT=1"))
 
 
+@pytest.mark.parametrize("wrapper", [False, True])
 def test_install_goes_on_without_tailscale_when_nobody_enables_serve(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrapper: bool
 ) -> None:
     h = InstallerHarness(tmp_path)
     h.set_tailscale(serve_mode="enable-link-wait")
+    if wrapper:  # A script that starts the real program and waits for it.
+        (h.bin_dir / "tailscale").rename(h.bin_dir / "tailscale-program")
+        _write_exec(h.bin_dir / "tailscale", f'#!/usr/bin/env bash\n"{h.bin_dir}/tailscale-program" "$@"\nexit $?\n')
     monkeypatch.setitem(globals(), "INSTALL_SCRIPT", _script_that_waits_one_second_for_tailscale(tmp_path))
 
     res = h.run()

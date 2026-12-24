@@ -143,7 +143,7 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Stops it: `begin_update`, `undo_update`, `finish_update` and `ensure_receiver_packages` in `install.sh`; tests `test_macos_pending_update_recovers_before_installation` and the Linux and macOS environment repair tests.
 
 ## The installer does not wait without an end at Tailscale
-- What it does now: `install.sh` stops `tailscale serve` after `TAILSCALE_SERVE_TIMEOUT` seconds and goes on to the Pairing QR code for the Wi-Fi.
+- What it does now: `install.sh` stops `tailscale serve`, and any program it started, after `TAILSCALE_SERVE_TIMEOUT` seconds and goes on to the Pairing QR code for the Wi-Fi.
 - Why this way: `tailscale serve` can wait for the user to enable Serve in a browser, and macOS has no `timeout` command, so the Receiver's Python limits it.
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `start_tailscale_serve` in `install.sh`; test `test_install_goes_on_without_tailscale_when_nobody_enables_serve`.

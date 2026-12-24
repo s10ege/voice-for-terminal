@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gc
 import io
 import logging
@@ -550,19 +551,31 @@ def test_an_mlx_model_on_disk_is_used_when_the_download_check_fails(monkeypatch:
     assert load_transcriber(Config(), APPLE_SILICON)[1].engine == "mlx"
 
 
-@pytest.mark.parametrize("error", [RepositoryNotFoundError, HFValidationError])
-def test_a_model_that_is_not_on_the_hub_still_falls_back(
-    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+@pytest.mark.parametrize(
+    ("model", "error"),
+    [
+        ("example/missing", RepositoryNotFoundError.__new__(RepositoryNotFoundError)),
+        ("not a name", HFValidationError()),
+        ("medium", ConnectionError("connection lost")),
+        ("", OSError(errno.ENOSPC, "No space left on device")),
+    ],
+    ids=["missing", "invalid", "faster-whisper-name-offline", "disk-full"],
+)
+def test_a_download_that_cannot_succeed_still_falls_back(
+    monkeypatch: pytest.MonkeyPatch, model: str, error: Exception
 ) -> None:
     _install_fake_mlx(monkeypatch, [])
+    monkeypatch.setattr(transcribe.time, "sleep", lambda seconds: pytest.fail("the download was tried again"))
     monkeypatch.setattr(faster_whisper, "WhisperModel", lambda model, **kw: None)
 
     def download(model: str, **kwargs: object) -> str:
-        raise error.__new__(error)
+        raise error
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", download)
 
-    assert load_transcriber(Config(model="medium"), APPLE_SILICON)[1].model == "medium"
+    _, choice = load_transcriber(Config(model=model), APPLE_SILICON)
+
+    assert (choice.engine, choice.model) == ("faster-whisper", "medium" if model == "medium" else "small")
 
 
 def test_mlx_silent_clip_gives_an_empty_transcript_and_pastes_nothing(

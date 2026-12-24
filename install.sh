@@ -670,19 +670,31 @@ start_tailscale_serve() {
   local local_url="$2"
 
   "$python_bin" - "$local_url" "$TAILSCALE_SERVE_TIMEOUT" <<'PY'
+import os
 import signal
 import subprocess
 import sys
 
-signal.signal(signal.SIGINT, signal.SIG_DFL)
+# A process group of its own, because `tailscale` can be a script that starts the real program.
+serve = subprocess.Popen(
+    ["tailscale", "serve", "--bg", sys.argv[1]],
+    stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True,
+)
+
+
+def stop(signum, _frame):
+    os.killpg(serve.pid, signal.SIGKILL)
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(signum, stop)
 try:
-    serve = subprocess.run(
-        ["tailscale", "serve", "--bg", sys.argv[1]],
-        stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=float(sys.argv[2]),
-    )
+    sys.exit(serve.wait(timeout=float(sys.argv[2])))
 except subprocess.TimeoutExpired:
+    os.killpg(serve.pid, signal.SIGKILL)
     sys.exit(124)
-sys.exit(serve.returncode)
 PY
 }
 

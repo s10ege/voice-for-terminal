@@ -13,6 +13,14 @@ import pytest
 from voice_for_terminal import discovery, tls
 
 
+_real_send_empty_query = discovery._send_empty_query
+
+
+@pytest.fixture(autouse=True)
+def _no_real_packets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discovery, "_send_empty_query", lambda address: None)
+
+
 @dataclass
 class FakeIp:
     ip: object
@@ -227,7 +235,7 @@ def test_the_empty_query_goes_to_the_multicast_group(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(discovery.socket, "socket", FakeSocket)
 
-    discovery._send_empty_query("192.168.1.20")
+    _real_send_empty_query("192.168.1.20")
 
     assert sent == [
         (socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton("192.168.1.20")),

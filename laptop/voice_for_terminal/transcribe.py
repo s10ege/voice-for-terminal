@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
+import errno
 import gc
 import glob
 import io
@@ -354,6 +355,9 @@ def _download_mlx_model(model: str) -> str:
         except (HFValidationError, RepositoryNotFoundError):
             raise
         except Exception as exc:
+            # Without a "/" it is a faster-whisper name, and a full disk may still have room for the smaller model.
+            if "/" not in model or getattr(exc, "errno", None) == errno.ENOSPC:
+                raise
             try:
                 return snapshot_download(model, local_files_only=True)
             except Exception:
