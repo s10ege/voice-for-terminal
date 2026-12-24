@@ -4,20 +4,38 @@ import Foundation
 enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
     case failedToStart
     case microphoneBusy
+    case backgroundStartNotAllowed
 
-    static func startFailure(_ error: Error) -> AudioRecorderError {
+    static func startFailure(_ error: Error, origin: RecordingOrigin) -> AudioRecorderError {
         let system = error as NSError
-        let busy: [AVAudioSession.ErrorCode] = [.insufficientPriority, .cannotInterruptOthers, .isBusy]
-        if system.domain == NSOSStatusErrorDomain, busy.contains(where: { Int($0.rawValue) == system.code }) {
+        guard system.domain == NSOSStatusErrorDomain else { return .failedToStart }
+        // Apple describes both codes as a start from the background: without and with mixing.
+        let background: [AVAudioSession.ErrorCode] = [.cannotInterruptOthers, .cannotStartRecording]
+        if origin == .intent, background.contains(where: { Int($0.rawValue) == system.code }) {
+            return .backgroundStartNotAllowed
+        }
+        let busy: [AVAudioSession.ErrorCode] = [.insufficientPriority, .isBusy]
+        if busy.contains(where: { Int($0.rawValue) == system.code }) {
             return .microphoneBusy
         }
         return .failedToStart
+    }
+
+    /// The system's error for a report, shown only inside the app.
+    static func reportCode(for error: Error) -> String {
+        // AVAudioRecorder.record() only returns false, without a code.
+        if error is AudioRecorderError { return "AVAudioRecorder" }
+        let system = error as NSError
+        let domain = system.domain == NSOSStatusErrorDomain ? "AVAudioSession" : system.domain
+        return "\(domain) \(system.code)"
     }
 
     var errorDescription: String? { String(localized: localizedStringResource) }
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
+        case .backgroundStartNotAllowed:
+            return "iOS did not allow the microphone from the Lock Screen. Open the app and start there."
         case .microphoneBusy:
             return "Another app or a call is using the microphone. Try again afterwards."
         case .failedToStart:
@@ -26,12 +44,42 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
     }
 }
 
+/// The session operations used by capture, injectable without a physical microphone.
+@MainActor
+protocol RecordingAudioSession: AnyObject {
+    func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
+}
+
+extension AVAudioSession: RecordingAudioSession {}
+
+/// The recorder operations used by capture, including a refused record() start.
+@MainActor
+protocol AudioCapturing: AnyObject {
+    var currentTime: TimeInterval { get }
+    var isRecording: Bool { get }
+    var isMeteringEnabled: Bool { get set }
+    func record() -> Bool
+    func stop()
+    func updateMeters()
+    func averagePower(forChannel channelNumber: Int) -> Float
+}
+
+extension AVAudioRecorder: AudioCapturing {}
+
+/// The caller supplies the origin; background state does not determine session policy.
+enum RecordingOrigin: Sendable {
+    case app
+    case intent
+}
+
 /// Abstraction over audio capture so Debug UI tests can feed a bundled sample clip
 /// through `DictationCoordinator` without touching Release builds.
 @MainActor
 protocol AudioRecording: AnyObject {
     var requiresMicrophonePermission: Bool { get }
     func startRecording(
+        origin: RecordingOrigin,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL
     func stopRecording() -> URL?
@@ -78,7 +126,9 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
 
     private let recordingsDirectory: URL
     private let filePrefix: String
-    private var recorder: AVAudioRecorder?
+    private let session: RecordingAudioSession
+    private let makeRecorder: @MainActor (URL, [String: Any]) throws -> AudioCapturing
+    private var recorder: AudioCapturing?
     private var meterTimer: Timer?
     private var silenceDetector: SilenceDetector
     private var onMeter: (@MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void)?
@@ -88,35 +138,53 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     init(
         silenceDetector: SilenceDetector = SilenceDetector(),
         recordingsDirectory: URL = AudioRecorder.recordingsDirectory,
-        filePrefix: String = "dictation"
+        filePrefix: String = "dictation",
+        session: RecordingAudioSession? = nil,
+        makeRecorder: (@MainActor (URL, [String: Any]) throws -> AudioCapturing)? = nil
     ) {
         self.silenceDetector = silenceDetector
         self.recordingsDirectory = recordingsDirectory
         self.filePrefix = filePrefix
+        self.session = session ?? AVAudioSession.sharedInstance()
+        self.makeRecorder = makeRecorder ?? { try AVAudioRecorder(url: $0, settings: $1) }
     }
 
     func startRecording(
+        origin: RecordingOrigin = .app,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
-        try startRecording(onMeter: { _, _ in }, onAutoStop: onAutoStop)
+        try startRecording(origin: origin, onMeter: { _, _ in }, onAutoStop: onAutoStop)
     }
 
     func startRecording(
         onMeter: @escaping @MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
-        let directory = try prepareRecordingsDirectory()
-        let fileURL = directory.appendingPathComponent("\(filePrefix)-\(UUID().uuidString).m4a")
+        try startRecording(origin: .app, onMeter: onMeter, onAutoStop: onAutoStop)
+    }
 
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .default)
-        try session.setActive(true)
-
+    private func startRecording(
+        origin: RecordingOrigin,
+        onMeter: @escaping @MainActor (_ powerDB: Float, _ duration: TimeInterval) -> Void,
+        onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
+    ) throws -> URL {
+        var attemptedFileURL: URL?
         do {
-            let newRecorder = try AVAudioRecorder(url: fileURL, settings: Self.recordingSettings)
+            let directory = try prepareRecordingsDirectory()
+            let fileURL = directory.appendingPathComponent("\(filePrefix)-\(UUID().uuidString).m4a")
+            attemptedFileURL = fileURL
+
+            if origin == .intent {
+                // Bluetooth headphones stay an output for other apps; their microphone is not used.
+                try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetoothA2DP])
+            } else {
+                try session.setCategory(.record, mode: .default, options: [])
+            }
+            try session.setActive(true, options: [])
+
+            let newRecorder = try makeRecorder(fileURL, Self.recordingSettings)
             newRecorder.isMeteringEnabled = true
             guard newRecorder.record() else {
-                deactivateSession()
                 throw AudioRecorderError.failedToStart
             }
 
@@ -142,7 +210,9 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
             return fileURL
         } catch {
             deactivateSession()
-            try? FileManager.default.removeItem(at: fileURL)
+            if let attemptedFileURL {
+                try? FileManager.default.removeItem(at: attemptedFileURL)
+            }
             throw error
         }
     }
@@ -205,7 +275,7 @@ final class AudioRecorder: AudioRecording, MeteredAudioRecording {
     }
 
     private func deactivateSession() {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func prepareRecordingsDirectory() throws -> URL {

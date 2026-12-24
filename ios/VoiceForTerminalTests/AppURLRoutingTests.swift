@@ -51,6 +51,7 @@ private final class MockURLTestAudioRecorder: AudioRecording {
     }
 
     func startRecording(
+        origin: RecordingOrigin = .app,
         onAutoStop: @escaping @MainActor (SilenceDetector.StopReason) -> Void
     ) throws -> URL {
         startCount += 1
