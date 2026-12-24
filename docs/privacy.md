@@ -61,6 +61,7 @@ On your computer:
 - **macOS, incoming connections:** needed so your iPhone can reach the Receiver.
 - **Windows, one administrator approval (optional):** adds two firewall rules for the Receiver's own program, only on Private networks and only for devices on your local network. The Receiver itself runs without administrator rights.
 - **Linux, `sudo` (optional):** only after you agree, to open the Wi-Fi port in `ufw` for private address ranges.
+- **macOS 15 and newer, Local Network:** needed so the Receiver can announce itself and your iPhone can find it. macOS asks once and names `python3` or `python3.12`.
 - **Linux and macOS, `sudo` for Tailscale (optional):** if Tailscale is signed in but needs operator permission to serve the Receiver, the installer asks first, and Enter means no. Only after a yes does it run `sudo tailscale set --operator` for your account; `sudo` may ask for your password. Your account may from then on manage Tailscale on this computer without `sudo`. Uninstalling does not change this; to take it back, run `sudo tailscale set --operator=""`.
 
 ## Third-Party Services & Tracking

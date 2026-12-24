@@ -159,6 +159,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `begin_update`, `undo_update`, `finish_update` and `ensure_receiver_packages` in `install.sh`; tests `test_macos_pending_update_recovers_before_installation` and the Linux and macOS environment repair tests.
 
+## The installer does not wait without an end at Tailscale
+- What it does now: `install.sh` stops `tailscale serve`, and any program it started, after `TAILSCALE_SERVE_TIMEOUT` seconds and goes on to the Pairing QR code for the Wi-Fi.
+- Why this way: `tailscale serve` can wait for the user to enable Serve in a browser, and macOS has no `timeout` command, so the Receiver's Python limits it.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `start_tailscale_serve` in `install.sh`; test `test_install_goes_on_without_tailscale_when_nobody_enables_serve`.
+
 ## Requests to the Receiver on this computer connect directly
 - What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, `install.ps1` passes `-NoProxy` where PowerShell has it, and `client.py`, which the demo uses, has an empty `ProxyHandler`, so all connect directly even when proxy variables are set.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
@@ -168,6 +174,18 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths in the variables it knows (its own, and the usual ones of `uv`, `pip` and certificates) still count from the caller's folder, including each entry of package and certificate path lists.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
 - Stops it: `work_from_home_folder` in `install.sh`; tests `test_install_and_uninstall_work_the_same_from_any_folder`, `test_install_works_the_same_from_any_folder`, `test_relative_repository_path_is_read_from_the_folder_the_installer_starts_in` and `test_relative_path_lists_keep_the_callers_folders`.
+
+## macOS can refuse the announcement on the local network
+- What it does now: the Receiver sends one empty mDNS packet after it registered its name. When every address refuses it, the log says so and names the setting, instead of "Announced". The installer explains the question on macOS 15 and newer.
+- Why this way: macOS asks for Local Network access for a [LaunchAgent](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), and `zeroconf` logs a refused packet but does not raise the error.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_refusal` in `laptop/voice_for_terminal/discovery.py` and `explain_local_network` in `install.sh`; tests `test_the_log_says_when_the_announcement_cannot_be_sent` and `test_macos_15_and_newer_explain_the_local_network_question`.
+
+## An interrupted download of the MLX model is tried again
+- What it does now: the Receiver downloads the model before MLX loads it, and tries again every 10 seconds when the network fails. It does not wait for what waiting cannot change: an unknown model, offline mode, a wrong Hugging Face token, or a cache folder that is full or cannot be written.
+- Why this way: `hf_xet` reports a full disk only in the text of a `RuntimeError`, and `huggingface_hub` before 2.0 returns a half-downloaded model as complete. Python delivers Ctrl+C to the main thread only, so the download runs there.
+- Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
+- Stops it: `_download_mlx_model` in `laptop/voice_for_terminal/transcribe.py`; tests `test_an_interrupted_mlx_download_is_tried_again`, `test_a_download_that_cannot_succeed_still_falls_back` and `test_ctrl_c_reaches_the_mlx_model_download`.
 
 ## Pull request text can pick up log lines
 - The review pipeline copies live logs into its evidence, so check the pull request description for local details before merging.

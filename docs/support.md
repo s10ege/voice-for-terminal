@@ -19,6 +19,7 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 - **Same Wi-Fi** (default, nothing extra to install): confirm your iPhone and laptop are on the same Wi-Fi. Guest and public Wi-Fi often block device-to-device traffic, and a sleeping laptop does not answer.
 - Open iOS **Settings -> Apps -> /voice** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
+- On a Mac with macOS 15 or newer, open **System Settings > Privacy & Security > Local Network** and make sure `python3` or `python3.12` is on. This is the Receiver, and without it your iPhone cannot find the Mac on the Wi-Fi. If you had to switch it on, restart the Receiver.
 - If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
 - **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 

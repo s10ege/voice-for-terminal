@@ -19,6 +19,7 @@ LAUNCH_LABEL="voice-for-terminal"
 MACOS_MIN_MAJOR=13
 MACOS_MAJOR=""
 MODEL_DOWNLOAD_SIZE=""
+TAILSCALE_SERVE_TIMEOUT=120
 TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
 TMP_DIR=""
@@ -717,6 +718,42 @@ install_systemd_service() {
   fi
 }
 
+# Runs `tailscale serve`, which can wait without an end for the user to enable Serve in a browser.
+# Exits with 124 when it had to be stopped. macOS has no `timeout` command.
+start_tailscale_serve() {
+  local python_bin="$1"
+  local local_url="$2"
+
+  "$python_bin" - "$local_url" "$TAILSCALE_SERVE_TIMEOUT" <<'PY'
+import os
+import signal
+import subprocess
+import sys
+
+# A process group of its own, because `tailscale` can be a script that starts the real program.
+serve = subprocess.Popen(
+    ["tailscale", "serve", "--bg", sys.argv[1]],
+    stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True,
+)
+
+
+def stop(signum, _frame):
+    os.killpg(serve.pid, signal.SIGKILL)
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
+for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    if signal.getsignal(signum) != signal.SIG_IGN:  # nohup ignores SIGHUP.
+        signal.signal(signum, stop)
+try:
+    sys.exit(serve.wait(timeout=float(sys.argv[2])))
+except subprocess.TimeoutExpired:
+    os.killpg(serve.pid, signal.SIGKILL)
+    sys.exit(124)
+PY
+}
+
 # Like `tee /dev/stderr`, but writes through the inherited stderr: tee reopens
 # /dev/stderr with O_TRUNC, which wipes a redirected install log.
 tee_to_stderr() {
@@ -789,7 +826,7 @@ configure_tailscale_serve() {
   local root_state
   local attempt
 
-  info "Exposing $local_url over Tailscale HTTPS..."
+  info "Exposing $local_url over Tailscale HTTPS. If Tailscale prints a link, open it now: after $((TAILSCALE_SERVE_TIMEOUT / 60)) minutes the installer goes on without Tailscale..."
 
   for attempt in 1 2; do
     if ! root_state="$(check_tailscale_root "$python_bin" "$local_url")"; then
@@ -800,7 +837,7 @@ configure_tailscale_serve() {
     fi
 
     set +e
-    serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee_to_stderr)"
+    serve_out="$(start_tailscale_serve "$python_bin" "$local_url" 2>&1 | tee_to_stderr)"
     serve_rc=$?
     set -e
 
@@ -813,6 +850,9 @@ configure_tailscale_serve() {
     fi
   done
 
+  if [[ "$serve_rc" -eq 124 ]]; then
+    die "Tailscale was still waiting after $((TAILSCALE_SERVE_TIMEOUT / 60)) minutes. $TAILSCALE_ENABLE_HINT"
+  fi
   if [[ "$serve_rc" -ne 0 ]]; then
     if is_tailscale_https_error "$serve_out"; then
       die "Tailscale HTTPS certificates (or Serve) are not enabled on your tailnet. $TAILSCALE_ENABLE_HINT"
@@ -1040,7 +1080,8 @@ require_macos_install_dir() {
   if [[ -e "$install_dir/.git" ]]; then
     die "$install_dir is a git checkout, not an install made by this installer, so nothing was removed. Move it elsewhere, or delete it yourself, then re-run."
   fi
-  if [[ ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/runtime" ]]; then
+  if [[ ! -f "$install_dir/laptop/pyproject.toml" && ! -d "$install_dir/.venv" && ! -d "$install_dir/runtime" \
+    && ! -d "$install_dir/.previous-version" ]]; then
     die "$install_dir does not look like a /voice for terminal install, so nothing was removed. Move your own files out of it, or delete it yourself, then re-run."
   fi
 }
@@ -1081,7 +1122,8 @@ sync_source_archive() {
   [[ -f "$TMP_DIR/source/laptop/pyproject.toml" ]] \
     || die "$archive_url is not a /voice for terminal source archive."
 
-  mkdir -p "$install_dir"
+  # The private Python's folder comes first, because it marks the folder as an install when this run is stopped.
+  mkdir -p "$install_dir/runtime"
   mkdir "$install_dir/.previous-version" "$install_dir/.previous-version/source"
   move_source "$install_dir" "$install_dir/.previous-version/source"
   touch "$install_dir/.previous-version/source-is-out"
@@ -1128,6 +1170,10 @@ install_python_package_macos() {
     copy_venv "$install_dir"
   else
     info "Creating the private Python 3.12 runtime and virtualenv in $venv_dir..."
+    # uv calls install_name_tool, which macOS answers with that window when it has no such tools.
+    if ! xcode-select -p </dev/null >/dev/null 2>&1; then
+      info "If macOS offers to install developer tools, choose Cancel: the Receiver does not need them."
+    fi
     set_aside_venv "$install_dir"
     venv_created=1
     UV_PYTHON_PREFERENCE=only-managed "$uv_bin" venv --python 3.12 "$venv_dir" </dev/null
@@ -1210,6 +1256,12 @@ EOF
 explain_incoming_connections() {
   info "The first time your iPhone connects, macOS may ask whether Python may accept incoming network connections."
   info "Choose Allow: without it the Receiver cannot hear your iPhone. If you chose Deny, open System Settings > Network > Firewall > Options and allow incoming connections for the Python listed there."
+}
+
+# From macOS 15 on, a LaunchAgent may announce itself on the local network only after a yes.
+explain_local_network() {
+  info "When the Receiver starts, macOS may ask whether python3 or python3.12 may find devices on your local network. Choose Allow: without it your iPhone cannot find this Mac on the Wi-Fi."
+  info "If you chose Don't Allow, switch it on in System Settings > Privacy & Security > Local Network, then restart the Receiver: launchctl kickstart -k gui/$(id -u)/$LAUNCH_LABEL"
 }
 
 # Succeeds once launchd no longer knows the LaunchAgent, including when it was never loaded.
@@ -1639,6 +1691,9 @@ run_install_macos() {
   fi
 
   explain_incoming_connections
+  if [[ "$MACOS_MAJOR" -ge 15 ]]; then
+    explain_local_network
+  fi
   install_launch_agent "$plist" "$venv_python" "$log_file" "$hf_home" "$local_url" "$config_file"
 
   use_tailscale_app_cli
