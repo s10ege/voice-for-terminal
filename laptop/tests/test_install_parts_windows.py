@@ -7,12 +7,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import zipfile
 
 import pytest
@@ -460,3 +462,40 @@ def test_a_private_python_that_does_not_run_is_replaced(installer: Installer) ->
 
     steps = installer.steps()
     assert steps[steps.index("venv --clear") - 1] == "remove python"
+
+
+# --- The health check ---------------------------------------------------------------------------
+
+
+def test_the_health_check_connects_directly_when_a_proxy_is_set(installer: Installer) -> None:
+    class Health(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    installer.env = {key: value for key, value in installer.env.items() if key.lower() != "no_proxy"}
+    installer.env["http_proxy"] = "http://127.0.0.1:9"  # Nothing listens on port 9.
+    installer.replace(
+        "function Get-NetTCPConnection { [pscustomobject]@{ OwningProcess = 1 } }\n"
+        'function Get-Process { [pscustomobject]@{ Path = "$PythonDir\\python.exe" } }\n'
+        f"function Install-Receiver {{ Step ([string](Test-Health {quote(url)} {server.server_address[1]})) }}"
+    )
+
+    try:
+        result = installer.run()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert result.returncode == 0
+    assert installer.steps() == ["True"]

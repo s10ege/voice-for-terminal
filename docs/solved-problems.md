@@ -90,6 +90,11 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#79](https://github.com/s10ege/voice-for-terminal/pull/79), [#80](https://github.com/s10ege/voice-for-terminal/pull/80), [#105](https://github.com/s10ege/voice-for-terminal/issues/105).
 - Stops it: tests in `laptop/tests/test_lan_server.py` (`test_connections_past_the_cap_are_closed_without_starting_more_threads`, `test_slots_are_released_when_connections_close`, `test_unfinished_connections_are_closed_and_their_slots_released`, `test_a_stalled_upload_is_closed_and_its_slot_released`, `test_refused_and_non_post_trickle_is_closed_at_deadline_and_releases_slot`, `test_a_slow_upload_that_keeps_sending_is_not_cut_off`, `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released`, `test_a_connection_that_only_repeats_health_is_closed_and_its_slot_released`, `test_a_slow_dictation_after_a_health_check_outlives_the_connection_deadline`, `test_one_address_leaves_connections_for_others`).
 
+## A client that reads nothing is no clock for when the Receiver closes
+- What it does now: the test for unread replies times the close in the Receiver, and expects the client to see the end only once it reads.
+- Why this way: when a client that reads nothing hears of a close is up to its system.
+- Stops it: `test_a_connection_whose_replies_are_not_read_is_closed_and_its_slot_released` in `laptop/tests/test_lan_server.py`.
+
 ## Size of the Receiver's log
 - What it does now: each request is one short log line with its status, method and the start of its path, messages from Tornado are plain ASCII, are cut at 200 characters and leave out header values and queries, and on Windows and macOS the log file starts over at `MAX_LOG_BYTES` while the Receiver runs, with one older part beside it.
 - Why it is done this way: launchd and the Windows logon task hand the Receiver an open file, so the file is emptied in place; replacing it would leave the Receiver writing to the old one.
@@ -154,10 +159,10 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#124](https://github.com/s10ege/voice-for-terminal/issues/124).
 - Stops it: `start_tailscale_serve` in `install.sh`; test `test_install_goes_on_without_tailscale_when_nobody_enables_serve`.
 
-## Receiver health checks use the local connection
-- What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, so it connects directly to the Receiver even when proxy variables are set.
+## Requests to the Receiver on this computer connect directly
+- What it does now: the `/health` call in `install.sh` passes `--noproxy '*'`, `install.ps1` passes `-NoProxy` where PowerShell has it, and `client.py`, which the demo uses, has an empty `ProxyHandler`, so all connect directly even when proxy variables are set.
 - Fix: [#106](https://github.com/s10ege/voice-for-terminal/issues/106).
-- Stops it: `receiver_answers` in `install.sh`; test `test_real_curl_against_local_health_endpoint`, which also runs with a proxy set.
+- Stops it: `receiver_answers` in `install.sh`, `Test-Health` in `install.ps1` and `_open_directly` in `laptop/voice_for_terminal/client.py`; tests `test_real_curl_against_local_health_endpoint`, `test_requests_to_the_receiver_connect_directly_when_a_proxy_is_set` and `test_the_health_check_connects_directly_when_a_proxy_is_set`.
 
 ## The Linux and macOS installer works the same from any folder
 - What it does now: `install.sh` continues in the home folder and sets `PYTHONSAFEPATH=1`, so Python and `uv` use only the Receiver's own modules and settings. Relative paths in the variables it knows (its own, and the usual ones of `uv`, `pip` and certificates) still count from the caller's folder, including each entry of package and certificate path lists.
