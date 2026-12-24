@@ -159,6 +159,8 @@ final class AppURLRoutingTests: XCTestCase {
     func testRoundWidgetRunsTheIntentAndItsLinkStartsADictation() {
         XCTAssertEqual(DictationWidgetTap.current, .runIntent)
         XCTAssertEqual(AppURLRoute.parse(DictationWidgetTap.appURL), .dictate)
+        XCTAssertTrue(DictationWidgetTap.isLink(DictationWidgetTap.appURL))
+        XCTAssertFalse(DictationWidgetTap.isLink(dictateURL))
     }
 
     func testParseRecognizesDictateRouteAndRejectsUnknownPaths() {
