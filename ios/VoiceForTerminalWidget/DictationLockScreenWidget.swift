@@ -49,7 +49,7 @@ private struct DictationWidgetView: View {
                 icon
             }
         }
-        // iOS opens this for every tap that does not run the button, so the app records then too.
+        // What iOS opens when a tap opens the app, so the app knows that it should record.
         .widgetURL(DictationWidgetTap.appURL)
     }
 

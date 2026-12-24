@@ -76,6 +76,7 @@ private final class StartFixture {
     /// The model of an iPhone that refuses a mixing start: `setActive` works and `record()` says no.
     var refusesMixingStarts = false
     var createsFile = true
+    var onRecorderMade: (@MainActor (Int) -> Void)?
     private(set) var captures: [RecordingTestCapture] = []
     private(set) var coordinator: DictationCoordinator!
 
@@ -96,6 +97,7 @@ private final class StartFixture {
             if self.refusesMixingStarts, self.session.categories.last == .playAndRecord { capture.acceptsStart = false }
             if self.createsFile { try Data([1]).write(to: url) }
             self.captures.append(capture)
+            self.onRecorderMade?(self.captures.count)
             return capture
         })
         coordinator = DictationCoordinator(
@@ -155,7 +157,8 @@ final class DictationStartTests: XCTestCase {
             }
             XCTAssertTrue(fixture.coordinator.isRecording, trigger.rawValue)
             XCTAssertEqual(fixture.captures.count, 2, trigger.rawValue)
-            XCTAssertEqual(fixture.session.activations, [true, false, true], trigger.rawValue)
+            // The recorder and the coordinator both switch the session off after a refusal.
+            XCTAssertEqual(fixture.session.activations, [true, false, false, true], trigger.rawValue)
             XCTAssertEqual(fixture.files.count, 1, trigger.rawValue)
             XCTAssertEqual(fixture.activity.startCount, 1, trigger.rawValue)
             XCTAssertEqual(fixture.activity.failedMessages, [], trigger.rawValue)
@@ -251,9 +254,9 @@ final class DictationStartTests: XCTestCase {
     /// The real recorder gives no error for this either. That it left no file is all that can be told.
     @MainActor
     func testTheRealRecorderOnlySaysNoWhenItsFileCannotBeCreated() {
-        let recorder = AudioRecorder(recordingsDirectory: tempDir, session: RecordingTestSession(), makeRecorder: { url, settings in
-            let missing = url.deletingLastPathComponent().appendingPathComponent("missing/\(url.lastPathComponent)")
-            return try AVAudioRecorder(url: missing, settings: settings)
+        let recorder = AudioRecorder(recordingsDirectory: tempDir.appendingPathComponent("gone"), session: RecordingTestSession(), makeRecorder: { url, settings in
+            try FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            return try AVAudioRecorder(url: url, settings: settings)
         })
         XCTAssertThrowsError(try recorder.startRecording { _ in }) { error in
             XCTAssertTrue(AudioRecorderError.isRefusedByRecorder(error))
@@ -346,6 +349,61 @@ final class DictationStartTests: XCTestCase {
             await fixture.coordinator.stopAndUpload()
             XCTAssertEqual(fixture.activity.running, 0)
         }
+    }
+
+    @MainActor
+    func testAnotherPressDuringTheStartDoesNotLoseTheTap() async {
+        let fixture = makeFixture()
+        fixture.refusesMixingStarts = true
+        fixture.activity.onStart = {
+            await fixture.tapOpensTheApp()
+            await fixture.tapReachesTheButton()
+            try? await fixture.coordinator.toggleDictation()
+        }
+        await fixture.tapReachesTheButton()
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        XCTAssertEqual(fixture.recordingStarts, 1)
+        XCTAssertEqual(fixture.activity.running, 1)
+    }
+
+    @MainActor
+    func testACancelledStartReportsTheRefusalOrRecordsInTheAppThatOpened() async {
+        for appOpened in [false, true] {
+            let fixture = makeFixture()
+            fixture.refusesMixingStarts = true
+            if appOpened { fixture.activity.onStart = { await fixture.tapOpensTheApp() } }
+            var press: Task<Void, Never>?
+            fixture.onRecorderMade = { count in if count == 1 { press?.cancel() } }
+            press = Task { await fixture.tapReachesTheButton() }
+            await press?.value
+            XCTAssertEqual(fixture.coordinator.isRecording, appOpened)
+            XCTAssertEqual(fixture.activity.running, appOpened ? 1 : 0)
+            XCTAssertEqual(
+                fixture.coordinator.microphoneStartErrorCode,
+                appOpened ? nil : "AVAudioRecorder widget-back-N1-P0-M1-F1-T1"
+            )
+            XCTAssertEqual(
+                fixture.coordinator.dictationErrorMessage,
+                appOpened ? nil : "The microphone did not start. Open the app and start there."
+            )
+        }
+    }
+
+    @MainActor
+    func testANewTapSoonAfterAStopIsNotTakenForTheOldOne() async {
+        let fixture = makeFixture()
+        await fixture.tapOpensTheApp()
+        fixture.date += 1
+        await fixture.coordinator.stopAndUpload()
+        fixture.date += 1
+        await fixture.tapReachesTheButton()
+        XCTAssertTrue(fixture.coordinator.isRecording)
+
+        await fixture.tapReachesTheButton()
+        await fixture.tapOpensTheApp()
+        XCTAssertFalse(fixture.coordinator.isRecording)
+        await fixture.tapOpensTheApp()
+        XCTAssertTrue(fixture.coordinator.isRecording)
     }
 
     @MainActor

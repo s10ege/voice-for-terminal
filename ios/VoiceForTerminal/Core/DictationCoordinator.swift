@@ -82,7 +82,7 @@ final class DictationCoordinator: ObservableObject {
     nonisolated static let unsupportedLinkMessage = "Unsupported link. Use voice-for-terminal://dictate to start dictation."
     nonisolated static let inAppNotConfiguredMessage = "Scan your Receiver's pairing code or enter its URL and bearer token above to dictate."
 
-    /// iOS can refuse a start that works a moment later, so `record()` gets one more try.
+    /// A refused start may work a moment later, so `record()` gets one more try. Only a real iPhone shows whether it helps.
     nonisolated static let maxStartAttempts = 2
     nonisolated static let pauseBeforeSecondAttempt: TimeInterval = 0.3
     /// For one tap on the round widget iOS can run its button and open the app. What arrives second
@@ -197,7 +197,7 @@ final class DictationCoordinator: ObservableObject {
     }
 
     func toggleDictation(trigger: DictationTrigger = .control) async throws {
-        if trigger == .widget, isSameWidgetTap(widgetLinkStartedAt) { return }
+        if trigger == .widget, isSameWidgetTap(&widgetLinkStartedAt) { return }
         microphoneStartErrorCode = nil
         if isUploading {
             let error = VoiceForTerminalError.stillSending
@@ -257,7 +257,7 @@ final class DictationCoordinator: ObservableObject {
 
     /// iOS opened the app for a tap on the round widget. The tap can also have run the widget's button.
     private func startDictationFromWidgetLink() async {
-        if isSameWidgetTap(widgetStoppedAt) { return }
+        if isSameWidgetTap(&widgetStoppedAt) { return }
         if isStartingFromIntent {
             appRecordsIfIntentFails = true
             return
@@ -265,8 +265,10 @@ final class DictationCoordinator: ObservableObject {
         await startDictationFromApp(trigger: .widgetLink)
     }
 
-    private func isSameWidgetTap(_ earlier: Date?) -> Bool {
-        guard let earlier else { return false }
+    /// True at most once per mark: a tap has only two ways to arrive.
+    private func isSameWidgetTap(_ mark: inout Date?) -> Bool {
+        guard let earlier = mark else { return false }
+        mark = nil
         return abs(now().timeIntervalSince(earlier)) < Self.sameWidgetTapTime
     }
 
@@ -294,11 +296,13 @@ final class DictationCoordinator: ObservableObject {
         microphoneStartErrorCode = nil
         do {
             try await startRecording(trigger: trigger, requestPermissionIfNeeded: false)
-            appRecordsIfIntentFails = false
+            // A press during another start returns at once and changes nothing for that start.
+            if !isStarting { appRecordsIfIntentFails = false }
         } catch where appRecordsIfIntentFails {
             appRecordsIfIntentFails = false
             await liveActivityManager.endImmediately()
-            await startDictationFromApp(trigger: .widgetLink)
+            // In a task of its own, because iOS can have cancelled the intent.
+            await Task { await startDictationFromApp(trigger: .widgetLink) }.value
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -369,9 +373,6 @@ final class DictationCoordinator: ObservableObject {
             dictationErrorMessage = nil
             setRecordingActive(true)
             if trigger == .widgetLink { widgetLinkStartedAt = now() }
-        } catch is CancellationError {
-            await liveActivityManager.endImmediately()
-            throw CancellationError()
         } catch {
             if requestPermissionIfNeeded {
                 await liveActivityManager.finishFailed(startedAt: startedAt, message: error.localizedDescription, alert: false)
@@ -396,7 +397,9 @@ final class DictationCoordinator: ObservableObject {
                 recorder.cancelRecording()
                 // The first try of an in-app start stops other audio, so the second one can miss it.
                 if (error as? RecordingStartFailure)?.otherAudioWasPlaying == true { otherAudioWasPlaying = true }
-                guard attempt < Self.maxStartAttempts, AudioRecorderError.isRefusedByRecorder(error) else {
+                guard attempt < Self.maxStartAttempts, AudioRecorderError.isRefusedByRecorder(error),
+                      await pauseBeforeNextAttempt()
+                else {
                     // Keep the original code only in app state, before mapping to safe Lock Screen text.
                     microphoneStartErrorCode = AudioRecorderError.reportCode(for: error, start: RecordingStartReport(
                         trigger: trigger,
@@ -408,9 +411,13 @@ final class DictationCoordinator: ObservableObject {
                     throw AudioRecorderError.startFailure(error, origin: trigger.origin)
                 }
                 attempt += 1
-                try await Task.sleep(nanoseconds: UInt64(Self.pauseBeforeSecondAttempt * 1_000_000_000))
             }
         }
+    }
+
+    /// False when the start was cancelled meanwhile. The first refusal is reported then.
+    private func pauseBeforeNextAttempt() async -> Bool {
+        (try? await Task.sleep(nanoseconds: UInt64(Self.pauseBeforeSecondAttempt * 1_000_000_000))) != nil
     }
 
     func stopAndUpload(reason: SilenceDetector.StopReason? = nil) async {
@@ -659,6 +666,7 @@ final class DictationCoordinator: ObservableObject {
         if active {
             acquireIdleTimerSuppression()
         } else {
+            widgetLinkStartedAt = nil
             releaseIdleTimerSuppression()
         }
     }

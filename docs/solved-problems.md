@@ -16,8 +16,8 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 
 ## A tap on the round widget opened the app and nothing recorded
 - Went wrong: a tap opened the app instead of running the widget's button, and the app did not record.
-- Cause: iOS [opens the app](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity) for a tap that does not reach a widget's button. Without a `widgetURL`, the app did not know what the tap was for.
-- Fix: [#136](https://github.com/s10ege/voice-for-terminal/issues/136). The widget has a link of its own beside the button. The app records for it, and when one tap arrives both ways, the second one neither stops nor starts.
+- Cause: the widget had no `widgetURL`, so the app did not know what the tap was for. Apple documents that iOS [opens the app](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity) for a tap outside a widget's button. Whether this tap missed the button is not known.
+- Fix: [#136](https://github.com/s10ege/voice-for-terminal/issues/136). The widget has a link of its own beside the button. The app records for it, and a tap that arrives both ways counts as one.
 - Stops it: the tests for one tap on the round widget in `DictationStartTests`.
 
 ## A rejected request lost its error

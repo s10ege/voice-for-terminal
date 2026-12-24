@@ -1882,7 +1882,7 @@ final class DictationCoordinatorTests: XCTestCase {
             try await startFail.coordinator.startRecording()
             XCTFail("Expected startRecording to throw")
         } catch let error as AudioRecorderError {
-            XCTAssertEqual(error, .failedToStart)
+            XCTAssertEqual(error, .didNotStartOutsideApp)
         }
         XCTAssertFalse(startFail.coordinator.isRecording)
         XCTAssertFalse(startFail.idleTimer.isIdleTimerDisabled)
