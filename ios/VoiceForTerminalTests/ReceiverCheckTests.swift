@@ -9,10 +9,11 @@ extension PairedToken: @retroactive ExpressibleByStringLiteral {
     }
 }
 
-/// The `/health` reply of a Receiver with this token, for the host name of the request or for `host`.
+/// The `/health` reply of a Receiver with this token, for the host name of the request in lower case, as the
+/// Receiver reads it, or for `host`.
 func healthReply(to request: URLRequest, token: String, host: String? = nil) -> Data {
     let value = request.value(forHTTPHeaderField: "X-Voice-For-Terminal-Challenge") ?? ""
-    let message = "voice-for-terminal paired receiver v1\n\(value)\n\(host ?? request.url?.host() ?? "")"
+    let message = "voice-for-terminal paired receiver v1\n\(value)\n\(host ?? request.url?.host()?.lowercased() ?? "")"
     let code = HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: SymmetricKey(data: Data(token.utf8)))
     return Data(#"{"ok":true,"answer":"\#(Data(code).base64EncodedString())"}"#.utf8)
 }
