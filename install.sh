@@ -19,6 +19,7 @@ LAUNCH_LABEL="voice-for-terminal"
 MACOS_MIN_MAJOR=13
 MACOS_MAJOR=""
 MODEL_DOWNLOAD_SIZE=""
+TAILSCALE_SERVE_TIMEOUT=120
 TAILSCALE_ENABLE_HINT="Open https://login.tailscale.com/admin/dns, enable MagicDNS and HTTPS Certificates (and approve Serve if Tailscale printed a link above), then re-run this installer."
 TMP_CONFIG=""
 TMP_DIR=""
@@ -662,6 +663,29 @@ install_systemd_service() {
   fi
 }
 
+# Runs `tailscale serve`, which can wait without an end for the user to enable Serve in a browser.
+# Exits with 124 when it had to be stopped. macOS has no `timeout` command.
+start_tailscale_serve() {
+  local python_bin="$1"
+  local local_url="$2"
+
+  "$python_bin" - "$local_url" "$TAILSCALE_SERVE_TIMEOUT" <<'PY'
+import signal
+import subprocess
+import sys
+
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+try:
+    serve = subprocess.run(
+        ["tailscale", "serve", "--bg", sys.argv[1]],
+        stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT, timeout=float(sys.argv[2]),
+    )
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.exit(serve.returncode)
+PY
+}
+
 # Like `tee /dev/stderr`, but writes through the inherited stderr: tee reopens
 # /dev/stderr with O_TRUNC, which wipes a redirected install log.
 tee_to_stderr() {
@@ -734,7 +758,7 @@ configure_tailscale_serve() {
   local root_state
   local attempt
 
-  info "Exposing $local_url over Tailscale HTTPS..."
+  info "Exposing $local_url over Tailscale HTTPS. If Tailscale prints a link, open it now: after $((TAILSCALE_SERVE_TIMEOUT / 60)) minutes the installer goes on without Tailscale..."
 
   for attempt in 1 2; do
     if ! root_state="$(check_tailscale_root "$python_bin" "$local_url")"; then
@@ -745,7 +769,7 @@ configure_tailscale_serve() {
     fi
 
     set +e
-    serve_out="$(tailscale serve --bg "$local_url" </dev/null 2>&1 | tee_to_stderr)"
+    serve_out="$(start_tailscale_serve "$python_bin" "$local_url" 2>&1 | tee_to_stderr)"
     serve_rc=$?
     set -e
 
@@ -758,6 +782,9 @@ configure_tailscale_serve() {
     fi
   done
 
+  if [[ "$serve_rc" -eq 124 ]]; then
+    die "Tailscale was still waiting after $((TAILSCALE_SERVE_TIMEOUT / 60)) minutes. $TAILSCALE_ENABLE_HINT"
+  fi
   if [[ "$serve_rc" -ne 0 ]]; then
     if is_tailscale_https_error "$serve_out"; then
       die "Tailscale HTTPS certificates (or Serve) are not enabled on your tailnet. $TAILSCALE_ENABLE_HINT"

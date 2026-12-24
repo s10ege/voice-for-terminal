@@ -32,6 +32,7 @@ from test_install_script import (
     _drop_receiver_dependency,
     _keep_receiver_dependency_unavailable,
     _project_folder,
+    _script_that_waits_one_second_for_tailscale,
     _write_exec,
 )
 from voice_for_terminal import tls
@@ -870,6 +871,21 @@ def test_macos_virtualenv_whose_python_is_gone_is_replaced_or_put_back(tmp_path:
     assert (res.returncode == 0) is (ending is None), res.stderr
     assert (venv / "old-environment").exists() is (ending is not None)
     assert not (h.install_dir / ".previous-version").exists()
+
+
+def test_macos_install_goes_on_without_tailscale_when_nobody_enables_serve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = _mac(tmp_path)
+    h.set_tailscale(serve_mode="enable-link-wait")
+    monkeypatch.setitem(globals(), "INSTALL_SCRIPT", _script_that_waits_one_second_for_tailscale(tmp_path))
+
+    res = h.run()
+
+    assert res.returncode == 0, res.stderr
+    assert "Tailscale was still waiting" in res.stderr
+    assert "Pasting needs Accessibility" in res.stdout
+    assert "Receiver on this Wi-Fi:" in res.stdout
 
 
 def test_tailscale_not_signed_in_leaves_pairing_on_wifi_only(tmp_path: Path) -> None:
