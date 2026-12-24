@@ -29,7 +29,11 @@ private final class MockURLTestHTTPTransport: HTTPTransport, @unchecked Sendable
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try handler(request)
+        if let url = request.url, url.path() == "/health" {
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"ok":true}"#.utf8), response)
+        }
+        return try handler(request)
     }
 }
 
@@ -152,6 +156,11 @@ final class AppURLRoutingTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testRoundWidgetRunsTheIntentAndItsLinkStartsADictation() {
+        XCTAssertEqual(DictationWidgetTap.current, .runIntent)
+        XCTAssertEqual(AppURLRoute.parse(DictationWidgetTap.appURL), .dictate)
+    }
+
     func testParseRecognizesDictateRouteAndRejectsUnknownPaths() {
         XCTAssertEqual(AppURLRoute.parse(URL(string: "voice-for-terminal://dictate")!), .dictate)
         XCTAssertEqual(AppURLRoute.parse(URL(string: "voice-for-terminal://dictate/")!), .dictate)
@@ -177,6 +186,19 @@ final class AppURLRoutingTests: XCTestCase {
             .compactMap { $0["CFBundleURLSchemes"] as? [String] }
             .flatMap { $0 } ?? []
         XCTAssertTrue(schemes.contains(AppURLRoute.scheme))
+    }
+
+    func testSettingsPathsNameTheAppAsIOSListsIt() throws {
+        let displayName = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+        )
+        let messages = [
+            DictationClientError.localNetworkUnreachable(tailscalePaired: false).localizedDescription,
+            VoiceForTerminalError.liveActivitiesDisabled.localizedDescription,
+        ]
+        for message in messages {
+            XCTAssertTrue(message.contains("for \(displayName) in iOS Settings"), message)
+        }
     }
 
     func testAppShortcutsProviderRegistersDictationShortcut() {

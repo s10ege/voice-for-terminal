@@ -123,6 +123,40 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNotNil(store.receiverEndpoints.tailscaleURL)
     }
 
+    func testTypingATokenChangesNothingUntilItIsSaved() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        let original = UUID().uuidString
+        try store.saveToken(original)
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        var draft = TokenDraft(savedToken: store.loadToken())
+        XCTAssertFalse(draft.isUnsaved)
+
+        draft.text = ""
+        XCTAssertTrue(draft.isUnsaved)
+        draft.text = "another-token "
+        XCTAssertTrue(draft.isUnsaved)
+        XCTAssertEqual(store.loadToken(), original)
+        XCTAssertNotNil(store.localReceiver)
+
+        draft.undo()
+        XCTAssertFalse(draft.isUnsaved)
+        XCTAssertEqual(draft.text, original)
+
+        draft.text = " \(original)"
+        XCTAssertFalse(draft.isUnsaved)
+        XCTAssertFalse(try draft.save(to: store))
+        XCTAssertNotNil(store.localReceiver)
+
+        draft.text = "another-token "
+        XCTAssertTrue(try draft.save(to: store))
+        XCTAssertFalse(draft.isUnsaved)
+        XCTAssertEqual(draft.text, "another-token")
+        XCTAssertEqual(store.loadToken(), "another-token")
+        XCTAssertNil(store.localReceiver)
+    }
+
     func testManualEntryDoesNotReuseARouteLeftWithoutACredential() throws {
         let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
         store.localReceiver = try XCTUnwrap(LocalReceiver(
@@ -143,6 +177,38 @@ final class SettingsStoreTests: XCTestCase {
         ))
         XCTAssertThrowsError(try store.saveManualToken(UUID().uuidString))
         XCTAssertNotNil(store.localReceiver)
+    }
+
+    @MainActor
+    func testARightAnswerIsRememberedUntilTheTokenIsSavedAgain() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        let first = UUID().uuidString
+        try store.saveToken(first)
+        XCTAssertEqual(store.pairedToken.value, first)
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+
+        store.pairedToken.rememberAnswer()
+        XCTAssertTrue(SettingsStore(userDefaults: defaults, tokenStore: tokenStore).pairedToken.wasAnswered)
+        XCTAssertFalse(try store.saveManualToken(" \(first) "))
+        XCTAssertTrue(store.pairedToken.wasAnswered)
+
+        try store.saveToken(first)
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+        store.pairedToken.rememberAnswer()
+        _ = try store.saveManualToken(UUID().uuidString)
+        XCTAssertFalse(store.pairedToken.wasAnswered)
+    }
+
+    @MainActor
+    func testAnAnswerForAnEarlierPairingIsNotRemembered() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        try store.saveToken(UUID().uuidString)
+        let earlier = store.pairedToken
+        try store.saveToken(UUID().uuidString)
+
+        earlier.rememberAnswer()
+
+        XCTAssertFalse(store.pairedToken.wasAnswered)
     }
 
     func testUnsentClipsSurviveDataContainerMove() {

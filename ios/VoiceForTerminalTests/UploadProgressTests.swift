@@ -2,21 +2,28 @@ import Foundation
 import XCTest
 @testable import VoiceForTerminal
 
-/// A Receiver on this computer that takes a request over plain HTTP and never answers it.
+/// A Receiver on this computer that answers `/health` over plain HTTP, takes a Clip and never answers it.
 private final class SilentReceiver: @unchecked Sendable {
     enum Behaviour {
         case keepsWaiting
         case closesAfterTheClip
         case closesInTheMiddleOfTheClip
+        case redirectsTheHealthCheck
+        case redirectsTheClip
     }
+
+    private static let redirect = "HTTP/1.1 307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    private static let healthy = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}"
 
     let port: UInt16
     private let listener: Int32
     private let behaviour: Behaviour
     private let lock = NSLock()
     private var tookClip = false
+    private var requests: [String] = []
 
     var hasTheClip: Bool { lock.withLock { tookClip } }
+    var recordedRequests: [String] { lock.withLock { requests } }
 
     init(_ behaviour: Behaviour) throws {
         let listener = socket(AF_INET, SOCK_STREAM, 0)
@@ -65,9 +72,24 @@ private final class SilentReceiver: @unchecked Sendable {
                 expected = end.upperBound + bodySize
             }
         }
+        let line = String(decoding: request.prefix { $0 != 13 }, as: UTF8.self)
+        if !line.isEmpty { lock.withLock { requests.append(line) } }
+        if line.hasPrefix("GET /health ") {
+            send(behaviour == .redirectsTheHealthCheck ? Self.redirect : Self.healthy, on: connection)
+            return
+        }
         lock.withLock { tookClip = true }
+        if behaviour == .redirectsTheClip {
+            send(Self.redirect, on: connection)
+            return
+        }
         // Without an answer: this returns only when the iPhone closes the connection.
         while behaviour == .keepsWaiting, read(connection, &buffer, buffer.count) > 0 {}
+        close(connection)
+    }
+
+    private func send(_ reply: String, on connection: Int32) {
+        _ = reply.withCString { write(connection, $0, strlen($0)) }
         close(connection)
     }
 }
@@ -132,6 +154,22 @@ final class UploadProgressTests: XCTestCase {
             upload.cancel()
             let message = await upload.value
             XCTAssertEqual(message, Self.noAnswer, name)
+        }
+    }
+
+    func testARedirectIsNotFollowed() async throws {
+        let cases: [(SilentReceiver.Behaviour, [String])] = [
+            (.redirectsTheHealthCheck, ["GET /health HTTP/1.1"]),
+            (.redirectsTheClip, ["GET /health HTTP/1.1", "POST /dictate HTTP/1.1"]),
+        ]
+        for (name, transport) in transports {
+            for (behaviour, requests) in cases {
+                let receiver = try SilentReceiver(behaviour)
+                defer { receiver.stop() }
+                let message = await failure(port: receiver.port, transport: transport)
+                XCTAssertEqual(message, "Receiver error (HTTP 307).", name)
+                XCTAssertEqual(receiver.recordedRequests, requests, name)
+            }
         }
     }
 

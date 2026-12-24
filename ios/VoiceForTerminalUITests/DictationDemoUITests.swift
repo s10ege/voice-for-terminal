@@ -54,11 +54,11 @@ final class DictationDemoUITests: XCTestCase {
         XCTAssertTrue(dictateButton.isEnabled, "Start Dictation button should be enabled when configured")
         dictateButton.tap()
 
-        // Wait through the 2s listening window and initial upload before polling
+        // Wait through the 2s recording window and initial upload before polling
         // so XCTest accessibility snapshots do not compete for CI runner CPU.
         Thread.sleep(forTimeInterval: 3.0)
 
-        // Wait for Listening -> Sending to finish against the localhost Whisper receiver.
+        // Wait for Recording -> Sending to finish against the localhost Whisper receiver.
         let dictationStatus = app.staticTexts["dictationStatusLabel"]
         XCTAssertTrue(dictationStatus.waitForNonExistence(timeout: 95), "Dictation did not finish")
 

@@ -1,0 +1,61 @@
+import AppIntents
+import SwiftUI
+import WidgetKit
+
+/// Round widget for the row under the Lock Screen clock. It always looks the same;
+/// the Live Activity shows the recording.
+struct DictationLockScreenWidget: Widget {
+    static let kind = "VoiceForTerminal.DictationWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: Self.kind, provider: DictationWidgetProvider()) { _ in
+            DictationWidgetView()
+                .containerBackground(.clear, for: .widget)
+        }
+        .configurationDisplayName("Dictate")
+        .description("Start or stop a dictation to your computer.")
+        .supportedFamilies([.accessoryCircular])
+    }
+}
+
+private struct DictationWidgetEntry: TimelineEntry {
+    let date: Date
+}
+
+private struct DictationWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> DictationWidgetEntry {
+        DictationWidgetEntry(date: .now)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (DictationWidgetEntry) -> Void) {
+        completion(DictationWidgetEntry(date: .now))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DictationWidgetEntry>) -> Void) {
+        completion(Timeline(entries: [DictationWidgetEntry(date: .now)], policy: .never))
+    }
+}
+
+private struct DictationWidgetView: View {
+    var body: some View {
+        switch DictationWidgetTap.current {
+        case .runIntent:
+            Button(intent: ToggleDictationIntent()) { icon }
+                .buttonStyle(.plain)
+        case .openApp:
+            icon.widgetURL(DictationWidgetTap.appURL)
+        }
+    }
+
+    private var icon: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            Image(systemName: "mic.fill")
+                .font(.title2)
+                .widgetAccentable()
+        }
+        .contentShape(Circle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Dictate")
+    }
+}
