@@ -13,7 +13,6 @@ on:
 jobs:
   voice-for-terminal-build-and-test:
     name: Build & Unit Tests (iOS Simulator)
-    if: false
     runs-on: macos-26
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
@@ -114,7 +113,6 @@ jobs:
   # Catches errors that only a Release build for a real iPhone shows. Nothing is packaged or uploaded.
   voice-for-terminal-release-build:
     name: Release Build Check (iOS)
-    if: false
     runs-on: macos-26
     permissions:
       contents: read
@@ -329,6 +327,7 @@ jobs:
 
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-26
     timeout-minutes: 25
 
