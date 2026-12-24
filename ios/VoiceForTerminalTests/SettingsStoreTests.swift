@@ -140,6 +140,10 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.loadToken(), original)
         XCTAssertNotNil(store.localReceiver)
 
+        draft.undo()
+        XCTAssertFalse(draft.isUnsaved)
+        XCTAssertEqual(draft.text, original)
+
         draft.text = " \(original)"
         XCTAssertFalse(draft.isUnsaved)
         XCTAssertFalse(try draft.save(to: store))

@@ -266,6 +266,10 @@ struct TokenDraft {
         text.trimmingCharacters(in: .whitespacesAndNewlines) != savedToken
     }
 
+    mutating func undo() {
+        text = savedToken
+    }
+
     /// Returns true when the saved token changed and the same-Wi-Fi receiver was removed with it.
     mutating func save(to store: SettingsStore) throws -> Bool {
         let removedWiFiReceiver = try store.saveManualToken(text)

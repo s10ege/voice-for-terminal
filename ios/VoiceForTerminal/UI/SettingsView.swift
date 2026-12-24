@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var tokenDraft = TokenDraft()
     @State private var selectedLanguage: DictationLanguage
     @State private var connectionStatus: ConnectionStatus = .idle
+    @State private var latestConnectionTest = 0
     @State private var saveError: String?
     @State private var removedWiFiReceiver = false
     @State private var micPermission: AVAudioApplication.recordPermission = AVAudioApplication.shared.recordPermission
@@ -91,6 +92,8 @@ struct SettingsView: View {
                             .font(.footnote)
                         Button("Save Token", action: saveManualToken)
                             .accessibilityIdentifier("saveTokenButton")
+                        Button("Undo Change") { tokenDraft.undo() }
+                            .accessibilityIdentifier("undoTokenButton")
                     }
 
                     if removedWiFiReceiver {
@@ -607,12 +610,15 @@ struct SettingsView: View {
             return
         }
         connectionStatus = .testing
+        // The same code can be scanned again during a test. Only the newest test shows its result.
+        latestConnectionTest += 1
+        let test = latestConnectionTest
         do {
             let path = try await client.checkHealth(endpoints: endpoints)
-            guard endpoints == settingsStore.receiverEndpoints else { return }
+            guard test == latestConnectionTest, endpoints == settingsStore.receiverEndpoints else { return }
             connectionStatus = .connected(path)
         } catch {
-            guard endpoints == settingsStore.receiverEndpoints else { return }
+            guard test == latestConnectionTest, endpoints == settingsStore.receiverEndpoints else { return }
             connectionStatus = .failed(error.localizedDescription)
         }
     }

@@ -1125,6 +1125,38 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testSendAgainForgetsTheReasonOfTheLastTryAndKeepsTheClipListed() async throws {
+        let fixture = makeFixture(initialIdleTimerDisabled: false)
+        let coordinator = fixture.coordinator
+        fixture.transport.setDefaultHandler { _ in throw URLError(.cannotConnectToHost) }
+        try await coordinator.startRecording()
+        await coordinator.stopAndUpload()
+        let clip = try XCTUnwrap(coordinator.unsentClips.first)
+        XCTAssertNotNil(clip.failure)
+
+        let gate = UploadGate()
+        fixture.transport.setDefaultHandler { _ in
+            await gate.wait()
+            throw DictationClientError.noAnswer
+        }
+        let retry = Task { @MainActor in await coordinator.retryUnsentClip(clip) }
+        await waitUntil { coordinator.isUploading }
+        coordinator.pruneUnsentClips()
+        XCTAssertEqual(coordinator.unsentClips.map(\.id), [clip.id])
+        // What a new start of the app finds when iOS closes it now.
+        let stored = makeSettingsStore(language: .auto).unsentClips
+        XCTAssertEqual(stored.map(\.id), [clip.id])
+        XCTAssertNil(stored.first?.failure)
+
+        gate.open()
+        await retry.value
+        XCTAssertEqual(
+            coordinator.unsentClips.first?.failure,
+            DictationClientError.noAnswer.localizedDescription
+        )
+    }
+
+    @MainActor
     func testMissingAnswerAlertKeepsThePossiblePasteWarning() async throws {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.transport.setDefaultHandler { _ in throw DictationClientError.noAnswer }

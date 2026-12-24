@@ -542,14 +542,19 @@ final class DictationCoordinator: ObservableObject {
     /// A new recording is listed only once its first upload fails; a clip being retried stays listed.
     private func publishUnsentClips() {
         unsentClips = settingsStore.unsentClips.filter { clip in
-            clip.id != uploadingClipID || unsentClips.contains(clip)
+            clip.id != uploadingClipID || unsentClips.contains { $0.id == clip.id }
         }
     }
 
     private func saveUnsentClip(_ fileURL: URL, language: DictationLanguage) {
         var clips = settingsStore.unsentClips
         // A retry keeps the original save time, so a clip never outlives its hour.
-        if !clips.contains(where: { $0.fileName == fileURL.lastPathComponent }) {
+        if let index = clips.firstIndex(where: { $0.fileName == fileURL.lastPathComponent }) {
+            // The reason of the last try says nothing about this one, which iOS can cut off.
+            clips[index].failure = nil
+            settingsStore.unsentClips = clips
+            publishUnsentClips()
+        } else {
             clips.append(UnsentClip(fileName: fileURL.lastPathComponent, language: language, savedAt: now()))
             settingsStore.unsentClips = clips
         }
