@@ -15,6 +15,18 @@ If you install a test version through Apple's TestFlight, Apple itself collects 
 - **Receiver Address, Receiver Check, Language Choice, and Unsent Recording Details:** Stored locally on your iPhone in `UserDefaults`. The receiver address is your laptop's local name and port, its certificate fingerprint, and the optional Tailscale URL. The Receiver check is one yes or no: whether the Receiver you paired has shown that it is the paired one. Unsent recording details are, for each recording not sent yet, including one being uploaded, its file name, the language chosen when it was recorded, when it was saved, and why it was not sent, never the Transcript.
 - **Bearer Token:** Stored locally in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlock`) so Lock Screen dictation can authenticate while the device is locked.
 
+## Deleting Your Data on Your iPhone
+
+- **Unsent Clips:** tap **Discard Clip** on each one under **Unsent Clips**. A Clip that is being sent can be discarded only after that.
+- **Offline Mic Test:** tap **Discard Test Clip**.
+- **Pairing:** under **Receiver**, delete the text in **Bearer token** and tap **Save Token**. This removes the bearer token from the Keychain, and the **Same Wi-Fi** address. Then delete the text in **Tailscale URL (optional)**, if there is any.
+- **Settings:** set **Language** to **Auto** to remove the stored choice.
+- **Everything at once:** first remove the Pairing as above, then delete the app. Deleting the app deletes its settings and recordings. If you skip the first step, iOS can keep the bearer token in the Keychain, where the app finds it if you install it again.
+
+A backup of your iPhone made before can still hold the settings and the bearer token, and restoring it can bring them back.
+
+Removing data from your iPhone changes nothing on your computer. To delete what is there, see [What Uninstalling Keeps](#what-uninstalling-keeps).
+
 ## Data Stored on Your Computer
 
 The Receiver runs on your own computer: Windows, macOS or Linux. It makes the Transcript there, with no cloud speech service. It decodes each Clip in memory and never saves Clips to disk.
@@ -56,6 +68,13 @@ On your iPhone:
 - **Camera:** Used only to read the pairing QR code shown on your laptop after you tap **Scan Pairing Code**. /voice for terminal does not save or upload camera images.
 - **Local Network:** Used only to connect to your own laptop on your Wi-Fi. iOS asks the first time the app connects. /voice for terminal does not scan or contact any other device.
 - **Live Activities:** Used to display recording and upload status on the Lock Screen and Dynamic Island. A failed send can trigger a Live Activity alert with sound and retry instructions. The alert contains no Transcript. After a successful uninterrupted Dictation, the Live Activity briefly shows a transcript preview. /voice for terminal marks that preview as privacy-sensitive for iOS to redact, but does not guarantee that iOS hides it while your device is locked.
+
+To take back a permission, open iOS **Settings -> Apps -> /voice** and switch it off. iOS Settings shows /voice for terminal as **/voice**. **Microphone**, **Camera** and **Local Network** are also under **Settings -> Privacy & Security**.
+
+- **Without Microphone:** you cannot start a Dictation or the Offline Mic Test.
+- **Without Camera:** **Scan Pairing Code** does not work, so you cannot set up **Same Wi-Fi** anew. A Pairing you already have keeps working, and you can still enter a Tailscale URL and bearer token by hand.
+- **Without Local Network:** the app cannot reach your Receiver over **Same Wi-Fi**. **Anywhere (needs Tailscale)** still works if you set it up.
+- **Without Live Activities:** you cannot start a Dictation, not even inside the app. The Offline Mic Test still works.
 
 On your computer:
 

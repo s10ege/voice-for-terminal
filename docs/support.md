@@ -98,7 +98,7 @@ Only one account on a PC can have the Receiver, so the installer changed nothing
 
 ### The Transcript arrives but nothing is pasted
 
-The app says "Not pasted", shows the text and keeps the recording under **Unsent Clips**. If you paste the text by hand, tap **Discard Clip** or leave it; it is deleted after an hour. The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
+The app says "Not pasted", shows the text and keeps the recording under **Unsent Clips**. If you paste the text by hand, tap **Discard Clip** or leave it; it is deleted the next time /voice for terminal runs after an hour. The Transcript is usually on your clipboard, so try to paste it by hand. If it is not there, copying it failed too. The Receiver's log says why a paste failed. Then check:
 
 - **macOS:** pasting needs the Accessibility permission. Open **System Settings > Privacy & Security > Accessibility** and switch on the Python that the installer and the log name. macOS calls it `python3` or `python3.12`. This is /voice for terminal: a private copy that only it uses. Switch it on once. If it is not in the list, click `+`, press `Cmd+Shift+G`, paste that full path and choose **Open**. macOS ties the permission to that exact Python. A normal upgrade keeps it. If an upgrade has to change it, the installer tells you: switch the old entry off and the new one on. If pasting is still blocked, restart the Receiver.
 - **Windows:** the Receiver cannot press keys in a window that runs as administrator. Paste there by hand, or use a normal window. Click into the window you want before you speak.
