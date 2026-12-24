@@ -20,11 +20,11 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 - Open iOS **Settings -> Apps -> /voice** and make sure **Local Network** is on.
 - Check that the computer's firewall lets your iPhone in: [Firewall](#firewall). On Windows, the Wi-Fi must also be set to **Private network**.
 - On a Mac with macOS 15 or newer, open **System Settings > Privacy & Security > Local Network** and make sure `python3` or `python3.12` is on. This is the Receiver, and without it your iPhone cannot find the Mac on the Wi-Fi. If you had to switch it on, restart the Receiver.
-- If the app says the device on this Wi-Fi is not the laptop you paired, run the install command on your computer again and scan the new Pairing QR code.
+- If the app says the device on this Wi-Fi is not the laptop you paired, type `voice-qr` in a terminal on your computer and scan the Pairing QR code it shows.
 - **Anywhere (needs Tailscale)**, for use away from that Wi-Fi or on networks that block device-to-device traffic, needs Tailscale connected on both devices and an `https://` URL (from `tailscale serve status`) in the pairing code or settings.
 
 ### Unauthorized (`401`)
-- Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to run the install command again and scan the Pairing QR code.
+- Check that the bearer token in /voice for terminal matches the `token` value in `~/.config/voice-for-terminal/config.toml` on your computer (on Windows, `%USERPROFILE%\.config\voice-for-terminal\config.toml`). The simplest fix is to type `voice-qr` in a terminal on your computer and scan the Pairing QR code it shows.
 
 ### "This is not your paired Receiver"
 - Your Receiver has shown before that it is the paired one, and this time that answer was missing or wrong. The app sent neither your bearer token nor the recording; it is under **Unsent Clips**.
@@ -68,6 +68,8 @@ See [Get the App](../README.md#get-the-app) for the install link, instructions a
 
 The Receiver works on Windows 10/11, macOS 13+ and Wayland Linux. The commands to stop, start and check it, read its log and show the Pairing QR code again are in the README, for [Windows](../README.md#receiver-commands-on-windows), [macOS](../README.md#receiver-commands-on-macos) and [Linux](../README.md#receiver-commands-on-linux).
 
+To show the Pairing QR code again, type `voice-qr` in a new terminal on your computer. It changes nothing, so phones that are already paired keep working. If the command is not found, run the install command again and answer `y` when it offers to add the command's folder to your PATH.
+
 If you are not sure what is wrong, run the install command again ([Windows](../README.md#receiver-setup-windows), [macOS](../README.md#install-on-macos), [Linux](../README.md#quick-install)). It keeps your Pairing settings, repairs the install, starts the Receiver and shows the Pairing QR code. On Linux and macOS, that includes making the Receiver's Python environment anew when it is damaged. If an update there stops before it is complete, for example without internet, the installer puts the version from before back.
 
 ### Is the Receiver running?
@@ -76,7 +78,7 @@ Open this address in a browser on the computer itself: `http://127.0.0.1:8765/he
 
 ### The installer stops with "Timed out" or "was not ready after 300 seconds"
 
-The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then run the install command again to see the Pairing QR code.
+The first start downloads a speech model of about 0.5 GB, or 1.6 GB for an NVIDIA GPU or for Apple Silicon with macOS 14 or newer. With an NVIDIA GPU the install also downloads about 1.3 GB of CUDA libraries. On a slow connection the installer can give up while the Receiver is still downloading. Wait until the address above answers, then type `voice-qr` in a new terminal to see the Pairing QR code. If the command is not found, run the install command again.
 
 ### An upgrade on Windows was interrupted
 

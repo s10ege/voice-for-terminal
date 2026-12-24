@@ -10,8 +10,11 @@ import subprocess
 
 import pytest
 import segno
+from test_lan_server import https_request, running_lan_server, trusting
+from test_server import running_server
 
 from voice_for_terminal import pair, tls
+from voice_for_terminal.config import load_config
 
 
 EXAMPLES = json.loads(
@@ -410,3 +413,51 @@ def test_cli_rejects_url_override(tmp_path: Path) -> None:
             discover_url=lambda **_kw: "https://laptop.example.ts.net",
         )
     assert exc_info.value.code == 2
+
+
+def test_showing_the_code_again_keeps_a_paired_phone_working(
+    tmp_path: Path, identity: tls.TlsIdentity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = write_config(tmp_path)
+    files = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    codes: list[str] = []
+    real_make = segno.make
+    monkeypatch.setattr(
+        pair.segno, "make", lambda content, *a, **kw: codes.append(content) or real_make(content, *a, **kw)
+    )
+
+    for options in ([], [], ["--show-token"]):
+        assert pair.main(["--config", str(cfg), *options], stdout=io.StringIO(), stderr=io.StringIO()) == 0
+
+    assert len(codes) == 3 and len(set(codes)) == 1
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == files
+    # The phone paired with the first code, and the Receiver starts with the files as they are now.
+    phone = json.loads(codes[0])
+    receiver = tls.load_identity(tmp_path / "tls")
+    assert receiver is not None and receiver.fingerprint == phone["fp"]
+    with running_lan_server(receiver, token=load_config(cfg).token) as server:
+        status, _ = https_request(
+            server, trusting(identity), phone["host"], "POST", "/dictate", body=b"audio",
+            headers={"Content-Type": "audio/mp4", "Authorization": f"Bearer {phone['token']}"},
+        )
+    assert status == 200
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_cli_shows_the_code_and_says_what_to_do_when_the_receiver_is_not_running(
+    tmp_path: Path, identity: tls.TlsIdentity, monkeypatch: pytest.MonkeyPatch, running: bool
+) -> None:
+    # The Receiver is on this computer, so a proxy is never asked for it.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    out = io.StringIO()
+    with running_server() as (addr, _stub, _pasted):
+        port = addr[1]
+        if running:
+            rc = pair.main(["--config", str(write_config(tmp_path, extra=f"port = {port}\n"))], stdout=out)
+    if not running:
+        rc = pair.main(["--config", str(write_config(tmp_path, extra=f"port = {port}\n"))], stdout=out)
+
+    assert rc == 0
+    assert "\u2588" in out.getvalue()
+    assert ("The Receiver is not running" in out.getvalue()) is not running
+    assert ("run the install command again" in out.getvalue()) is not running
