@@ -557,6 +557,24 @@ jobs:
               exit 1
             }
 
+      - name: Print small pictures
+        if: always()
+        run: |
+          cd ios/build/screenshots
+          python3 - <<'PYTHON'
+          import base64, json, subprocess
+          for test in json.load(open("manifest.json")):
+              for a in test["attachments"]:
+                  name = a["suggestedHumanReadableName"]
+                  if not a["exportedFileName"].endswith(".png"):
+                      continue
+                  subprocess.run(["sips", "-Z", "1100", "-s", "format", "jpeg", "-s", "formatOptions", "60",
+                                  a["exportedFileName"], "--out", "/tmp/s.jpg"], check=True, capture_output=True)
+                  data = base64.b64encode(open("/tmp/s.jpg", "rb").read()).decode()
+                  for i in range(0, len(data), 4000):
+                      print("PIC", name.split("_")[0], data[i:i + 4000])
+          PYTHON
+
       - name: Upload UI test screenshots
         if: always()
         uses: actions/upload-artifact@v4
