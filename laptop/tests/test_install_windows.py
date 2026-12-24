@@ -598,7 +598,7 @@ def test_install_upgrade_uninstall_and_purge(machine: Machine) -> None:
     assert (receiver["Window"], receiver["Consoles"]) == (0, 0)
     receiver_log = (machine.data_dir / "logs" / "receiver.log").read_text(encoding="utf-8")
     assert "listening on" in receiver_log
-    assert "Start-Dictation shortcut ctrl+alt+v is active" in receiver_log
+    assert "Start-Dictation shortcut ctrl+alt+v is not active: set `ntfy_topic_url`" in receiver_log
 
     # The task can be stopped and started again.
     powershell("Stop-ScheduledTask voice-for-terminal")

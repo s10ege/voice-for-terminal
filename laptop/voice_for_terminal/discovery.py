@@ -92,6 +92,7 @@ class LanAdvertiser:
         self._zeroconf: Any = None
         self._info: ServiceInfo | None = None
         self._announced: list[str] = []
+        self._announced_on: set[int | None] = set()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -107,9 +108,12 @@ class LanAdvertiser:
         )
 
     def sync(self) -> None:
-        """Announce the current LAN addresses; re-announce when they changed."""
-        addresses = lan_addresses(self._adapters())
-        if addresses == self._announced:
+        """Announce the current LAN addresses; re-announce when they or their adapters changed."""
+        adapters = list(self._adapters())
+        addresses = lan_addresses(adapters)
+        # An adapter that was unplugged and came back has a new index, and the open sockets do not reach it.
+        indexes = {adapter.index for adapter in adapters if lan_addresses([adapter])}
+        if addresses == self._announced and indexes == self._announced_on:
             return
         self._withdraw()
         if addresses:
@@ -132,7 +136,7 @@ class LanAdvertiser:
                 )
         else:
             logger.warning("No local network address found; not announcing the receiver")
-        self._announced = addresses
+        self._announced, self._announced_on = addresses, indexes
 
     def _withdraw(self) -> None:
         """Say goodbye and close the sockets, which zeroconf binds to the interfaces of the moment."""

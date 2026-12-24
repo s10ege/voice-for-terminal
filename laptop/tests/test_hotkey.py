@@ -33,7 +33,10 @@ def _backend(keycode: int | None = 47) -> Mock:
 
 def _register(config: Config, backend: Mock, send: Mock | None = None):
     send = send or Mock(return_value=0)
-    return register_start_dictation(config, backend=backend, send=send, spawn=lambda task: task()), send
+    registered = register_start_dictation(
+        config, backend=backend, send=send, spawn=lambda task: task(), platform="darwin"
+    )
+    return registered, send
 
 
 def test_config_reads_the_shortcut_and_defaults_to_none(tmp_path: Path) -> None:

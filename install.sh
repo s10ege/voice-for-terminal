@@ -480,7 +480,10 @@ sync_repository() {
 
   info "Cloning /voice for terminal into $install_dir..."
   mkdir -p "$(dirname "$install_dir")"
-  git clone "$repo_url" "$install_dir" </dev/null
+  # It gets its name only when it is complete, so what a killed run left is never taken for an install.
+  rm -rf "$install_dir.download"
+  git clone "$repo_url" "$install_dir.download" </dev/null
+  mv "$install_dir.download" "$install_dir"
 }
 
 install_python_package() {
@@ -490,6 +493,7 @@ install_python_package() {
   local use_uv=0
   local install_spec=""
   local venv_created=0
+  local failure="Could not install the Receiver's packages. Check the output above and re-run."
 
   if command -v uv >/dev/null 2>&1; then
     use_uv=1
@@ -503,7 +507,8 @@ install_python_package() {
     venv_created=1
     info "Creating Python virtualenv in $venv_dir..."
     if [[ "$use_uv" -eq 1 ]]; then
-      uv venv --python 3.12 "$venv_dir" </dev/null
+      # Some systems, such as Fedora, tell uv not to download a Python by itself.
+      UV_PYTHON_DOWNLOADS="${UV_PYTHON_DOWNLOADS:-automatic}" uv venv --python 3.12 "$venv_dir" </dev/null
     else
       if ! python3 -m venv "$venv_dir" </dev/null; then
         die "Failed to create virtualenv with python3 -m venv. Install your distro's python3-venv package or install uv (https://docs.astral.sh/uv/)."
@@ -525,10 +530,9 @@ install_python_package() {
     set -- uv pip install --python "$venv_python" -e "$install_spec"
   else
     set -- "$venv_python" -m pip install -e "$install_spec"
+    failure="Could not install the Receiver's packages. If pip says \"no matching distribution\" above, some package is not ready for this computer's $("$venv_python" --version </dev/null) yet: install uv (https://docs.astral.sh/uv/), which gets Python 3.12 for the Receiver, and re-run. Otherwise check your connection and re-run."
   fi
-  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package \
-    "Could not install the Receiver's packages. Check the output above and re-run." \
-    "$@"
+  ensure_receiver_packages "$install_dir" "$venv_created" install_python_package "$failure" "$@"
 }
 
 ensure_config() {
@@ -630,6 +634,52 @@ receiver_answers() {
   grep -Eq '"ok"[[:space:]]*:[[:space:]]*true' <<<"$health_body"
 }
 
+# Prints a systemd Environment= line for each of the named variables that is set.
+systemd_environment() {
+  local name value
+
+  for name in "$@"; do
+    value="${!name:-}"
+    # The model download fails with a SOCKS proxy, also when an HTTP proxy is set beside it.
+    [[ -n "$value" && "$value" != *$'\n'* && "$value" != socks* ]] || continue
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    printf 'Environment="%s=%s"\n' "$name" "${value//%/%%}"
+  done
+}
+
+# Prints where the proxy settings for the service are: in memory only, until the next logout, because
+# they can hold a password. Only the first start needs them, to download the speech model.
+service_proxy_file() {
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]]; then
+    printf '%s\n' "$XDG_RUNTIME_DIR/systemd/user/$SERVICE_NAME.d/voice-for-terminal-proxy.conf"
+  fi
+}
+
+# Gives the service this shell's folder for speech models and its proxy, which systemd does not know.
+write_service_environment() {
+  local unit_dst="$1"
+  local models proxy proxy_file
+
+  models="$(systemd_environment HF_HOME HF_HUB_CACHE)"
+  if [[ -n "$models" ]]; then
+    printf '\n[Service]\n%s\n' "$models" >>"$unit_dst"
+  fi
+
+  proxy_file="$(service_proxy_file)"
+  [[ -n "$proxy_file" ]] || return 0
+  rm -f "$proxy_file"
+  if [[ -n "${http_proxy:-}${https_proxy:-}${all_proxy:-}${HTTP_PROXY:-}${HTTPS_PROXY:-}${ALL_PROXY:-}" ]]; then
+    proxy="$(systemd_environment http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY \
+      SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE)"
+    mkdir -p "$(dirname "$proxy_file")"
+    (
+      umask 077
+      printf '[Service]\n%s\n' "$proxy" >"$proxy_file"
+    )
+  fi
+}
+
 install_systemd_service() {
   local install_dir="$1"
   local systemd_dir="$2"
@@ -644,6 +694,7 @@ install_systemd_service() {
   info "Installing and starting $SERVICE_NAME..."
   mkdir -p "$systemd_dir"
   cp "$unit_src" "$unit_dst"
+  write_service_environment "$unit_dst"
   systemctl --user daemon-reload </dev/null
   systemctl --user enable "$SERVICE_NAME" </dev/null
   systemctl --user stop "$SERVICE_NAME" </dev/null
@@ -660,6 +711,10 @@ install_systemd_service() {
       warn "To allow pasting from the service, run: systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
       warn "To keep it across logins, run that import-environment command from your session autostart (for example exec-once in Hyprland)."
     fi
+  fi
+  if [[ "$(systemctl --user is-active graphical-session.target </dev/null 2>/dev/null || true)" == "inactive" ]]; then
+    warn "Your desktop does not start graphical-session.target, so nothing starts the Receiver at your next login unless your desktop's autostart already does."
+    warn "If it does not, add this command to it (exec in Sway, exec-once in Hyprland): systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user restart $SERVICE_NAME"
   fi
 }
 
@@ -1763,11 +1818,16 @@ stop_systemd_service() {
 
 uninstall_systemd_service() {
   local unit_file="$HOME/.config/systemd/user/$SERVICE_NAME"
+  local proxy_file
 
   if command -v systemctl >/dev/null 2>&1 && ! stop_systemd_service "$unit_file"; then
     die "Could not confirm that $SERVICE_NAME stopped, so nothing was removed. Run this from your normal login session, where this works: systemctl --user stop $SERVICE_NAME. Then uninstall again."
   fi
   rm -f "$unit_file"
+  proxy_file="$(service_proxy_file)"
+  if [[ -n "$proxy_file" ]]; then
+    rm -f "$proxy_file"
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload </dev/null >/dev/null 2>&1 || true
   fi
@@ -1904,6 +1964,7 @@ run_uninstall() {
   remove_tailscale_serve_route "$install_dir" "$config_file"
 
   remove_or_keep_dir 1 "$install_dir" "the Receiver, its private Python and its virtualenv"
+  rm -rf "$install_dir.download"
   remove_or_keep_dir "$purge" "$config_dir" "config, certificate and bearer token"
   if [[ "$os_name" == "Darwin" ]]; then
     remove_or_keep_dir "$purge" "$HOME/Library/Caches/voice-for-terminal" "the Receiver's own speech model cache"

@@ -31,6 +31,7 @@ class FakeIp:
 class FakeAdapter:
     nice_name: str
     ips: list[FakeIp]
+    index: int = 2
 
 
 class FakeZeroconf:
@@ -124,6 +125,20 @@ def test_unchanged_addresses_are_not_announced_again(identity: tls.TlsIdentity) 
     (zc,) = factory.instances
     assert zc.events == ["register"]
     assert not zc.closed
+
+
+def test_the_same_address_on_a_replugged_adapter_is_announced_from_fresh_sockets(identity: tls.TlsIdentity) -> None:
+    factory = FakeZeroconfFactory()
+    before, after = wifi("192.168.1.20", name="eth0"), wifi("192.168.1.20", name="eth0")
+    after.index = 3
+    advertiser = make_advertiser(identity, [[before], [after], [after]], factory)
+
+    for _ in range(3):
+        advertiser.sync()
+
+    old, new = factory.instances
+    assert old.events == ["register", "unregister"] and old.closed
+    assert new.events == ["register"] and not new.closed
 
 
 def test_new_address_is_announced_from_fresh_sockets(identity: tls.TlsIdentity) -> None:

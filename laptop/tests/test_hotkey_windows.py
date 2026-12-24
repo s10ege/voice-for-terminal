@@ -112,7 +112,9 @@ def _keyboard(user32: FakeUser32) -> WinHotkeys:
 
 
 def _register(config: Config, keyboard: WinHotkeys, send: Mock):
-    return hotkey.register_start_dictation(config, backend=keyboard, send=send, spawn=lambda task: task())
+    return hotkey.register_start_dictation(
+        config, backend=keyboard, send=send, spawn=lambda task: task(), platform="win32"
+    )
 
 
 @pytest.mark.parametrize(
@@ -174,23 +176,13 @@ def test_a_press_sends_speak_now_and_shutdown_releases_the_hot_key(tmp_path: Pat
     assert user32.registered == {}
 
 
-def test_press_without_ntfy_topic_logs_hint_without_sending(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_without_a_topic_the_keys_stay_with_other_programs(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     config = _config(tmp_path, topic="")
     user32 = FakeUser32()
-    keyboard = _keyboard(user32)
-    send = Mock(return_value=0)
     with caplog.at_level(logging.WARNING):
-        registered = _register(config, keyboard, send)
-        assert registered is not None
-        (identifier,) = user32.registered
-        user32.messages = [(WM_HOTKEY, identifier)]
-        stop = threading.Event()
-        keyboard.run(stop, stop.set)
-        registered.close()
-    send.assert_not_called()
-    assert caplog.text.count("ntfy_topic_url") == 2
+        assert _register(config, _keyboard(user32), Mock()) is None
+    assert user32.registered == {}
+    assert "ntfy_topic_url" in caplog.text and str(config.config_path) in caplog.text
 
 
 def test_a_taken_shortcut_is_a_warning_not_a_crash(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

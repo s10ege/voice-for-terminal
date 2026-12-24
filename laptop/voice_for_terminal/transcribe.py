@@ -175,6 +175,21 @@ def decode_audio_bytes(data: bytes, sampling_rate: int = 16000) -> np.ndarray:
     return np.frombuffer(raw_pcm, dtype=np.int16).astype(np.float32) / 32768.0
 
 
+def _model_behind_proxy(model: str, exc: Exception) -> str | None:
+    """The folder of a faster-whisper model on disk when a proxy refused the download check, else None.
+
+    huggingface_hub uses its local copy without internet, but not when a proxy refuses the connection.
+    """
+    if type(exc).__name__ == "ProxyError":  # Which HTTP library it comes from depends on the version.
+        from faster_whisper import download_model
+
+        with contextlib.suppress(Exception):
+            folder = download_model(model, local_files_only=True)
+            if os.path.isfile(os.path.join(folder, "model.bin")):
+                return folder
+    return None
+
+
 class WhisperTranscriber:
     """Thread-safe local Whisper transcriber using faster-whisper."""
 
@@ -257,7 +272,12 @@ class WhisperTranscriber:
         try:
             from faster_whisper import download_model
 
-            return download_model(model_path)
+            try:
+                return download_model(model_path)
+            except Exception as exc:
+                if folder := _model_behind_proxy(model_path, exc):
+                    return folder
+                raise
         except Exception as exc:
             raise TranscriptionError(f"Failed to download Whisper model {model_path}: {exc}") from exc
 
@@ -278,11 +298,13 @@ class WhisperTranscriber:
             device,
             self._compute_type,
         )
-        self._model = WhisperModel(
-            model_path,
-            device=device,
-            compute_type=self._compute_type,
-        )
+        try:
+            self._model = WhisperModel(model_path, device=device, compute_type=self._compute_type)
+        except Exception as exc:
+            folder = _model_behind_proxy(model_path, exc)
+            if folder is None:
+                raise
+            self._model = WhisperModel(folder, device=device, compute_type=self._compute_type)
         return self._model
 
     def _run_unlocked(
