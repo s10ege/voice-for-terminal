@@ -184,6 +184,19 @@ final class AppURLRoutingTests: XCTestCase {
         XCTAssertTrue(schemes.contains(AppURLRoute.scheme))
     }
 
+    func testSettingsPathsNameTheAppAsIOSListsIt() throws {
+        let displayName = try XCTUnwrap(
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+        )
+        let messages = [
+            DictationClientError.localNetworkUnreachable(tailscalePaired: false).localizedDescription,
+            VoiceForTerminalError.liveActivitiesDisabled.localizedDescription,
+        ]
+        for message in messages {
+            XCTAssertTrue(message.contains("for \(displayName) in iOS Settings"), message)
+        }
+    }
+
     func testAppShortcutsProviderRegistersDictationShortcut() {
         XCTAssertEqual(VoiceForTerminalShortcuts.appShortcuts.count, 1)
     }

@@ -187,7 +187,7 @@ Every upload gets its own build number: the archive time in seconds since 1970 (
    - Choose **Language** under **Dictation**: leave **Auto** (default) for mixed Turkish and English using the laptop's default setting, or choose **Turkish** / **English** for faster single-language dictation.
    - Changing only the URL keeps **Same Wi-Fi**. Saving a different token by hand removes the previous Receiver's Wi-Fi address. Scan the pairing code to restore **Same Wi-Fi**.
    - Tap **Allow** next to **Microphone**. If you previously denied access, tap **Open Settings**, then enable **Microphone**.
-   - Confirm **Live Activities** shows `Enabled` (if not, enable it in iOS **Settings** -> **Apps** -> **/voice for terminal** -> **Live Activities**).
+   - Confirm **Live Activities** shows `Enabled` (if not, enable it in iOS **Settings** -> **Apps** -> **/voice** -> **Live Activities**).
 2. Ensure iOS allows Lock Screen access in **Settings** -> **Face ID & Passcode** -> **Allow Access When Locked**:
    - **Control Center:** ON
    - **Lock Screen Widgets:** ON

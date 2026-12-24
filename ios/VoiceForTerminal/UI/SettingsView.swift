@@ -28,7 +28,7 @@ struct SettingsView: View {
         case setupGuide
     }
 
-    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice for terminal, or enter your Tailscale URL and token in Settings."
+    private static let cameraDeniedMessage = "Camera access is off. Allow it in iOS Settings -> Apps -> /voice, or enter your Tailscale URL and token in Settings."
     private static let scannerUnavailableMessage = "This iPhone cannot scan pairing codes. Enter your Tailscale URL and token in Settings."
 
     private var isConfigured: Bool {

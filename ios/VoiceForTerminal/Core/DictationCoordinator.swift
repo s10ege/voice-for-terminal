@@ -25,7 +25,7 @@ enum VoiceForTerminalError: Error, LocalizedError, CustomLocalizedStringResource
         case .stillSending:
             return "Still sending the last Clip. Press again when it is done."
         case .liveActivitiesDisabled:
-            return "Enable Live Activities for /voice for terminal in iOS Settings."
+            return "Enable Live Activities for /voice in iOS Settings."
         case .microphonePermissionRequired:
             return "Open the app and allow microphone access."
         case .notConfigured:
