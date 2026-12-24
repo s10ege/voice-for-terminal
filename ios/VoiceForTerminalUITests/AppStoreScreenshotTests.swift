@@ -117,7 +117,7 @@ final class AppStoreScreenshotTests: XCTestCase {
 
     /// A second attempt must not start on a locked Simulator.
     override func tearDown() async throws {
-        guard folder.path != "/" else { return }
+        guard folder.path != "/", name.contains("test3LockScreen") else { return }
         await MainActor.run { XCUIDevice.shared.press(.home) }
     }
 

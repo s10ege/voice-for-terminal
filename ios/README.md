@@ -236,7 +236,7 @@ The GitHub Actions workflow ([.github/workflows/voice-for-terminal-ios.yml](../.
 
 ### App Store and README Pictures
 
-The `voice-for-terminal-app-store-screenshots` job makes one set of pictures for the App Store page and the README. It runs only when started by hand, together with the other jobs of the workflow:
+The `voice-for-terminal-app-store-screenshots` job makes one set of pictures for the App Store page and the README. It runs only when started by hand, and then without the other jobs of the workflow:
 
 ```bash
 gh workflow run voice-for-terminal-ios.yml --ref <branch> -f app_store_screenshots=true

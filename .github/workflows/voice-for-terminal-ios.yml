@@ -15,8 +15,10 @@ on:
         default: false
 
 jobs:
+  # A run for the pictures needs only its own job, so the other jobs do not take a Mac then.
   voice-for-terminal-build-and-test:
     name: Build & Unit Tests (iOS Simulator)
+    if: ${{ !inputs.app_store_screenshots }}
     runs-on: macos-26
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
@@ -117,6 +119,7 @@ jobs:
   # Catches errors that only a Release build for a real iPhone shows. Nothing is packaged or uploaded.
   voice-for-terminal-release-build:
     name: Release Build Check (iOS)
+    if: ${{ !inputs.app_store_screenshots }}
     runs-on: macos-26
     permissions:
       contents: read
@@ -336,7 +339,10 @@ jobs:
 
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: >-
+      !inputs.app_store_screenshots &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: macos-26
     timeout-minutes: 25
 
@@ -675,8 +681,10 @@ jobs:
               --operatorName ""
             xcrun simctl install "$SIM_ID" "$APP"
             xcrun simctl privacy "$SIM_ID" grant microphone "$BUNDLE_ID"
-            take "-only-testing:${TESTS}/test1MainScreen" "-only-testing:${TESTS}/test2Pairing" || FAILED=1
-            # A slow Simulator can miss the minute or fail to open the app, so there is a second attempt.
+            # A slow Simulator can fail to open the app or miss the minute, so each test has a second attempt.
+            for TEST in test1MainScreen test2Pairing; do
+              take "-only-testing:${TESTS}/${TEST}" || take "-only-testing:${TESTS}/${TEST}" || FAILED=1
+            done
             lock_screen() {
               sudo date "$(date +%m%d)0935$(date +%Y)"
               take "-only-testing:${TESTS}/test3LockScreen"
