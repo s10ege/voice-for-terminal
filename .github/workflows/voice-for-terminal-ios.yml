@@ -108,13 +108,14 @@ jobs:
           }
           # run <name> <iterations> <class or class/test>
           run() {
+            REPEAT=""; [ "$2" -gt 1 ] && REPEAT="-test-iterations $2"
             TEST_RUNNER_VOICE_FOR_TERMINAL_BASE_URL="http://localhost:8765" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_TOKEN="$DEMO_TOKEN" \
             xcodebuild test-without-building \
               -project ios/VoiceForTerminal.xcodeproj \
               -scheme VoiceForTerminalUITests \
               -only-testing:"VoiceForTerminalUITests/$3" \
-              -test-iterations "$2" \
+              $REPEAT \
               -destination "platform=iOS Simulator,id=${SIM_ID}" \
               -derivedDataPath ios/build/DerivedData \
               -resultBundlePath "ios/build/$1.xcresult" \
