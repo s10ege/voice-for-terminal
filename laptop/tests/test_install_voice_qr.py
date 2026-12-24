@@ -376,19 +376,33 @@ def test_uninstall_leaves_a_start_file_it_cannot_filter(tmp_path: Path, flavor: 
 
 @pytest.mark.parametrize("flavor", FLAVORS)
 def test_a_start_file_line_that_is_only_partly_written_is_taken_back(tmp_path: Path, flavor: str) -> None:
-    """A file size limit cuts the write short, as a full disk does."""
+    """The write stops after a part of the line, as on a full disk.
+
+    A file size limit does not do it: macOS does not apply it to what is appended to a file.
+    """
     h = _harness(tmp_path, flavor)
-    limit = 8 * 1024 * 1024
-    original = (b"# " + b"x" * 61 + b"\n") * (limit // 64 - 1) + b"# " + b"x" * 41 + b"\n"
-    assert limit - 32 < len(original) < limit
+    original = b"export MINE=1\n"
     _start_file(h).write_bytes(original)
-    bash = (h.bin_dir / "bash").resolve()
-    h.remove_bin("bash")
-    _write_exec(h.bin_dir / "bash", f"#!{bash}\ntrap '' XFSZ\nulimit -f {limit // 1024}\nexec {bash} \"$@\"\n")
+    full_disk = tmp_path / "full disk.sh"
+    full_disk.write_text(
+        """printf() {
+  if [[ "${2:-}" == *'(managed by install.sh)' ]]; then
+    builtin printf '%s' "${2:0:20}"
+    echo "partly written" >&2
+    return 1
+  fi
+  builtin printf "$@"
+}
+""",
+        encoding="utf-8",
+    )
+    plain_env = h.env
+    h.env = lambda extra=None: {**plain_env(extra), "BASH_ENV": str(full_disk)}  # type: ignore[method-assign]
 
     res = _run_with_terminal(h, "\ny\n")
 
     assert res.returncode == 0, res.stderr
+    assert "partly written" in res.stderr
     assert _start_file(h).read_bytes() == original
     assert _summary(res) == _long_command(h)
     assert MARK in res.stdout
