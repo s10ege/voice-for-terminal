@@ -6,6 +6,8 @@ import ctypes
 import ntpath
 import subprocess
 import sys
+import time
+from pathlib import Path
 from typing import Sequence
 
 import pytest
@@ -24,6 +26,7 @@ VK_V = 0x56
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 CF_UNICODETEXT = 13
+ENABLE_VIRTUAL_TERMINAL_INPUT = 0x0200
 
 WINDOWS_TERMINAL = Foreground(r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\wt.exe")
 MINTTY = Foreground(r"C:\Program Files\Git\usr\bin\MINTTY.EXE")
@@ -139,8 +142,14 @@ def test_windows_paste_reports_a_keystroke_failure() -> None:
 class FakeWindowsCalls:
     """The user32 and kernel32 calls behind a keystroke, for one focused window."""
 
-    def __init__(self, *, refuses: bool = False) -> None:
+    def __init__(
+        self, *, refuses: bool = False, window_class: str = "", input_mode: int = 0, attachable: bool = True
+    ) -> None:
         self.refuses = refuses
+        self.window_class = window_class
+        self.input_mode = input_mode
+        self.attachable = attachable
+        self.attached: list[int] = []
         self.sent = 0
 
     def GetForegroundWindow(self) -> int:
@@ -152,9 +161,40 @@ class FakeWindowsCalls:
     def RegisterWindowMessageW(self, _name: str) -> int:
         return 0xC123
 
+    def GetClassNameW(self, _hwnd: int, buffer: ctypes.Array, _size: int) -> int:
+        buffer.value = self.window_class
+        return len(self.window_class)
+
+    def GetWindowThreadProcessId(self, _hwnd: int, pid: object) -> int:
+        pid._obj.value = 42  # type: ignore[attr-defined]
+        return 7
+
     def SendInput(self, count: int, _inputs: object, _size: int) -> int:
         self.sent += count
         return count  # What Windows can also answer when no key arrives.
+
+    def SetConsoleCtrlHandler(self, _handler: None, _ignore: bool) -> int:
+        return 1
+
+    def AttachConsole(self, pid: int) -> int:
+        if self.attachable:
+            self.attached.append(pid)
+        return self.attachable
+
+    def FreeConsole(self) -> int:
+        self.attached.pop()
+        return 1
+
+    def CreateFileW(self, name: str, *_args: object) -> int:
+        assert name == "CONIN$" and self.attached == [42]
+        return 5
+
+    def GetConsoleMode(self, _handle: int, mode: object) -> int:
+        mode._obj.value = self.input_mode  # type: ignore[attr-defined]
+        return 1
+
+    def CloseHandle(self, _handle: int) -> int:
+        return 1
 
 
 def desktop_with(calls: FakeWindowsCalls, monkeypatch: pytest.MonkeyPatch) -> win32.Win32Desktop:
@@ -179,6 +219,28 @@ def test_a_normal_window_gets_the_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     desktop_with(calls, monkeypatch).send_chord((VK_CONTROL, VK_V))
 
     assert calls.sent == 4
+
+
+def test_a_console_program_that_reads_every_key_itself_gets_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = FakeWindowsCalls(window_class="ConsoleWindowClass", input_mode=0x1F7 | ENABLE_VIRTUAL_TERMINAL_INPUT)
+
+    with pytest.raises(win32.Win32Error, match="right-click"):
+        desktop_with(calls, monkeypatch).send_chord((VK_CONTROL, VK_V))
+
+    assert calls.sent == 0
+    assert calls.attached == [], "the Receiver must leave the console again"
+
+
+@pytest.mark.parametrize("attachable", [True, False])
+def test_a_console_that_pastes_itself_or_cannot_be_read_gets_the_keys(
+    monkeypatch: pytest.MonkeyPatch, attachable: bool
+) -> None:
+    calls = FakeWindowsCalls(window_class="ConsoleWindowClass", input_mode=0x1F7, attachable=attachable)
+
+    desktop_with(calls, monkeypatch).send_chord((VK_CONTROL, VK_V))
+
+    assert calls.sent == 4
+    assert calls.attached == []
 
 
 def test_key_events_press_in_order_and_release_in_reverse() -> None:
@@ -255,6 +317,48 @@ assert advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid))
 label = Label(sid, SE_GROUP_INTEGRITY)
 if not advapi32.SetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, ctypes.byref(label), ctypes.sizeof(label)):
     raise ctypes.WinError(ctypes.get_last_error())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs a Windows console")
+@pytest.mark.parametrize("extra_mode", [0, ENABLE_VIRTUAL_TERMINAL_INPUT])
+def test_real_console_of_another_program_tells_who_reads_the_keys(tmp_path: Path, extra_mode: int) -> None:
+    ready = tmp_path / "ready"
+    program = subprocess.Popen(
+        [sys.executable, "-c", CONSOLE_PROGRAM, str(extra_mode), str(ready)],
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        # Without a console of its own, like the Receiver.
+        result = subprocess.run(
+            [sys.executable, "-c", "import sys; from voice_for_terminal.win32 import Win32Desktop; "
+             "print(Win32Desktop()._console_passes_keys_on(int(sys.argv[1])))", ready.read_text()],
+            capture_output=True, text=True, timeout=60, creationflags=subprocess.DETACHED_PROCESS,
+        )  # fmt: skip
+    finally:
+        program.kill()
+        program.wait()
+
+    assert result.stdout.strip() == str(bool(extra_mode)), result.stderr
+
+
+# Adds an input mode to its own console, tells its process id and stays open.
+CONSOLE_PROGRAM = """
+import ctypes, os, sys, time
+from ctypes import wintypes
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateFileW.restype = wintypes.HANDLE
+console = wintypes.HANDLE(kernel32.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None))
+mode = wintypes.DWORD()
+assert kernel32.GetConsoleMode(console, ctypes.byref(mode))
+assert kernel32.SetConsoleMode(console, mode.value | int(sys.argv[1]))
+with open(sys.argv[2] + ".tmp", "w") as file:
+    file.write(str(os.getpid()))
+os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+time.sleep(60)
 """
 
 

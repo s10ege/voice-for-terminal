@@ -31,6 +31,10 @@ _EXTENDED_KEYS = {VK_INSERT}
 _TH32CS_SNAPPROCESS = 0x00000002
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 _ERROR_ACCESS_DENIED = 5
+_GENERIC_READ = 0x80000000
+_FILE_SHARE_READ_WRITE = 0x3
+_OPEN_EXISTING = 3
+_ENABLE_VIRTUAL_TERMINAL_INPUT = 0x0200
 
 # hotkey.parse_shortcut's modifier masks (cmd, shift, alt, ctrl) to RegisterHotKey's MOD_WIN,
 # MOD_SHIFT, MOD_ALT and MOD_CONTROL.
@@ -153,6 +157,8 @@ class Win32Desktop:
         user32.RegisterWindowMessageW.restype = uint
         user32.PostMessageW.argtypes = [void_p, uint, void_p, void_p]
         user32.PostMessageW.restype = bool_t
+        user32.GetClassNameW.argtypes = [void_p, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetClassNameW.restype = ctypes.c_int
         user32.SendInput.argtypes = [uint, ctypes.POINTER(_INPUT), ctypes.c_int]
         user32.SendInput.restype = uint
         kernel32.GlobalAlloc.argtypes = [uint, ctypes.c_size_t]
@@ -171,6 +177,18 @@ class Win32Desktop:
         kernel32.QueryFullProcessImageNameW.restype = bool_t
         kernel32.CloseHandle.argtypes = [void_p]
         kernel32.CloseHandle.restype = bool_t
+        kernel32.SetConsoleCtrlHandler.argtypes = [void_p, bool_t]
+        kernel32.SetConsoleCtrlHandler.restype = bool_t
+        kernel32.AttachConsole.argtypes = [wintypes.DWORD]
+        kernel32.AttachConsole.restype = bool_t
+        kernel32.FreeConsole.argtypes = []
+        kernel32.FreeConsole.restype = bool_t
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, void_p, wintypes.DWORD, wintypes.DWORD, void_p,
+        ]  # fmt: skip
+        kernel32.CreateFileW.restype = void_p
+        kernel32.GetConsoleMode.argtypes = [void_p, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetConsoleMode.restype = bool_t
         kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
         kernel32.CreateToolhelp32Snapshot.restype = void_p
         for walk in (kernel32.Process32FirstW, kernel32.Process32NextW):
@@ -279,6 +297,34 @@ class Win32Desktop:
         message = self._user32.RegisterWindowMessageW("voice-for-terminal-check")
         return not self._user32.PostMessageW(hwnd, message, 0, 0) and ctypes.get_last_error() == _ERROR_ACCESS_DENIED
 
+    def _is_classic_console(self, hwnd: int) -> bool:
+        name = ctypes.create_unicode_buffer(256)
+        self._user32.GetClassNameW(hwnd, name, len(name))
+        return name.value == "ConsoleWindowClass"
+
+    def _console_passes_keys_on(self, pid: int) -> bool:
+        """Whether the classic console of this program hands Ctrl+V and Shift+Insert on instead of pasting.
+
+        It does so in virtual terminal input mode. False when the mode cannot be read.
+        """
+        # Ctrl+C in a console reaches every attached program, and would stop the Receiver.
+        self._kernel32.SetConsoleCtrlHandler(None, True)
+        try:
+            if not self._kernel32.AttachConsole(pid):
+                return False
+            try:
+                console = self._kernel32.CreateFileW(
+                    "CONIN$", _GENERIC_READ, _FILE_SHARE_READ_WRITE, None, _OPEN_EXISTING, 0, None
+                )
+                mode = wintypes.DWORD()
+                self._kernel32.GetConsoleMode(console, ctypes.byref(mode))
+                self._kernel32.CloseHandle(console)
+                return bool(mode.value & _ENABLE_VIRTUAL_TERMINAL_INPUT)
+            finally:
+                self._kernel32.FreeConsole()
+        finally:
+            self._kernel32.SetConsoleCtrlHandler(None, False)
+
     def send_chord(self, keys: Sequence[int]) -> None:
         """Press `keys` together and release them, as one uninterruptible SendInput call."""
         hwnd = self._user32.GetForegroundWindow()
@@ -286,6 +332,14 @@ class Win32Desktop:
             raise Win32Error(
                 "the focused window runs as administrator and cannot receive keystrokes from the Receiver"
             )
+        if hwnd and self._is_classic_console(hwnd):
+            pid = wintypes.DWORD()
+            self._user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if self._console_passes_keys_on(pid.value):
+                raise Win32Error(
+                    "the program in this console window reads the paste keys itself, as WSL does; "
+                    "right-click in the window to paste"
+                )
         events = _key_events(keys)
         inputs = (_INPUT * len(events))()
         for slot, (vk, flags) in zip(inputs, events):

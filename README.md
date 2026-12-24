@@ -347,7 +347,7 @@ The command works the same from any folder. It installs the Receiver for your Wi
 
 **PCs with several accounts:** one account on the PC can have the Receiver. When its logon task belongs to another account, or the installer cannot read whose it is, including when Windows hides the task from a normal window, installing and uninstalling stop before anything is changed and say what to do. To move the Receiver to your account, first uninstall it from the other one.
 
-**Where pasting stops:** Windows does not let the Receiver press keys in a window that runs as administrator. The Transcript is on the clipboard, so paste it there by hand.
+**Where pasting stops:** Windows does not let the Receiver press keys in a window that runs as administrator. The Transcript is on the clipboard, so paste it there by hand. In the classic console window, which Windows 10 uses by default, WSL and some other programs read the paste keys themselves, and the Receiver then does not press them: right-click in the window to paste, or use Windows Terminal. In both cases the app says "Not pasted".
 
 ### Receiver Commands on Windows
 
