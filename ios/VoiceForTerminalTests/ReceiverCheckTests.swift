@@ -153,6 +153,41 @@ final class ReceiverCheckTests: XCTestCase {
         }
     }
 
+    func testTheConnectionTestReportsATokenThatDoesNotFitTheReceiver() async throws {
+        for endpoints in [wifi, tailscale] {
+            let transport = CheckedTransport { (200, healthReply(to: $0, token: "other")) }
+            let memory = Memory()
+            for token in [memory.token(wasAnswered: false), ""] {
+                do {
+                    _ = try await client(transport).checkHealth(endpoints: endpoints, token: token)
+                    XCTFail("Connected with a token that does not fit")
+                } catch {
+                    XCTAssertEqual(
+                        error.localizedDescription,
+                        "The bearer token does not fit this Receiver. Scan its pairing code again, or enter its token."
+                    )
+                }
+            }
+            XCTAssertEqual(transport.recordedPaths, ["/health", "/health"])
+            let answers = await memory.answers
+            XCTAssertEqual(answers, 0)
+
+            // Only the connection test reports it.
+            let text = try await client(transport).uploadAudioData(
+                Data([1]), endpoints: endpoints, token: memory.token(wasAnswered: false)
+            )
+            XCTAssertEqual(text, "merhaba")
+        }
+    }
+
+    func testTheConnectionTestAcceptsAnOlderReceiverWithoutAnAnswer() async throws {
+        for (endpoints, path) in [(wifi, ReceiverPath.localNetwork), (tailscale, .tailscale)] {
+            let transport = CheckedTransport { _ in (200, Data(#"{"ok":true}"#.utf8)) }
+            let connected = try await client(transport).checkHealth(endpoints: endpoints, token: "tok")
+            XCTAssertEqual(connected, path)
+        }
+    }
+
     func testAnOlderReceiverThatNeverAnsweredStillGetsTheClip() async throws {
         let transport = CheckedTransport { _ in (200, Data(#"{"ok":true}"#.utf8)) }
         let memory = Memory()
