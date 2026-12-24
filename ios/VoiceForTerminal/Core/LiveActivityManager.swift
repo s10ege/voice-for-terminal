@@ -144,9 +144,6 @@ final class LiveActivityManager: LiveActivityManaging {
             )
         } end: {
             await activity.end(content, dismissalPolicy: .after(dismissalDate))
-            #if DEBUG
-            LaunchTrace.log("activity ended, leaves the Lock Screen at \(dismissalDate)")
-            #endif
         }
     }
 

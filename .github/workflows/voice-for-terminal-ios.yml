@@ -13,7 +13,6 @@ on:
 jobs:
   voice-for-terminal-build-and-test:
     name: Build & Unit Tests (iOS Simulator)
-    if: false
     runs-on: macos-26
     outputs:
       asc_ready: ${{ steps.asc-check.outputs.ready }}
@@ -114,7 +113,6 @@ jobs:
   # Catches errors that only a Release build for a real iPhone shows. Nothing is packaged or uploaded.
   voice-for-terminal-release-build:
     name: Release Build Check (iOS)
-    if: false
     runs-on: macos-26
     permissions:
       contents: read
@@ -329,16 +327,9 @@ jobs:
 
   voice-for-terminal-simulator-demo:
     name: iOS Simulator Dictation Demo Video
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arm: same, load: 0, early: 0 }
-          - { arm: load, load: 1, early: 0 }
-          - { arm: heavy, load: 3, early: 0 }
-          - { arm: early, load: 1, early: 1 }
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: macos-26
-    timeout-minutes: 65
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -490,19 +481,7 @@ jobs:
           RECORD_PID=$!
           sleep 1
 
-          mkdir -p /tmp/vft137
-          xcrun simctl spawn "$SIM_ID" log stream --style compact --level info \
-            --predicate 'eventMessage CONTAINS "com.example.voice-for-terminal" AND (process == "runningboardd" OR process == "SpringBoard" OR process == "liveactivitiesd" OR process == "linkd" OR process == "chronod" OR process == "testmanagerd")' \
-            > /tmp/vft137/system.log 2>&1 &
-          LOG_PID=$!
-          LOAD_PIDS=""
-          for _ in $(seq 1 $(( $(sysctl -n hw.ncpu) * ${{ matrix.load }} ))); do
-            yes > /dev/null & LOAD_PIDS="$LOAD_PIDS $!"
-          done
-
           set +e
-          TEST_RUNNER_VFT_EARLY="${{ matrix.early }}" \
-          TEST_RUNNER_VFT_MINUTES=35 \
           TEST_RUNNER_VOICE_FOR_TERMINAL_BASE_URL="http://localhost:${DEMO_PORT}" \
           TEST_RUNNER_VOICE_FOR_TERMINAL_TOKEN="${DEMO_TOKEN}" \
           xcodebuild test-without-building \
@@ -511,12 +490,9 @@ jobs:
             -destination "platform=iOS Simulator,id=${SIM_ID}" \
             -derivedDataPath ios/build/DerivedData \
             -resultBundlePath ios/build/UITestResults.xcresult \
-            -only-testing:VoiceForTerminalUITests/LaunchProbeUITests \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=-
           TEST_STATUS=$?
-          for pid in $LOAD_PIDS $LOG_PID; do kill "$pid" 2>/dev/null; done
-          python3 ios/probe-report.py /tmp/vft137/app.log /tmp/vft137/system.log
           set -e
 
           echo "Stopping simulator screen recording cleanly (SIGINT)..."
@@ -548,3 +524,31 @@ jobs:
             exit 1
           fi
           ls -lh "$VIDEO_PATH"
+
+      - name: Upload simulator demo video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-simulator-demo-video
+          path: ios/build/demo/voice-for-terminal-simulator-demo.mp4
+          if-no-files-found: warn
+
+      - name: Export UI test screenshots
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p ios/build/screenshots
+          xcrun xcresulttool export attachments \
+            --path ios/build/UITestResults.xcresult \
+            --output-path ios/build/screenshots || {
+              echo "::warning::Could not export the UI test screenshots"
+              exit 1
+            }
+
+      - name: Upload UI test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-for-terminal-ui-test-screenshots
+          path: ios/build/screenshots
+          if-no-files-found: warn

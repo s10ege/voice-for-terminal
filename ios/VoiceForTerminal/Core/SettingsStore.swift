@@ -84,9 +84,6 @@ final class SettingsStore: @unchecked Sendable {
         get { userDefaults.string(forKey: Keys.baseURL) ?? "" }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            #if DEBUG
-            LaunchTrace.log("write url='\(trimmed)'")
-            #endif
             if trimmed.isEmpty {
                 userDefaults.removeObject(forKey: Keys.baseURL)
             } else {
@@ -224,9 +221,6 @@ final class SettingsStore: @unchecked Sendable {
 
     /// A saved token is a new Pairing: its Receiver has not answered yet.
     func saveToken(_ token: String) throws {
-        #if DEBUG
-        LaunchTrace.log("write token empty=\(token.isEmpty)")
-        #endif
         try tokenStore.saveToken(token)
         userDefaults.removeObject(forKey: Keys.receiverAnswered)
     }
