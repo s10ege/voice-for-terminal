@@ -40,7 +40,7 @@ The project is defined purely as text in [project.yml](project.yml) (no hand-edi
 - **`VoiceForTerminalWidget` (Widget Extension):**
   - Provides `DictationControlWidget` (`ControlWidget`) for the Lock Screen, Control Center, and Action Button, backed by `ToggleDictationIntent` (`AudioRecordingIntent`, `LiveActivityIntent`, `authenticationPolicy = .alwaysAllowed`).
   - Provides `DictationLockScreenWidget`, a round Lock Screen widget (`accessoryCircular`) with a button for `ToggleDictationFromWidgetIntent`, which does the same as `ToggleDictationIntent`: a tap during `Recording` stops and sends, and a tap during a send says so. iOS runs it only after Face ID or the passcode. A failed start is shown in a Live Activity; when Live Activities are off, only the app shows the reason.
-    - **What iOS does with a tap:** it does both; on one real iPhone a tap recorded, and a later one the same day opened the app. A tap on the button should record without opening the app. For a tap that does not reach the button, iOS [opens the app](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity), and then the app records at once, through the widget's link `voice-for-terminal://dictate?from=widget`. During `Recording` that link only shows the app and does not stop. Apple's documentation does not say whether a widget button, unlike a control, may always start the microphone in the background, and the Simulator cannot show it.
+    - **What iOS does with a tap:** either of two things has been seen on one real iPhone: a tap recorded without opening the app, and a later one the same day opened the app. A tap on the button should record without opening the app. For a tap that does not reach the button, iOS [opens the app](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity), and then the app records at once, through the widget's link `voice-for-terminal://dictate?from=widget`. During `Recording` that link only shows the app and does not stop. Apple's documentation does not say whether a widget button, unlike a control, may always start the microphone in the background, and the Simulator cannot show it.
     - The button fills the whole widget, and the system background is behind it, not in its label.
     - If one tap runs the button and also opens the app, the two count as one: what arrives second within 3 seconds neither stops the recording that the tap started nor starts one after the tap stopped it. If the button's start fails while the app opens, the app starts instead.
     - `DictationWidgetTap.current` can switch the button off, so that every tap opens the app.
@@ -80,7 +80,7 @@ For example `Code: AVAudioRecorder control-back-N0-P0-M1-F1-T2`. The app sends i
 | `P0` | Playing: 1 if another app was playing audio before the start. |
 | `M1` | Microphone: 1 if iOS reported an audio input. |
 | `F1` | File: 1 if the file for the Clip was created. Only after `AVAudioRecorder`. |
-| `T2` | Try: the first or the second. |
+| `T2` | Try: the first or the second. A second try happens only after the recorder said no to the first, so a number with `T2` belongs to the second. |
 
 ## Pairing QR Code
 
