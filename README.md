@@ -4,6 +4,16 @@ Dictate wherever you type
 
 Dictate from a locked iPhone, using local Whisper. The words land where your cursor is, in a terminal, browser, chat, e-mail or document. On GNOME and KDE Plasma you [paste them by hand](#pasting-on-linux), and also in a Windows window that runs as administrator. Your iPhone connects over the **Same Wi-Fi** (default, nothing extra to install) or from **Anywhere (needs Tailscale)**.
 
+<table><tr>
+<td align="center" width="20%"><a href="docs/images/github-1-main-screen.png"><img src="docs/images/github-1-main-screen.png" alt="Main screen of the iPhone app with a paired Receiver and the Start Dictation button" width="160"></a><br>Main screen</td>
+<td align="center" width="20%"><a href="docs/images/github-2-pairing.png"><img src="docs/images/github-2-pairing.png" alt="A computer shows the Pairing QR code, and the iPhone app asks whether to pair with that Receiver" width="160"></a><br>Pairing</td>
+<td align="center" width="20%"><a href="docs/images/github-3-lock-screen-widget.png"><img src="docs/images/github-3-lock-screen-widget.png" alt="iPhone Lock Screen with the round Dictate widget, a microphone, below the clock" width="160"></a><br>Round widget</td>
+<td align="center" width="20%"><a href="docs/images/github-4-lock-screen-recording.png"><img src="docs/images/github-4-lock-screen-recording.png" alt="iPhone Lock Screen during a Dictation: Recording, the running time and a Stop button" width="160"></a><br>Recording</td>
+<td align="center" width="20%"><a href="docs/images/github-5-computer.png"><img src="docs/images/github-5-computer.png" alt="Drawing of a mail, a document and a terminal window, each with a Transcript at the cursor" width="160"></a><br>On your computer</td>
+</tr></table>
+
+_Made-up data. The iPhone screens are from the iOS Simulator; the computer windows and the round widget are drawn._
+
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
 Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode; if iOS does not allow that start, start in the app), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text where your cursor is, without pressing Enter.
