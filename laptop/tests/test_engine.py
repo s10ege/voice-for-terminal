@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import gc
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import logging
+from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
 import wave
 
@@ -306,6 +310,58 @@ MISSING_CUBLAS = "Library cublas64_12.dll is not found or cannot be loaded"
 def downloaded_models(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every model is already on disk, under its own name."""
     monkeypatch.setattr(faster_whisper, "download_model", lambda model: model)
+
+
+@pytest.fixture
+def refusing_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A company proxy that allows no connection to the Hugging Face Hub."""
+
+    class Refuse(BaseHTTPRequestHandler):
+        def do_CONNECT(self) -> None:
+            self.send_error(407, "Proxy Authentication Required")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Refuse) as proxy:
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        for name in ("HTTPS_PROXY", "https_proxy"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{proxy.server_port}")
+        for name in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        huggingface_hub.close_session()  # It keeps the proxy it started with.
+        yield
+        huggingface_hub.close_session()
+        proxy.shutdown()
+
+
+@pytest.mark.usefixtures("refusing_proxy")
+@pytest.mark.parametrize("on_disk", [True, False])
+@pytest.mark.parametrize(("facts", "model"), [(WINDOWS_CPU, "small"), (WINDOWS_NVIDIA, "large-v3-turbo")])
+def test_a_refusing_proxy_matters_only_while_the_model_is_not_on_disk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, facts: Facts, model: str, on_disk: bool
+) -> None:
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path))
+    repo = tmp_path / f"models--{faster_whisper.utils._MODELS[model].replace('/', '--')}"
+    snapshot = repo / "snapshots" / ("a" * 40)
+    if on_disk:
+        snapshot.mkdir(parents=True)
+        (snapshot / "model.bin").touch()
+        (repo / "refs").mkdir()
+        (repo / "refs" / "main").write_text("a" * 40, encoding="utf-8")
+    loaded: list[str] = []
+
+    def load(model: str, **_kwargs: object) -> None:
+        loaded.append(model if Path(model).is_dir() else faster_whisper.download_model(model))
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", load)
+
+    if on_disk:
+        load_transcriber(Config(), facts=facts)
+        assert loaded == [str(snapshot)]
+    else:
+        with pytest.raises(TranscriptionError, match="407"):
+            load_transcriber(Config(), facts=facts)
 
 
 @pytest.mark.usefixtures("downloaded_models")
