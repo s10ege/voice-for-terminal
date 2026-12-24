@@ -1,7 +1,7 @@
 import AppIntents
 import Foundation
 
-/// Action Button, Lock Screen Control, round Lock Screen widget, Control Center, and Shortcuts entry point.
+/// Action Button, Lock Screen Control, Control Center, and Shortcuts entry point.
 /// Conforms to `AudioRecordingIntent` and `LiveActivityIntent` with
 /// `authenticationPolicy = .alwaysAllowed` so iOS can start background microphone
 /// recording while the iPhone remains locked without opening the app UI.
@@ -22,6 +22,24 @@ struct ToggleDictationIntent: AudioRecordingIntent, LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if VOICE_FOR_TERMINAL_APP
         try await DictationCoordinator.shared.toggleDictation()
+        #endif
+        return .result()
+    }
+}
+
+/// The button in the round Lock Screen widget. Does the same as `ToggleDictationIntent`; the app can tell
+/// the two apart, for the code of a failed start and for a tap that also opens the app.
+struct ToggleDictationFromWidgetIntent: AudioRecordingIntent, LiveActivityIntent {
+    static let title: LocalizedStringResource = "Start or Stop Dictation"
+    static let openAppWhenRun: Bool = false
+    static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+    static let isDiscoverable: Bool = false
+
+    init() {}
+
+    func perform() async throws -> some IntentResult {
+        #if VOICE_FOR_TERMINAL_APP
+        try await DictationCoordinator.shared.toggleDictation(trigger: .widget)
         #endif
         return .result()
     }
