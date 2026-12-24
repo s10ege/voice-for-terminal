@@ -16,6 +16,8 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
     case failedToStart
     case microphoneBusy
     case backgroundStartNotAllowed
+    /// `record()` said no to a start from outside the app. iOS gives no reason, so the text names none.
+    case didNotStartOutsideApp
 
     /// `record()` only answers false. Every other failure comes with a number and is not tried again.
     static func isRefusedByRecorder(_ error: Error) -> Bool {
@@ -25,6 +27,7 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
 
     static func startFailure(_ error: Error, origin: RecordingOrigin) -> AudioRecorderError {
         if let failure = error as? RecordingStartFailure { return startFailure(failure.underlying, origin: origin) }
+        if origin == .intent, isRefusedByRecorder(error) { return .didNotStartOutsideApp }
         let system = error as NSError
         guard system.domain == NSOSStatusErrorDomain else { return .failedToStart }
         // Apple describes both codes as a start from the background: without and with mixing.
@@ -70,7 +73,9 @@ enum AudioRecorderError: Error, LocalizedError, CustomLocalizedStringResourceCon
         case .microphoneBusy:
             return "Another app or a call is using the microphone. Try again afterwards."
         case .failedToStart:
-            return "Unable to start microphone recording."
+            return "Unable to start microphone recording. End calls, close other apps that use the microphone and try again."
+        case .didNotStartOutsideApp:
+            return "The microphone did not start. Open the app and start there."
         }
     }
 }

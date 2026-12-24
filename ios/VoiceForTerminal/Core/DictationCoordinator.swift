@@ -83,11 +83,11 @@ final class DictationCoordinator: ObservableObject {
     nonisolated static let inAppNotConfiguredMessage = "Scan your Receiver's pairing code or enter its URL and bearer token above to dictate."
 
     /// iOS can refuse a start that works a moment later, so `record()` gets one more try.
-    nonisolated static let maxStartAttempts = 1
+    nonisolated static let maxStartAttempts = 2
     nonisolated static let pauseBeforeSecondAttempt: TimeInterval = 0.3
     /// For one tap on the round widget iOS can run its button and open the app. What arrives second
     /// within this time belongs to the same tap.
-    nonisolated static let sameWidgetTapTime: TimeInterval = 0
+    nonisolated static let sameWidgetTapTime: TimeInterval = 3
     /// Long enough for an app launch and both tries.
     private static let newAppTime: TimeInterval = 10
 
@@ -112,6 +112,8 @@ final class DictationCoordinator: ObservableObject {
     private var currentStartedAt: Date?
     private var isStarting = false
     private var isStartingFromIntent = false
+    /// The app was opened for the tap whose button is just starting. If that fails, the app records.
+    private var appRecordsIfIntentFails = false
     private var widgetLinkStartedAt: Date?
     private var widgetStoppedAt: Date?
     private let appState: @MainActor () -> UIApplication.State
@@ -256,6 +258,10 @@ final class DictationCoordinator: ObservableObject {
     /// iOS opened the app for a tap on the round widget. The tap can also have run the widget's button.
     private func startDictationFromWidgetLink() async {
         if isSameWidgetTap(widgetStoppedAt) { return }
+        if isStartingFromIntent {
+            appRecordsIfIntentFails = true
+            return
+        }
         await startDictationFromApp(trigger: .widgetLink)
     }
 
@@ -288,6 +294,11 @@ final class DictationCoordinator: ObservableObject {
         microphoneStartErrorCode = nil
         do {
             try await startRecording(trigger: trigger, requestPermissionIfNeeded: false)
+            appRecordsIfIntentFails = false
+        } catch where appRecordsIfIntentFails {
+            appRecordsIfIntentFails = false
+            await liveActivityManager.endImmediately()
+            await startDictationFromApp(trigger: .widgetLink)
         } catch is CancellationError {
             throw CancellationError()
         } catch {

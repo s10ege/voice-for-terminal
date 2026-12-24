@@ -6,7 +6,7 @@ Dictate from a locked iPhone, using local Whisper. The words land where your cur
 
 **Supported systems:** Windows 10/11, macOS 13+, and Wayland Linux. See [Supported Systems](#supported-systems) to install.
 
-Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode; if iOS does not allow that start, start in the app), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text where your cursor is, without pressing Enter.
+Press the iPhone **Action Button** (or a Lock Screen control) without unlocking or opening an app (or tap the round Lock Screen widget, which needs Face ID or the passcode; if iOS opens the app instead, it records there at once), speak in Turkish, English, or mixed Turkish + English, pause for ~10 seconds (or press again, or tap **Stop** in the Live Activity, to send immediately), and watch the Transcript paste as clean UTF-8 text where your cursor is, without pressing Enter.
 
 **Get the iPhone app:** [join the test on TestFlight](https://testflight.apple.com/join/PXwx12KZ) now, for early testing. The App Store comes next, for the public launch. See [iPhone Setup](#iphone-setup).
 

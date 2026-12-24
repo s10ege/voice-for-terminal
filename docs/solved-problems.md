@@ -8,6 +8,18 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#118](https://github.com/s10ege/voice-for-terminal/issues/118). Intent starts use `.playAndRecord` with `.mixWithOthers` and `.allowBluetoothA2DP`, which keeps other apps' sound on Bluetooth headphones; other starts keep `.record`. No input is chosen, because `setPreferredInput` could outlast the Dictation. Every failed start deactivates the session.
 - Stops it: `AudioRecorderTests`, `DictationCoordinatorTests` and `OfflineMicTestControllerTests` cover the settings per caller, each failed step, the texts and the code shown only in the app. Only a real iPhone shows what iOS allows; see the checks in `ios/README.md`.
 
+## A microphone start refused by the recorder did not say what to do
+- Went wrong: a press on the Lock Screen control said only that recording could not start, and the code named no origin or state.
+- Cause: the text that sends the user to the app waited for a number from iOS. `AVAudioRecorder.record()` answers only false, also when the mixing session was activated before. Why iOS refuses one start and allows the next is not known.
+- Fix: [#136](https://github.com/s10ege/voice-for-terminal/issues/136). A false from `record()` gets one new start after 0.3 seconds. If that fails too, a start from outside the app says to open the app, and the code in the app says where the start came from and what was known.
+- Stops it: `DictationStartTests`. Only a real iPhone shows whether the second try helps.
+
+## A tap on the round widget opened the app and nothing recorded
+- Went wrong: a tap opened the app instead of running the widget's button, and the app did not record.
+- Cause: iOS [opens the app](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity) for a tap that does not reach a widget's button. Without a `widgetURL`, the app did not know what the tap was for.
+- Fix: [#136](https://github.com/s10ege/voice-for-terminal/issues/136). The widget has a link of its own beside the button. The app records for it, and when one tap arrives both ways, the second one neither stops nor starts.
+- Stops it: the tests for one tap on the round widget in `DictationStartTests`.
+
 ## A rejected request lost its error
 - Went wrong: a client uploading a large Clip sometimes saw a dropped connection instead of the 401, 400 or 413 it should have read (Windows CI failed on it).
 - Cause: the Receiver replied before reading the body, then closed with bytes unread, which resets the connection and can discard the reply.

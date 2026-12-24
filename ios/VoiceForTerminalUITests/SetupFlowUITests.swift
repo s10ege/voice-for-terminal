@@ -252,7 +252,7 @@ final class SetupFlowUITests: XCTestCase {
             if identifier == "guideLockScreenWidget" {
                 let footer = app.staticTexts["guideWidgetFooter"]
                 scrollUntilVisible(footer, in: app)
-                XCTAssertTrue(footer.label.contains("open the app and start there"), "The widget footer should not promise a start")
+                XCTAssertTrue(footer.label.contains("If iOS opens the app instead, it records there at once"), "The widget footer should say that iOS can open the app")
             }
         }
         XCTAssertTrue(app.staticTexts["guideStopText"].label.contains("Face ID or your passcode"))

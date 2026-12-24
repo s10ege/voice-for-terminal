@@ -54,7 +54,7 @@ private final class StartTestLiveActivity: LiveActivityManaging {
     }
 
     func dismissFailedSends() async {}
-    func endImmediately() async { running -= 1 }
+    func endImmediately() async { if running > 0 { running -= 1 } }
 }
 
 @MainActor
@@ -248,6 +248,19 @@ final class DictationStartTests: XCTestCase {
         }
     }
 
+    /// The real recorder gives no error for this either. That it left no file is all that can be told.
+    @MainActor
+    func testTheRealRecorderOnlySaysNoWhenItsFileCannotBeCreated() {
+        let recorder = AudioRecorder(recordingsDirectory: tempDir, session: RecordingTestSession(), makeRecorder: { url, settings in
+            let missing = url.deletingLastPathComponent().appendingPathComponent("missing/\(url.lastPathComponent)")
+            return try AVAudioRecorder(url: missing, settings: settings)
+        })
+        XCTAssertThrowsError(try recorder.startRecording { _ in }) { error in
+            XCTAssertTrue(AudioRecorderError.isRefusedByRecorder(error))
+            XCTAssertEqual((error as? RecordingStartFailure)?.fileWasCreated, false)
+        }
+    }
+
     @MainActor
     func testARefusalWithANumberIsNotTriedAgainAndHasTheSameParts() async {
         let fixture = makeFixture()
@@ -374,47 +387,5 @@ final class DictationStartTests: XCTestCase {
         fixture.date += 5
         await fixture.tapOpensTheApp()
         XCTAssertTrue(fixture.coordinator.isRecording)
-    }
-
-    // PROBE, removed before review: what the real AVAudioRecorder answers here.
-    @MainActor
-    func testProbeRealRecorder() throws {
-        let session = AVAudioSession.sharedInstance()
-        var lines = ["permission \(AVAudioApplication.shared.recordPermission.rawValue)", "input \(session.isInputAvailable)"]
-        let cases: [(String, AVAudioSession.Category, AVAudioSession.CategoryOptions)] = [
-            ("record", .record, []),
-            ("mixing", .playAndRecord, [.mixWithOthers, .allowBluetoothA2DP]),
-        ]
-        for (name, category, options) in cases {
-            for folder in ["there", "missing"] {
-                let directory = tempDir.appendingPathComponent("\(name)-\(folder)", isDirectory: true)
-                if folder == "there" { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-                let url = directory.appendingPathComponent("a.m4a")
-                do {
-                    try session.setCategory(category, mode: .default, options: options)
-                    try session.setActive(true)
-                    let recorder = try AVAudioRecorder(url: url, settings: AudioRecorder.recordingSettings)
-                    let prepared = recorder.prepareToRecord()
-                    let first = recorder.record()
-                    lines.append("\(name) \(folder): input \(session.isInputAvailable) prepare \(prepared) record \(first) file \(FileManager.default.fileExists(atPath: url.path))")
-                    recorder.stop()
-                    try? session.setActive(false)
-                    if folder == "there" {
-                        var again: [Bool] = []
-                        for _ in 0..<10 {
-                            try session.setActive(true)
-                            let next = try AVAudioRecorder(url: url, settings: AudioRecorder.recordingSettings)
-                            again.append(next.record())
-                            next.stop()
-                            try? session.setActive(false)
-                        }
-                        lines.append("\(name) right after stop: \(again)")
-                    }
-                } catch {
-                    lines.append("\(name) \(folder): \(error as NSError)")
-                }
-            }
-        }
-        XCTFail("PROBE " + lines.joined(separator: " | "))
     }
 }

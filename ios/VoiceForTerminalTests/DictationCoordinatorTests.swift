@@ -1441,7 +1441,7 @@ final class DictationCoordinatorTests: XCTestCase {
                     fixture.coordinator.dictationErrorMessage,
                     fromIntent
                         ? "iOS did not allow the microphone from the Lock Screen. Open the app and start there."
-                        : "Unable to start microphone recording."
+                        : "Unable to start microphone recording. End calls, close other apps that use the microphone and try again."
                 )
                 XCTAssertEqual(
                     fixture.coordinator.microphoneStartErrorCode?.hasPrefix("AVAudioSession \(code.rawValue) "),
@@ -1458,7 +1458,7 @@ final class DictationCoordinatorTests: XCTestCase {
         let fixture = makeFixture(initialIdleTimerDisabled: false)
         fixture.recorder.startError = AudioRecorderError.failedToStart
         await fixture.coordinator.startDictationFromApp()
-        XCTAssertEqual(fixture.coordinator.dictationErrorMessage, "Unable to start microphone recording.")
+        XCTAssertEqual(fixture.coordinator.dictationErrorMessage, "Unable to start microphone recording. End calls, close other apps that use the microphone and try again.")
         XCTAssertEqual(fixture.coordinator.microphoneStartErrorCode?.hasPrefix("AVAudioRecorder app-"), true)
     }
 
