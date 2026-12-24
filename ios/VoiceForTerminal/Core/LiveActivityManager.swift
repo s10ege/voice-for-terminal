@@ -45,7 +45,8 @@ final class LiveActivityManager: LiveActivityManaging {
         default:
             staleDate = nil
         }
-        return ActivityContent(state: state, staleDate: staleDate)
+        // While an earlier result is still shown, the running Dictation has the main place in the Dynamic Island.
+        return ActivityContent(state: state, staleDate: staleDate, relevanceScore: staleDate == nil ? 0 : 1)
     }
 
     /// A call can last a while and an alert can be missed, so those results stay longer.

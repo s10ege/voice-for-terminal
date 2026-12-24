@@ -407,7 +407,10 @@ struct SettingsView: View {
                 setupFlowGate.evaluateAtLaunch(isConfigured: settingsStore.isConfigured)
                 baseURLText = settingsStore.baseURLString
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
-                tokenDraft = TokenDraft(savedToken: settingsStore.loadToken())
+                // Coming back from the Setup Guide keeps a token that is typed but not saved.
+                if !tokenDraft.isUnsaved {
+                    tokenDraft = TokenDraft(savedToken: settingsStore.loadToken())
+                }
                 selectedLanguage = settingsStore.language
                 coordinator.pruneUnsentClips()
                 refreshPermissionState()

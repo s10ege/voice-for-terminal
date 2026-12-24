@@ -1585,6 +1585,8 @@ final class DictationCoordinatorTests: XCTestCase {
         let sent = DictationActivityAttributes.ContentState.sent(startedAt: start, preview: "hello")
         XCTAssertEqual(sent.displayed(isStale: true), sent)
         XCTAssertNil(LiveActivityManager.content(for: sent).staleDate)
+        // A new Dictation can start while the result of the last one is still in the Dynamic Island.
+        XCTAssertGreaterThan(listening.relevanceScore, LiveActivityManager.content(for: sent).relevanceScore)
     }
 
     @MainActor
