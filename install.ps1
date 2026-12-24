@@ -721,13 +721,13 @@ except PairError:
                 Write-Host ''
                 Write-Host "  tailscale serve --bg $($Facts.url)"
                 Write-Host ''
-                Write-Host "Then show the new Pairing QR code in a normal PowerShell window: $PairCommand"
+                Write-Host "Then show the new Pairing QR code in a new, normal PowerShell window: $PairCommand"
             }
         }
         elseif (-not $Tailscale) {
             Write-Host 'Optional, to dictate away from this Wi-Fi: install Tailscale here and on your iPhone, sign in, run'
             Write-Host "'tailscale serve --bg $($Facts.url)' in PowerShell as administrator."
-            Write-Host "Then show the new Pairing QR code in a normal PowerShell window: $PairCommand"
+            Write-Host "Then show the new Pairing QR code in a new, normal PowerShell window: $PairCommand"
         }
     }
 
