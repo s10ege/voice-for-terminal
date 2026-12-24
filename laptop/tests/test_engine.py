@@ -336,17 +336,17 @@ def refusing_proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("refusing_proxy")
-@pytest.mark.parametrize("on_disk", [True, False])
+@pytest.mark.parametrize("on_disk", ["complete", "incomplete", ""])
 @pytest.mark.parametrize(("facts", "model"), [(WINDOWS_CPU, "small"), (WINDOWS_NVIDIA, "large-v3-turbo")])
 def test_a_refusing_proxy_matters_only_while_the_model_is_not_on_disk(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, facts: Facts, model: str, on_disk: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, facts: Facts, model: str, on_disk: str
 ) -> None:
     monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path))
     repo = tmp_path / f"models--{faster_whisper.utils._MODELS[model].replace('/', '--')}"
     snapshot = repo / "snapshots" / ("a" * 40)
     if on_disk:
         snapshot.mkdir(parents=True)
-        (snapshot / "model.bin").touch()
+        (snapshot / ("model.bin" if on_disk == "complete" else "config.json")).touch()
         (repo / "refs").mkdir()
         (repo / "refs" / "main").write_text("a" * 40, encoding="utf-8")
     loaded: list[str] = []
@@ -356,7 +356,7 @@ def test_a_refusing_proxy_matters_only_while_the_model_is_not_on_disk(
 
     monkeypatch.setattr(faster_whisper, "WhisperModel", load)
 
-    if on_disk:
+    if on_disk == "complete":
         load_transcriber(Config(), facts=facts)
         assert loaded == [str(snapshot)]
     else:

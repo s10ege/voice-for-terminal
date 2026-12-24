@@ -289,23 +289,33 @@ def test_real_foreground_lookup_names_a_program() -> None:
 @pytest.mark.parametrize("lowered", [False, True])
 def test_real_windows_refuses_a_message_to_a_window_with_more_rights(lowered: bool) -> None:
     """Any gap in rights counts, so a program with less rights than this one stands in for the Receiver."""
+    import winreg
+
+    with winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+    ) as policies:
+        if not winreg.QueryValueEx(policies, "EnableLUA")[0]:
+            pytest.skip("this Windows does not separate windows by their rights")
     user32 = win32.Win32Desktop()._user32
     window = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 9, 9, None, None, None, None)
     assert window
-    code = (LOWER_OWN_RIGHTS if lowered else "") + (
+    check = (
         "import sys; from voice_for_terminal.win32 import Win32Desktop; "
         "print(Win32Desktop()._has_more_rights(int(sys.argv[1])))"
     )
+    command = [sys.executable, "-c", check, str(window)]
+    if lowered:
+        command = [sys.executable, "-c", RUN_WITH_LESS_RIGHTS, *command]
 
-    result = subprocess.run([sys.executable, "-c", code, str(window)], capture_output=True, text=True, timeout=60)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     user32.DestroyWindow(window)
 
     assert result.stdout.strip() == str(lowered), result.stderr
 
 
-# Sets the process to low integrity. It has to happen before user32 is loaded, which remembers the level.
-LOWER_OWN_RIGHTS = """
-import ctypes
+# Runs a command at low integrity. Another process, because Windows remembers the level user32 was loaded with.
+RUN_WITH_LESS_RIGHTS = """
+import ctypes, subprocess, sys
 from ctypes import wintypes
 class Label(ctypes.Structure):
     _fields_ = [("sid", ctypes.c_void_p), ("attributes", wintypes.DWORD)]
@@ -317,6 +327,8 @@ assert advapi32.ConvertStringSidToSidW("S-1-16-4096", ctypes.byref(sid))
 label = Label(sid, SE_GROUP_INTEGRITY)
 if not advapi32.SetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, ctypes.byref(label), ctypes.sizeof(label)):
     raise ctypes.WinError(ctypes.get_last_error())
+result = subprocess.run(sys.argv[1:], capture_output=True, text=True)
+print(result.stdout, result.stderr)
 """
 
 
