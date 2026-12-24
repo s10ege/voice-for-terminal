@@ -97,7 +97,8 @@ final class AppStoreScreenshotTests: XCTestCase {
     @MainActor
     func test3LockScreen() throws {
         let clock = springboard.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '9:41'")).firstMatch
-        let recording = springboard.staticTexts["Recording"]
+        // The Live Activity while it records. Its texts are not found one by one, because it is one button.
+        let stopButton = springboard.buttons["Stop and send"].firstMatch
         let app = try launchPaired()
 
         // The first Live Activity is slow, and iOS asks below the first one whether the app may show them, and
@@ -105,7 +106,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         for _ in 0..<4 {
             startDictation(in: app)
             lockAndWake()
-            XCTAssertTrue(recording.waitForExistence(timeout: 60), "The Lock Screen does not show the Live Activity")
+            XCTAssertTrue(stopButton.waitForExistence(timeout: 60), "The Lock Screen does not show the Live Activity")
             let wasAsked = answerLiveActivityQuestion(timeout: 5)
             clearNotifications()
             unlock(app)
@@ -120,15 +121,14 @@ final class AppStoreScreenshotTests: XCTestCase {
         try waitUntilNineFortyOne()
         startDictation(in: app)
         lockAndWake()
-        let isShown = recording.waitForExistence(timeout: 15)
+        let isShown = stopButton.waitForExistence(timeout: 15)
         _ = answerLiveActivityQuestion(timeout: 1)
         try save("lock-screen-recording")
         let showsTime = clock.exists
 
         print("Lock Screen elements:\n\(springboard.debugDescription)")
-        XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity")
+        XCTAssertTrue(isShown, "The Lock Screen does not show the Live Activity with its Stop button")
         XCTAssertTrue(showsTime, "The Lock Screen clock does not show 9:41")
-        XCTAssertTrue(springboard.buttons["Stop and send"].exists, "The Live Activity has no Stop button")
         XCTAssertFalse(allowButton.exists, "iOS still asks whether to allow Live Activities")
         XCTAssertFalse(
             springboard.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'allow Live Activities'")).firstMatch.exists,
