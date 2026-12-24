@@ -250,3 +250,25 @@ final class SettingsStore: @unchecked Sendable {
         return url
     }
 }
+
+/// The Bearer token field: what is typed replaces the saved token only after a tap on Save Token.
+struct TokenDraft {
+    var text: String
+    private(set) var savedToken: String
+
+    init(savedToken: String = "") {
+        text = savedToken
+        self.savedToken = savedToken
+    }
+
+    var isUnsaved: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) != savedToken
+    }
+
+    /// Returns true when the saved token changed and the same-Wi-Fi receiver was removed with it.
+    mutating func save(to store: SettingsStore) throws -> Bool {
+        let removedWiFiReceiver = try store.saveManualToken(text)
+        self = TokenDraft(savedToken: store.loadToken())
+        return removedWiFiReceiver
+    }
+}

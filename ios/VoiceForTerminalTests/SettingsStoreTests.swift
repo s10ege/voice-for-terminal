@@ -123,6 +123,36 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNotNil(store.receiverEndpoints.tailscaleURL)
     }
 
+    func testTypingATokenChangesNothingUntilItIsSaved() throws {
+        let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
+        let original = UUID().uuidString
+        try store.saveToken(original)
+        store.localReceiver = try XCTUnwrap(LocalReceiver(
+            host: "example-host.local", port: 443, fingerprint: String(repeating: "a", count: 64)
+        ))
+        var draft = TokenDraft(savedToken: store.loadToken())
+        XCTAssertFalse(draft.isUnsaved)
+
+        draft.text = ""
+        XCTAssertTrue(draft.isUnsaved)
+        draft.text = "another-token "
+        XCTAssertTrue(draft.isUnsaved)
+        XCTAssertEqual(store.loadToken(), original)
+        XCTAssertNotNil(store.localReceiver)
+
+        draft.text = " \(original)"
+        XCTAssertFalse(draft.isUnsaved)
+        XCTAssertFalse(try draft.save(to: store))
+        XCTAssertNotNil(store.localReceiver)
+
+        draft.text = "another-token "
+        XCTAssertTrue(try draft.save(to: store))
+        XCTAssertFalse(draft.isUnsaved)
+        XCTAssertEqual(draft.text, "another-token")
+        XCTAssertEqual(store.loadToken(), "another-token")
+        XCTAssertNil(store.localReceiver)
+    }
+
     func testManualEntryDoesNotReuseARouteLeftWithoutACredential() throws {
         let store = SettingsStore(userDefaults: defaults, tokenStore: tokenStore)
         store.localReceiver = try XCTUnwrap(LocalReceiver(

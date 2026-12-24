@@ -11,7 +11,7 @@ struct SettingsView: View {
     @StateObject private var micTest = OfflineMicTestController()
     @State private var baseURLText: String = ""
     @State private var localReceiverAddress: String?
-    @State private var tokenText: String = ""
+    @State private var tokenDraft = TokenDraft()
     @State private var selectedLanguage: DictationLanguage
     @State private var connectionStatus: ConnectionStatus = .idle
     @State private var saveError: String?
@@ -33,7 +33,7 @@ struct SettingsView: View {
 
     private var isConfigured: Bool {
         (localReceiverAddress != nil || SettingsStore.normalizeBaseURL(baseURLText) != nil)
-            && !tokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !tokenDraft.savedToken.isEmpty
     }
 
     init(
@@ -82,9 +82,16 @@ struct SettingsView: View {
                             pairingError = nil
                         }
 
-                    SecureField("Bearer token", text: Binding(get: { tokenText }, set: saveManualToken))
+                    SecureField("Bearer token", text: $tokenDraft.text)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+
+                    if tokenDraft.isUnsaved {
+                        Text("The change is used only after you tap Save Token.")
+                            .font(.footnote)
+                        Button("Save Token", action: saveManualToken)
+                            .accessibilityIdentifier("saveTokenButton")
+                    }
 
                     if removedWiFiReceiver {
                         Text("Same Wi-Fi removed after the token changed - scan the pairing code to restore it.")
@@ -102,7 +109,7 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(connectionStatus == .testing)
+                    .disabled(connectionStatus == .testing || tokenDraft.isUnsaved)
                     .accessibilityIdentifier("testConnectionButton")
 
                     if let saveError {
@@ -394,7 +401,7 @@ struct SettingsView: View {
                 setupFlowGate.evaluateAtLaunch(isConfigured: settingsStore.isConfigured)
                 baseURLText = settingsStore.baseURLString
                 localReceiverAddress = settingsStore.localReceiver?.displayAddress
-                tokenText = settingsStore.loadToken()
+                tokenDraft = TokenDraft(savedToken: settingsStore.loadToken())
                 selectedLanguage = settingsStore.language
                 coordinator.pruneUnsentClips()
                 refreshPermissionState()
@@ -550,11 +557,10 @@ struct SettingsView: View {
         }
     }
 
-    private func saveManualToken(_ value: String) {
-        tokenText = value
+    private func saveManualToken() {
         pairingError = nil
         do {
-            if try settingsStore.saveManualToken(value) {
+            if try tokenDraft.save(to: settingsStore) {
                 localReceiverAddress = nil
                 removedWiFiReceiver = true
                 connectionStatus = .idle
@@ -571,7 +577,7 @@ struct SettingsView: View {
             removedWiFiReceiver = false
             baseURLText = request.tailscaleURL?.absoluteString ?? ""
             localReceiverAddress = request.local?.displayAddress
-            tokenText = settingsStore.loadToken()
+            tokenDraft = TokenDraft(savedToken: settingsStore.loadToken())
             saveError = nil
             await testConnection()
         } catch {

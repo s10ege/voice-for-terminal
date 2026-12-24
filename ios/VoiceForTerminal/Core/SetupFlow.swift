@@ -172,7 +172,7 @@ enum SetupConnectionMode: String, CaseIterable, Identifiable, Sendable {
                 ),
                 SetupStepItem(
                     number: 4,
-                    text: "Scan the Pairing QR code with Scan Pairing Code and tap Save & Test, or enter your Tailscale https:// URL and bearer token under Receiver in Settings and tap Test Connection."
+                    text: "Scan the Pairing QR code with Scan Pairing Code and tap Save & Test, or enter your Tailscale https:// URL and bearer token under Receiver in Settings, tap Save Token and tap Test Connection."
                 ),
             ]
         }

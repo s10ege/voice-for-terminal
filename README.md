@@ -658,7 +658,7 @@ Pair your iPhone with `~/.local/share/voice-for-terminal/.venv/bin/voice-for-ter
 tailscale serve --bg http://127.0.0.1:8765
 ```
 
-Then show the Pairing QR code again (`~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair`), so it includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, and tap Test Connection (`GET /health`).
+Then show the Pairing QR code again (`~/.local/share/voice-for-terminal/.venv/bin/voice-for-terminal-pair`), so it includes the Tailscale URL. Or check the URL with `tailscale serve status --json`, enter it and your bearer token manually in the iPhone app settings, tap **Save Token**, and tap Test Connection (`GET /health`).
 
 #### 4. Run as a systemd User Service
 
