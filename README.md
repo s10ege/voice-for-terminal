@@ -784,7 +784,7 @@ The iOS client lives in [`ios/`](ios/) and is built on GitHub Actions macOS runn
 - **Local Network permission:** The app asks iOS for Local Network access only when it first connects to your Receiver on the Wi-Fi, to reach that one device.
 - **Optional `ntfy` nudge carries no sensitive data:** If enabled, `voice-for-terminal-notify` sends only a fixed title and `"Speak now"` text plus the `ntfy_click_url` tap link (unless set to `""`) - no Clips, no Transcripts, and not the Receiver's bearer token. An `ntfy_token`, if you set one, goes only to your `ntfy` server. The tap link is published to your `ntfy` server, so keep secrets out of it.
 - **No secrets in git:** Tailscale hostnames, bearer tokens, and `ntfy` URLs live strictly in `~/.config/voice-for-terminal/config.toml`, and the certificate key lives in `~/.config/voice-for-terminal/tls/` (on Windows, `%USERPROFILE%\.config\voice-for-terminal`). On Linux and macOS both files are `chmod 600`.
-- **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md).
+- **Policy & support:** See [Privacy Policy](docs/privacy.md) and [Support](docs/support.md), or write to [voiceforterminal@icloud.com](mailto:voiceforterminal@icloud.com).
 
 ---
 

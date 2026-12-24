@@ -132,6 +132,9 @@ Open an issue at [github.com/s10ege/voice-for-terminal/issues](https://github.co
 - How you triggered dictation (in-app button, `voice-for-terminal://dictate` link, Lock Screen, Control Center, Action Button, or Siri)
 - Any error message shown in /voice for terminal or the Live Activity
 
+No GitHub account? Write to [voiceforterminal@icloud.com](mailto:voiceforterminal@icloud.com) with the same details.
+Never send your bearer token or a Pairing QR code.
+
 ## Related Documentation
 
 - [Project README](../README.md)
