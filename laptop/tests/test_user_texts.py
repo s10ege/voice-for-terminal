@@ -14,6 +14,8 @@ def test_macos_permission_entry_is_explained() -> None:
         text = _read(path).replace("`", "")
         assert "python3 or python3.12" in text, path
         assert "a private copy that only it uses" in text, path
+    # The Privacy Policy names nothing before this that "it" could stand for.
+    assert "macOS calls the Receiver python3 or python3.12" in _read("docs/privacy.md").replace("`", "")
 
 
 def test_words_land_where_the_cursor_is() -> None:
