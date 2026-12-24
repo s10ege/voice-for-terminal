@@ -14,6 +14,12 @@ Problems already fixed that could come back somewhere else. Terms are in [GLOSSA
 - Fix: [#136](https://github.com/s10ege/voice-for-terminal/issues/136). A false from `record()` gets one new start after 0.3 seconds. If that fails too, a start from outside the app says to open the app, and the code in the app says where the start came from and what was known.
 - Stops it: `DictationStartTests`. Only a real iPhone shows whether the second try helps.
 
+## A tap beside the Stop button opened the app
+- Went wrong: on the Lock Screen, a tap on the Live Activity next to **Stop** opened the app instead of stopping.
+- Cause: iOS [opens the app](https://developer.apple.com/documentation/activitykit/launching-your-app-from-a-live-activity) for every tap that no button takes, also in a state without a button and in the padding around one.
+- Fix: [#143](https://github.com/s10ege/voice-for-terminal/issues/143). The whole banner with its padding is the button. While it sends and after it sent, a second button takes the tap.
+- Stops it: `testATapOnTheLiveActivityFitsEveryState` and `LiveActivityUITests`, which taps in the padding.
+
 ## A tap on the round widget opened the app and nothing recorded
 - Went wrong: a tap opened the app instead of running the widget's button, and the app did not record.
 - Cause: the widget had no `widgetURL`, so the app did not know what the tap was for. Apple documents that iOS [opens the app](https://developer.apple.com/documentation/widgetkit/linking-to-specific-app-scenes-from-your-widget-or-live-activity) for a tap outside a widget's button. Whether this tap missed the button is not known.

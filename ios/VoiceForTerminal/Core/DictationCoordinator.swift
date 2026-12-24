@@ -483,6 +483,10 @@ final class DictationCoordinator: ObservableObject {
         Task { await dismissFailedSendsIfNoClipIsLeft() }
     }
 
+    func dismissSentResult() async {
+        await liveActivityManager.dismissSent()
+    }
+
     /// "Open the app to send again" is wrong once every Unsent Clip was sent or discarded.
     private func dismissFailedSendsIfNoClipIsLeft() async {
         guard unsentClips.isEmpty else { return }

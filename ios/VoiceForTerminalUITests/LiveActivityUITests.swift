@@ -13,7 +13,7 @@ final class LiveActivityUITests: XCTestCase {
     }
 
     @MainActor
-    func testStopButtonInTheLiveActivityStopsAndSends() throws {
+    func testATapAtTheEdgeOfTheLiveActivityStopsAndSendsWithoutOpeningTheApp() throws {
         let clipURL = try XCTUnwrap(
             Bundle(for: type(of: self)).url(forResource: "sample-dictation", withExtension: "m4a")
         )
@@ -45,21 +45,22 @@ final class LiveActivityUITests: XCTestCase {
         _ = stopButton.waitForExistence(timeout: 5)
         attachScreenshot("live-activity-dynamic-island")
 
-        // Only the banner says this. The compact island is also labelled "Recording".
-        let banner = springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Auto-stops after ~10s")).firstMatch
         var isShown = false
         for _ in 0..<3 where !isShown {
             XCUIDevice.shared.press(.home)
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
                 .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
-            isShown = banner.waitForExistence(timeout: 10)
+            // The Home button closed the expanded island, and the compact one has no button.
+            isShown = stopButton.waitForExistence(timeout: 10)
         }
         attachScreenshot("live-activity-lock-screen")
         try XCTSkipUnless(isShown, "Notification Center did not show the Live Activity after three swipes")
-        XCTAssertTrue(stopButton.exists, "The Live Activity has no Stop button")
+        XCTAssertGreaterThan(stopButton.frame.width, springboard.frame.width * 0.85, "The button is not the whole banner")
         XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
-        stopButton.tap()
+        print("Live Activity: buttons \(springboard.buttons.matching(identifier: "Stop and send").count), frame \(stopButton.frame), text Recording \(springboard.staticTexts["Recording"].exists)")
+        // In the padding at the left edge, and twice: the second tap must not open the app either.
+        stopButton.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).doubleTap()
+        XCTAssertFalse(app.wait(for: .runningForeground, timeout: 5), "The tap opened the app")
 
         app.activate()
         XCTAssertTrue(status.waitForNonExistence(timeout: 95), "Stop did not end the Dictation")
