@@ -223,15 +223,16 @@ def pairing_screen(question: Image.Image, fonts: Fonts) -> Image.Image:
 
 
 def widget_screen(lock_screen: Image.Image, clock_bottom: float, symbol: Image.Image) -> Image.Image:
-    """The upper part of the real Lock Screen, larger, with the round widget in the row below the clock.
+    """The upper part of the real Lock Screen with its status bar, larger, with the round widget in the row below
+    the clock.
 
     The widget is drawn as iOS shows it on a dark wallpaper: the app's symbol on a see-through circle with a rim.
     A soft light around it makes it the first thing one sees. The brightness it prints shows whether the
     wallpaper is dark: below 100 the white symbol stands out.
     """
     width, height = lock_screen.size
-    part = 0.72  # of the width and the height: the date, the clock and the widget, without the status bar
-    left, top = width * (1 - part) / 2, height * 0.05
+    part = 0.88  # of the width and the height, from the top: wide enough to keep the status bar whole
+    left, top = width * (1 - part) / 2, 0
     screen = lock_screen.resize(
         lock_screen.size, Image.Resampling.LANCZOS, box=(left, top, left + width * part, top + height * part)
     )
