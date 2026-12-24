@@ -24,6 +24,20 @@ struct DictationActivityAttributes: ActivityAttributes, Sendable {
             phase == .listening
         }
 
+        /// What a tap anywhere on the Live Activity does. Read it from the `displayed` state too.
+        enum Tap: Equatable {
+            case stop, nothing, dismiss, openApp
+        }
+
+        var tap: Tap {
+            switch phase {
+            case .listening: .stop
+            case .uploading: .nothing
+            case .sent: .dismiss
+            case .failed, .interrupted: .openApp
+            }
+        }
+
         func displayed(isStale: Bool) -> ContentState {
             guard isStale, phase == .listening || phase == .uploading else { return self }
             return ContentState(phase: .interrupted, startedAt: startedAt, detail: nil)

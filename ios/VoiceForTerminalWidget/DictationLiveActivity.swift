@@ -7,50 +7,54 @@ struct DictationLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DictationActivityAttributes.self) { context in
             LockScreenBannerView(state: context.state.displayed(isStale: context.isStale))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
                 .activityBackgroundTint(Color.black.opacity(0.85))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let state = context.state.displayed(isStale: context.isStale)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(title(for: state.phase), systemImage: iconName(for: state.phase))
-                        .font(.headline)
-                        .foregroundStyle(tint(for: state.phase))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    if state.phase == .listening {
-                        Text(state.startedAt, style: .timer)
-                            .font(.headline.monospacedDigit())
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.trailing)
+                    TapArea(tap: state.tap, isMain: false) {
+                        Label(title(for: state.phase), systemImage: iconName(for: state.phase))
+                            .font(.headline)
+                            .foregroundStyle(tint(for: state.phase))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
-                            // A timer takes all the width it is offered and leaves the title too little.
-                            .frame(width: 56, alignment: .trailing)
-                            // Keeps the last digit clear of the island's rounded edge.
-                            .padding(.trailing, 4)
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
                 }
-                DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 12) {
-                        Text(subtitle(for: state))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .privacySensitive(state.isDetailPrivacySensitive)
-                        if state.showsStopButton {
-                            StopButton()
+                DynamicIslandExpandedRegion(.trailing) {
+                    if state.phase == .listening {
+                        TapArea(tap: state.tap, isMain: false) {
+                            Text(state.startedAt, style: .timer)
+                                .font(.headline.monospacedDigit())
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                // A timer takes all the width it is offered and leaves the title too little.
+                                .frame(width: 56, alignment: .trailing)
+                                // Keeps the last digit clear of the island's rounded edge.
+                                .padding(.trailing, 4)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         }
                     }
-                    .dynamicTypeSize(...(state.showsStopButton ? DynamicTypeSize.xxxLarge : .accessibility5))
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    TapArea(tap: state.tap) {
+                        HStack(spacing: 12) {
+                            Text(subtitle(for: state))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .privacySensitive(state.isDetailPrivacySensitive)
+                            if state.showsStopButton {
+                                StopLabel()
+                            }
+                        }
+                        .dynamicTypeSize(...(state.showsStopButton ? DynamicTypeSize.xxxLarge : .accessibility5))
+                    }
                 }
             } compactLeading: {
                 Image(systemName: iconName(for: state.phase))
@@ -132,20 +136,54 @@ struct DictationLiveActivity: Widget {
     }
 }
 
-private struct StopButton: View {
+/// Makes its whole content one button for what a tap does in this state. A tap outside a button opens the app.
+private struct TapArea<Content: View>: View {
+    let tap: DictationActivityAttributes.ContentState.Tap
+    /// The parts of the expanded Dynamic Island are separate views. All react, and VoiceOver reads one button.
+    var isMain = true
+    @ViewBuilder let content: Content
+
     var body: some View {
-        Button(intent: StopDictationIntent()) {
-            Text("Stop")
-                .font(.headline)
-                .foregroundStyle(.white)
-                .fixedSize()
-                .padding(.horizontal, 14)
-                .frame(minWidth: 64, minHeight: 44)
-                .background(.red, in: Capsule())
-                .contentShape(Capsule())
+        switch tap {
+        // In a Live Activity a button does not make one element of its label, so the label does it itself.
+        case .stop where isMain:
+            button(StopDictationIntent()) {
+                area.accessibilityElement(children: .ignore).accessibilityLabel("Stop and send")
+                    .accessibilityValue("Recording")
+            }
+        case .stop:
+            button(StopDictationIntent()) { area }
+                .accessibilityRemoveTraits(.isButton)
+        case .dismiss where isMain:
+            button(DismissSentDictationIntent()) { area.accessibilityElement(children: .combine) }
+        case .dismiss, .nothing:
+            button(DismissSentDictationIntent()) { area.accessibilityElement(children: .combine) }
+                .accessibilityRemoveTraits(.isButton)
+        case .openApp:
+            content
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Stop and send")
+    }
+
+    private var area: some View {
+        content.contentShape(Rectangle())
+    }
+
+    private func button(_ intent: some AppIntent, @ViewBuilder label: () -> some View) -> some View {
+        Button(intent: intent, label: label)
+            .buttonStyle(.plain)
+    }
+}
+
+/// Only the look: the button is the `TapArea` around it.
+private struct StopLabel: View {
+    var body: some View {
+        Text("Stop")
+            .font(.headline)
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 14)
+            .frame(minWidth: 64, minHeight: 44)
+            .background(.red, in: Capsule())
     }
 }
 
@@ -153,6 +191,15 @@ private struct LockScreenBannerView: View {
     let state: DictationActivityAttributes.ContentState
 
     var body: some View {
+        TapArea(tap: state.tap) {
+            // The padding belongs to the button, so no strip at the edge opens the app.
+            banner
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+        }
+    }
+
+    private var banner: some View {
         HStack(spacing: 12) {
             Image(systemName: iconName)
                 .font(.title2)
@@ -190,7 +237,7 @@ private struct LockScreenBannerView: View {
             }
 
             if state.showsStopButton {
-                StopButton()
+                StopLabel()
             }
         }
         // Larger text would push the timer or the button out of the 160 points iOS allows.

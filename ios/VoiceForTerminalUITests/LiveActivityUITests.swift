@@ -13,7 +13,7 @@ final class LiveActivityUITests: XCTestCase {
     }
 
     @MainActor
-    func testStopButtonInTheLiveActivityStopsAndSends() throws {
+    func testATapAtTheEdgeOfTheLiveActivityStopsAndSendsWithoutOpeningTheApp() throws {
         let clipURL = try XCTUnwrap(
             Bundle(for: type(of: self)).url(forResource: "sample-dictation", withExtension: "m4a")
         )
@@ -45,21 +45,25 @@ final class LiveActivityUITests: XCTestCase {
         _ = stopButton.waitForExistence(timeout: 5)
         attachScreenshot("live-activity-dynamic-island")
 
-        // Only the banner says this. The compact island is also labelled "Recording".
-        let banner = springboard.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Auto-stops after ~10s")).firstMatch
         var isShown = false
         for _ in 0..<3 where !isShown {
             XCUIDevice.shared.press(.home)
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
                 .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
-            isShown = banner.waitForExistence(timeout: 10)
+            // The Home button closed the expanded island, and the compact one has no button.
+            isShown = stopButton.waitForExistence(timeout: 10)
         }
         attachScreenshot("live-activity-lock-screen")
         try XCTSkipUnless(isShown, "Notification Center did not show the Live Activity after three swipes")
-        XCTAssertTrue(stopButton.exists, "The Live Activity has no Stop button")
-        XCTAssertGreaterThanOrEqual(stopButton.frame.height.rounded(), 44)
-        stopButton.tap()
+        let frame = stopButton.frame
+        let frames = springboard.buttons.matching(identifier: "Stop and send").allElementsBoundByIndex.map(\.frame)
+        print("Live Activity buttons \(frames), text Recording \(springboard.staticTexts["Recording"].exists)")
+        // In the padding: the banner begins 14 points from the edge of the screen and its content 16 further in.
+        // Twice, because the second tap must not open the app either.
+        springboard.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 21, dy: frame.midY))
+            .doubleTap()
+        XCTAssertFalse(app.wait(for: .runningForeground, timeout: 5), "The tap opened the app")
 
         app.activate()
         XCTAssertTrue(status.waitForNonExistence(timeout: 95), "Stop did not end the Dictation")
@@ -69,5 +73,7 @@ final class LiveActivityUITests: XCTestCase {
         }
         XCTAssertTrue(result.waitForExistence(timeout: 5), "The result did not appear")
         XCTAssertTrue(result.label.hasPrefix("Sent:"), "Expected a sent Dictation, got: \(result.label)")
+        XCTAssertEqual(frames.count, 1, "VoiceOver should read one button")
+        XCTAssertGreaterThan(frame.width, springboard.frame.width * 0.85, "The button is not the whole banner")
     }
 }
