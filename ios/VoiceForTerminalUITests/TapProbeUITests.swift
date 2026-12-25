@@ -67,15 +67,42 @@ final class TapProbeUITests: XCTestCase {
             if kind.hasSuffix("2") { point.doubleTap() } else { point.tap() }
             let didOpen = app.wait(for: .runningForeground, timeout: 3)
             let still = stop.exists
-            var isStopped = arrives(after: count, seconds: 45)
-            let first = isStopped
-            var again = "not needed"
-            if !first {
+            // The button goes away as soon as the banner says Sending.
+            let reacts = stop.waitForNonExistence(timeout: 10)
+            var arrived = false, second = "not needed", inApp = "not needed"
+            if reacts { arrived = arrives(after: count, seconds: 60) }
+            if !arrived {
                 picture("not-stopped-\(index)-\(kind)")
-                // Does the same tap work the second time?
-                if stop.exists { point.tap(); isStopped = arrives(after: count, seconds: 45); again = "\(isStopped)" } else { again = "banner gone" }
+                if stop.exists {
+                    let time = Date().timeIntervalSince1970
+                    point.tap()
+                    let isGone = stop.waitForNonExistence(timeout: 15)
+                    let isSent = isGone && arrives(after: count, seconds: 60)
+                    second = "at \(time) banner gone \(isGone) sent \(isSent)"
+                }
+                if posts() == count {
+                    app.activate()
+                    let button = app.buttons["dictateButton"]
+                    _ = button.waitForExistence(timeout: 15)
+                    let label = button.label
+                    button.tap()
+                    inApp = "button \(label), sent \(arrives(after: count, seconds: 60))"
+                }
             }
-            print("TAP \(index) \(kind) stopped \(first) opened \(didOpen) banner still recording after 3 s \(still) second tap \(again) asks \(asks) x \(x) frame \(frame) began \(began.timeIntervalSince1970) iOS \(UIDevice.current.systemVersion)")
+            print("TAP \(index) \(kind) stopped \(reacts && arrived) reacts \(reacts) sent \(arrived) opened \(didOpen) recording after 3 s \(still) second tap [\(second)] in the app [\(inApp)] asks \(asks) x \(x) frame \(frame) began \(began.timeIntervalSince1970) iOS \(UIDevice.current.systemVersion)")
+            // Later banners without the question of iOS, when asked for.
+            if env["VOICE_FOR_TERMINAL_ANSWER"] == "1", asks, index >= 2 {
+                print("ANSWER after tap \(index)")
+                app.launch()
+                app.buttons["dictateButton"].tap()
+                _ = app.staticTexts["dictationStatusLabel"].waitForExistence(timeout: 20)
+                XCUIDevice.shared.press(.home)
+                _ = app.wait(for: .runningBackground, timeout: 10)
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
+                    .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.95)))
+                let allow = springboard.buttons.matching(NSPredicate(format: "label IN {'Allow', 'Always Allow'}")).firstMatch
+                if allow.waitForExistence(timeout: 10) { allow.tap() }
+            }
         }
     }
 }

@@ -7,11 +7,14 @@ on:
       mode:
         type: string
         default: fresh
+      runner:
+        type: string
+        default: xcode-27
 
 jobs:
   repeat-the-tap:
     name: Repeat the tap on the banner
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
 
     steps:
@@ -107,30 +110,57 @@ jobs:
           import datetime, re, subprocess, sys
           text = open(sys.argv[1], errors="replace").read()
           rounds = re.findall(r"^TAP (\d+) (\S+) stopped (\w+) .*? began ([\d.]+)", text, re.M)
+          if not rounds: sys.exit("no taps")
+          day = lambda t: datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
+          skip = ('AND NOT subsystem BEGINSWITH "com.apple.dt.xctest" AND NOT subsystem IN {"com.apple.network", '
+                  '"com.apple.CFNetwork", "com.apple.Accessibility", "com.apple.xpc"}')
+          def show(start, end, predicate):
+              out = subprocess.run(["xcrun", "simctl", "spawn", sys.argv[2], "log", "show", "--style", "compact", "--info", "--debug",
+                  "--start", day(start), "--end", day(end), "--predicate", predicate], capture_output=True, text=True).stdout
+              return [line for line in out.splitlines() if line.startswith("20")]
+          steps = {"press received": r"Received action.*Stop", "intent started": r"Starting to run action.*Stop",
+                   "intent in the app": r"VoiceForTerminal\[.*StopDictationIntent.*perform|Invoking StopDictationIntent",
+                   "banner updated": r"VoiceForTerminal\[.*Updating activity"}
+          times = [float(r[3]) for r in rounds]
+          lines = show(times[0] - 2, times[-1] + 40, 'eventMessage CONTAINS "StopDictationIntent" OR eventMessage CONTAINS "Updating activity"')
+          stamp = lambda line: datetime.datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S.%f").timestamp()
+          for number, kind, stopped, began in rounds:
+              t = float(began)
+              near = [line for line in lines if t - 1 <= stamp(line) < t + 30]
+              found = []
+              for name, words in steps.items():
+                  hits = [stamp(line) - t for line in near if re.search(words, line)]
+                  found.append(f"{name} {len(hits)}" + (f" (first {hits[0]:.1f} s)" if hits else ""))
+              print(f"STEPS {number} {kind} stopped {stopped}: " + ", ".join(found))
           bad = [r for r in rounds if r[2] == "false"][:2]
           good = [r for r in rounds if r[2] == "true"][:int(sys.argv[3])]
           for number, kind, stopped, began in bad + good:
-              stamp = lambda t: datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
-              out = subprocess.run(["xcrun", "simctl", "spawn", sys.argv[2], "log", "show", "--style", "compact", "--info",
-                  "--start", stamp(float(began) - 1), "--end", stamp(float(began) + 6), "--predicate",
-                  'process IN {"SpringBoard", "chronod", "VoiceForTerminal", "liveactivitiesd", "linkd", "BackgroundShortcutRunner"} '
-                  'AND NOT subsystem BEGINSWITH "com.apple.dt.xctest" AND NOT subsystem IN {"com.apple.network", "com.apple.CFNetwork", "com.apple.Accessibility", "com.apple.xpc"}'],
-                  capture_output=True, text=True).stdout.splitlines()
-              kept = [line[:260] for line in out if line.startswith("20") and not re.search(r"keep-alive|expiration timer|BiomeFoundation", line)]
+              t = float(began)
+              out = show(t - 1, t + 7, '(process IN {"SpringBoard", "chronod", "VoiceForTerminal", "liveactivitiesd", "linkd", '
+                  '"BackgroundShortcutRunner", "backboardd"} OR process CONTAINS "Widget") ' + skip)
+              kept = [line[11:270] for line in out if not re.search(r"keep-alive|expiration timer|BiomeFoundation|AXRuntime", line)]
               print(f"--- tap {number}, {kind}, stopped {stopped}: {len(kept)} of {len(out)} lines")
-              print("\n".join(kept[:350]), flush=True)
+              print("\n".join(kept[:420]), flush=True)
           PYTHON
           set +e
           BOOT=0
           while [ "$(date +%s)" -lt $(( DEADLINE - 150 )) ]; do
             BOOT=$(( BOOT + 1 ))
-            start_simulator
+            if [ "$MODE" = fresh ] || [ "$BOOT" -eq 1 ]; then start_simulator; fi
             NAME="boot-$BOOT"
+            # New Simulators: few taps each, so more first banners.
+            case "$MODE-$(( BOOT % 3 ))" in
+              fresh-1) KINDS=edge-1,middle-2,stop-1 ;;
+              fresh-2) KINDS=edge-2,stop-2,middle-1 ;;
+              fresh-0) KINDS=stop-1,edge-2,middle-1 ;;
+              *) KINDS=edge-1,middle-1,stop-1,edge-2,middle-2,stop-2 ;;
+            esac
             TEST_RUNNER_VOICE_FOR_TERMINAL_BASE_URL="http://localhost:8765" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_TOKEN="$DEMO_TOKEN" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_SERVER_LOG="$LOG" \
             TEST_RUNNER_VOICE_FOR_TERMINAL_DEADLINE="$DEADLINE" \
-            TEST_RUNNER_VOICE_FOR_TERMINAL_KINDS="$([ $(( BOOT % 2 )) -eq 1 ] && echo edge-2,edge-1,stop-1,middle-1,edge-2,edge-1,stop-1,edge-2 || echo stop-1,edge-2,edge-1,middle-1,stop-1,edge-1,edge-2,edge-1)" \
+            TEST_RUNNER_VOICE_FOR_TERMINAL_ANSWER="$([ "$MODE" = warm ] && echo 1)" \
+            TEST_RUNNER_VOICE_FOR_TERMINAL_KINDS="$KINDS" \
             xcodebuild test-without-building \
               -project ios/VoiceForTerminal.xcodeproj \
               -scheme VoiceForTerminalUITests \
@@ -140,10 +170,10 @@ jobs:
               -resultBundlePath "ios/build/$NAME.xcresult" \
               CODE_SIGN_STYLE=Manual \
               CODE_SIGN_IDENTITY=- > "${RUNNER_TEMP}/$NAME.log" 2>&1 || RESULT=1
-            grep -E "^(TAP|PICTURE|Launch )|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$NAME.log" | sed "s/^/[$NAME] /" || tail -30 "${RUNNER_TEMP}/$NAME.log"
+            grep -E "^(TAP|ANSWER|PICTURE|Launch )|error:|Test Case.*(passed|failed|skipped) \(" "${RUNNER_TEMP}/$NAME.log" | sed "s/^/[$NAME] /" || tail -30 "${RUNNER_TEMP}/$NAME.log"
             python3 "${RUNNER_TEMP}/ios_log.py" "${RUNNER_TEMP}/$NAME.log" "$SIM_ID" $(( BOOT == 1 ? 1 : 0 ))
           done
-          for KIND in edge-1 edge-2 stop-1 middle-1; do
+          for KIND in edge-1 edge-2 middle-1 middle-2 stop-1 stop-2; do
             echo "COUNT $KIND: stopped $(cat "${RUNNER_TEMP}"/boot-*.log | grep -c "^TAP [0-9]* $KIND stopped true") not stopped $(cat "${RUNNER_TEMP}"/boot-*.log | grep -c "^TAP [0-9]* $KIND stopped false")"
           done
           grep "POST" "$LOG" | tail -80
